@@ -1,0 +1,130 @@
+{
+  "name": "shot_result_steam_line",
+  "description": "issue #15: steam after the shot ADDS a 'STEAM <t> S' line to the shot result — while the steam runs the live STEAM view + STOP STEAM take over, afterwards the same shot result returns (never replaced by a steam result)",
+  "duration_s": 82,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "action",
+      "name": "brew"
+    },
+    {
+      "t": 42,
+      "target": "ui",
+      "cmd": "action",
+      "name": "steam"
+    },
+    {
+      "t": 43,
+      "target": "sim",
+      "event": {
+        "type": "wand",
+        "on": true
+      }
+    },
+    {
+      "t": 55,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "steaming"
+    },
+    {
+      "t": 80,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "result-with-steam"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 40,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.line",
+      "t": 40,
+      "window": 1.0,
+      "equals": "none"
+    },
+    {
+      "kind": "state",
+      "path": "phase",
+      "t": 55,
+      "window": 2,
+      "equals": "STEAM"
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 55,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 55,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "stop.btns",
+      "t": 55,
+      "window": 1.0,
+      "equals": [
+        "steam"
+      ]
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 80,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.kind",
+      "t": 80,
+      "window": 1.0,
+      "equals": "shot"
+    },
+    {
+      "kind": "state",
+      "path": "result.shots",
+      "t": 80,
+      "window": 1.0,
+      "equals": 1
+    },
+    {
+      "kind": "state",
+      "path": "result.line",
+      "t": 80,
+      "window": 1.0,
+      "equals": "steam"
+    },
+    {
+      "kind": "state",
+      "path": "result.line_ms",
+      "t": 80,
+      "window": 1.0,
+      "min": 15000,
+      "max": 40000
+    },
+    {
+      "kind": "state",
+      "path": "result.yield",
+      "t": 80,
+      "window": 1.0,
+      "min": 300,
+      "max": 420
+    }
+  ]
+}

@@ -1,0 +1,199 @@
+{
+  "name": "shot_result_persistent",
+  "description": "issue #15: the shot result is CAPTURED at the end of the brew and stays on HOME (READY) without a timeout — yield, time, ≈BAR are the shot's (≈BAR held during extraction, not the idle machine's), the curve is frozen; the machine going to sleep clears it",
+  "duration_s": 100,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "action",
+      "name": "brew"
+    },
+    {
+      "t": 45,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "result"
+    },
+    {
+      "t": 88,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "result-later"
+    },
+    {
+      "t": 90,
+      "target": "ui",
+      "cmd": "raw_write",
+      "sub": 1,
+      "words": [
+        1
+      ]
+    },
+    {
+      "t": 96,
+      "target": "ui",
+      "cmd": "raw_write",
+      "sub": 1,
+      "words": [
+        0
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "kind": "phase_seq",
+      "t0": 0,
+      "t1": 50,
+      "values": [
+        "READY",
+        "PRE",
+        "EXT",
+        "READY"
+      ]
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 20,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 40,
+      "window": 2,
+      "equals": true,
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 45,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.kind",
+      "t": 45,
+      "window": 1.0,
+      "equals": "shot"
+    },
+    {
+      "kind": "state",
+      "path": "result.shots",
+      "t": 45,
+      "window": 1.0,
+      "equals": 1
+    },
+    {
+      "kind": "state",
+      "path": "result.yield",
+      "t": 45,
+      "window": 1.0,
+      "min": 300,
+      "max": 420
+    },
+    {
+      "kind": "state",
+      "path": "result.time_ms",
+      "t": 45,
+      "window": 1.0,
+      "min": 20000,
+      "max": 40000
+    },
+    {
+      "kind": "state",
+      "path": "result.bar",
+      "t": 45,
+      "window": 1.0,
+      "min": 5
+    },
+    {
+      "kind": "state",
+      "path": "result.curve_n",
+      "t": 45,
+      "window": 1.0,
+      "min": 150
+    },
+    {
+      "kind": "state",
+      "path": "result.line",
+      "t": 45,
+      "window": 1.0,
+      "equals": "none"
+    },
+    {
+      "kind": "state",
+      "path": "press.bar",
+      "t": 45,
+      "window": 1.0,
+      "max": 3
+    },
+    {
+      "kind": "state",
+      "path": "phase_ui",
+      "t": 60,
+      "window": 1.0,
+      "equals": "READY"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t0": 42,
+      "t1": 88,
+      "equals": true,
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "result.captures",
+      "t0": 42,
+      "t1": 88,
+      "equals": 1,
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "chart.n",
+      "t": 85,
+      "window": 1.0,
+      "min": 150
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 93,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.last_clear",
+      "t": 93,
+      "window": 1.0,
+      "equals": "sleep"
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 99,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_writes_between",
+      "t0": 36,
+      "t1": 89,
+      "except_subs": [
+        0,
+        1,
+        112
+      ]
+    }
+  ]
+}

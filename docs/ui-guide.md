@@ -18,7 +18,8 @@ swiping) with one root and sheets — the reasoning is in [ux-audit-v617.md](ux-
 HOME ─ icon, tap ─► GRIND / BREW / WATER / STEAM   (live line · that feature's settings · HOLD TO START)
      ─ icon, hold ► starts the activity (650 ms)
      ─ gear ──────► SYSTEM ─ DISPLAY · SOUND · CLOCK · SCHEDULE · STOCK UI (sections, one open at a time)
-     │                     └ DIAGNOSTICS ─► DIAGNOSTICS
+     │                     ├ DIAGNOSTICS ─► DIAGNOSTICS
+     │                     └ UPDATES ─► CHECK NOW ─► the install view (unreleased, OTA phase 3, §25)
      └ error / offline hint, tap ─► DIAGNOSTICS
 ```
 
@@ -28,11 +29,11 @@ whole header is the target), or swipe right. There are no page dots, no edge zon
 | Page | Opened by | Contents |
 |---|---|---|
 | **HOME** | — (root) | clock (or the wordmark while the clock is not set) · phase chip · gauge · hero number · sub-line · chart (40 s) / one hint line · 3 stats · the 4 activity icons **with their targets underneath** (grind dose, brew weight, water amount, milk temperature) — or the STOP button(s) while something runs · the gear |
-| **GRIND** | tap the bean icon | live line *ON THE SCALE 0.0 G* · GRIND DOSE, GRIND MODE · HOLD TO START |
+| **GRIND** | tap the bean icon | live line *ON THE SCALE 0.0 G* · GRIND DOSE, GRIND MODE · **GRIND SIZE** ruler (v6.25): the grinder's measured grind size (word 37, read-only) on a *COARSE … FINE* scale 1..30 (mirrored like the physical dial on the bean container: FINE / FIN right, COARSE / GROV left), or 0..40 when the machine's gear-40 point is calibrated (word 75 ≠ 0xFFFF and word 75 − word 65 ≥ 100); values outside the scale pin to its ends, the tab still shows the number; *--* and no marker without a connection · HOLD TO START |
 | **BREW** | tap the cup icon | live line *BOILER 92.4° · GROUP 70°* · BREW WEIGHT, BREW TEMP, PRE-INFUSION, PRE-INF. TIME, PRE-INF. PRESSURE, GROUP HEAD (4 in view, the list scrolls) · HOLD TO START |
 | **WATER** | tap the drop icon | live line *WATER 99.9°* (word 40 — the "water sensor") · HOT WATER, WATER MODE · HOLD TO START. **v6.22:** on a controller that cannot dose (≤ 5.1.2, version unknown, scale fault) no rows — *MANUAL HOT WATER · RUNS UNTIL YOU TAP STOP* + the reason (§21) |
 | **STEAM** | tap the steam icon | live line *BOILER 130° · MILK 22.6°* · MILK TEMP, STEAM LEVEL · HOLD TO START |
-| **SYSTEM** | the gear | *MERAKI+ V6.18.1* · four section headers with a summary (**DISPLAY · SOUND** *ENGLISH* · **CLOCK** *16:35* · **SCHEDULE** *06:30 / OFF* · **STOCK UI**) + the **DIAGNOSTICS** row (*OK* / the error code / *DOWN*). Closed: 5 rows, no scrolling. A tap on a header opens it (and closes the other) |
+| **SYSTEM** | the gear | *MERAKI+ V6.18.1* · four section headers with a summary (**DISPLAY · SOUND** *ENGLISH* · **CLOCK** *16:35* · **SCHEDULE** *06:30 / OFF* · **STOCK UI**) + the **DIAGNOSTICS** row (*OK* / the error code / *DOWN*) + the **UPDATES** row (unreleased, §25). Closed: 6 rows; the first five as in v6.17, UPDATES one short scroll below. A tap on a header opens it (and closes the other) |
 | **DIAGNOSTICS** | SYSTEM's last row, or a tap on HOME's error / offline hint | STATUS, BOOT · SLOT · SWITCHER, NET, GRAPH (smooth / raw), PRESSURE · ESTIMATE, RAW COUNTERS, POWER BUTTON, TIME · SCHEDULE, SOUND (v6.18), ABOUT — scrolls vertically. Its chevron returns to where it was opened from |
 
 A feature page's live line turns **amber and names the reason** when a start is not possible (*NO
@@ -57,7 +58,11 @@ always the largest:
 | PRE-INFUSION / EXTRACTION | weight in the cup (word 39), label *IN THE CUP*, sub-line *STOPS AT 36.0 G* (v6.17: the target is stated once) | **raw pressure** (word 51, 0–1600) + inner ring = weight/target | time, ≈bar, flow (52) |
 | HOT WATER | weight (39) | weight / target | time, flow, boiler |
 | STEAM | milk temp (word 48) | 20–80 °C, marker = target | time, boiler (word 47), level |
-| DONE (8 s) | final value | as for the activity | "DONE IN x S" |
+| DONE (8 s) — a short wand purge | final value | as for the activity | "DONE IN x S" |
+| **SHOT RESULT** (after a brew; persistent, §24) | the yield, frozen (label *IN THE CUP*), chip *DONE · 16:34* + ✕ | yield / target, marker = target | dose, ≈bar (held), brew temp — or *STEAM / WATER x S* in the third field |
+| **GRIND RESULT** (persistent, §24) | the dose on the grind scale (word 38), frozen (label *DOSE*) | weight / target, marker = target | time, target, grind size |
+| **WATER RESULT** (persistent, §24) | the dispensed weight, frozen (label *IN THE CUP*) | weight / target (manual: no marker) | time, target (or *MAN.*), boiler |
+| **STEAM RESULT** (persistent, §24) | the milk temp, frozen | 20–80 °C, marker = target | time, boiler, level |
 
 **Pressure labelling (v6.10; v6.11: shorter texts; v6.17: `≈BAR`):** the gauge still shows the raw scale. The bar
 value is labelled `≈BAR` (v6.11–v6.16: `≈BAR EST.`; v6.10: `≈BAR · EST.`) and the chart `PRESSURE` (v6.10:
@@ -72,6 +77,7 @@ caveats: [calibration.md §16](calibration.md#16-pressure-estimate-v610). (Up to
 | Element | Zone | Gesture |
 |---|---|---|
 | GRIND / BREW / WATER / STEAM (HOME, idle) | circles r=30 around (150 / 210 / 270 / 330, 372); the target text is at y 405 | **tap** = open the feature's page · **hold ≥ 650 ms** = start (a ring fills around the icon) |
+| ✕ on the shot / steam result (HOME, §24) | circle r=22 (44 px) around the ✕ right of the chip, y = 90 | tap = dismiss → the live HOME |
 | STOP (HOME, while something runs) | one button: 124..356 × 342..402 (232 × 60 px; pill 216 × 54) · two buttons (main activity + latched steam): 80..240 and 240..400 × 342..402 (pills 152 × 54) | tap |
 | Gear (HOME) | 208..271 × 426..471 (64 × 46 px) | tap = SYSTEM (no frame) |
 | Error / offline hint (HOME, only in those two states) | 88..392 × 236..294 | tap = DIAGNOSTICS |
@@ -434,3 +440,94 @@ but **these specific bits are not yet confirmed on Gen 2** — issue #1 awaits t
   shows an icon, Meraki+ therefore also blocks starts while the tank is low — unchanged from v6.23.
 * **Tests:** UI self-test section *v6.24 water tank messages* (14 bit combinations × EN/DA, guards unchanged, clear →
   READY, text widths); SIM scenario `fault_water_tank` (SIM state `err.id` / `err.code`).
+
+## 23. Bean container message (v6.25, work_sta bit 8)
+
+Until v6.25, lifting the bean container (hopper) off the machine showed *ASLEEP* / *SOVER*: `phase_raw()` read
+work_sta (word 33) bit 8 clear as sleep. Bit 8 is the bean-container switch — the stock UI shows
+`lackBeenTank.png` for exactly that bit (see the evidence comment at §22). The same work_sta value `0x0001`
+also occurs in the drain/sleep task (word 1 = 1), which is why the bit alone is ambiguous: word 1 and word 0
+disambiguate it. v6.25 therefore checks sleep first (word 1 = 1, or word 0 = 0 = the MCU sleep task), no link
+stays *OFFLINE*, and only then reads bit 8 clear as the new **BEAN** phase.
+
+| State (link up) | Phase | HOME chip (EN / DA) | HOME sub-line (EN / DA) |
+|---|---|---|---|
+| word 33 bit 8 clear, word 0 = 1, word 1 = 0 | BEAN | *MISSING* / *MANGLER* (amber) | *BEAN CONTAINER MISSING · FIT IT* / *BØNNEBEHOLDER MANGLER · SÆT DEN I* |
+| word 1 = 1 (drain/sleep) | SLEEP | *ASLEEP* / *SOVER* | *WAKING UP…* / *VÅGNER…* |
+| word 0 = 0 (power off, MCU sleep task) | SLEEP | *ASLEEP* / *SOVER* | *WAKING UP…* / *VÅGNER…* |
+| no link | OFFLINE | *OFFLINE* | *NO RESPONSE…* |
+
+* **Display only.** The four start guards keep blocking exactly as they did when the state was mislabelled sleep;
+  the guard text is now *FIT THE BEAN CONTAINER* / *SÆT BØNNEBEHOLDEREN I* (also HOME's hint line). No frame-policy
+  rule, no control write and no calibration change. A running activity (grind/brew/water/steam) and real error words
+  keep priority over the container state, as before.
+* **Evidence:** Gen 1 hardware session 2026-11-26 (controller 5.1.4): lifting the container cleared bit 8 with
+  word 0 = 1 / word 1 = 0 and E1/E2/E3 = 0; the old build showed SOVER, the fixed build shows the bean message;
+  putting it back returns READY. SIM: `bean_tank` switch event in `sim/mcu_sim.py` (idle work_sta recomputed from
+  it), scenario `bean_container_missing`, UI self-test section `st_bean` (EN + DA). Gen 2: not verified yet.
+
+## 24. Persistent shot result (unreleased, issue #15)
+
+Before, the DONE view after a shot lasted 8 s, showed the **idle machine's live** stat fields (≈BAR 0.7, FLOW 0) and
+was gone as soon as anything else ran — steaming milk during or after the shot replaced it with the steam's DONE.
+Now **every activity** (grind, brew, hot water, steam) is **captured when it ends** and HOME keeps showing its result
+until you close it. The hero number and the stats follow the activity: a shot shows yield · time · dose · ratio ·
+≈BAR · brew temp; a grind and hot water show the weight and the time; steam shows the milk temperature and the time.
+
+**What is shown** (HOME's own layout, frozen; the four icons with their targets and the gear are unchanged):
+
+| Element | Shot result | Grind result | Hot-water result | Steam result |
+|---|---|---|---|---|
+| Chip | *DONE · 16:34* / *FÆRDIG · 16:34* (local time of the end; 12 h drops A.M./P.M. if it does not fit) + a round ✕ | same, in grind's colour | same, in water's colour | same, in steam's colour |
+| Label · hero | *IN THE CUP* · the yield (g) | *DOSE* / *DOSIS* · the weight on the grind scale (word 38, g) | *IN THE CUP* · the dispensed weight (g) | *MILK · TARGET 65.0°* (wand: *MILK PROBE*) · the milk temperature |
+| Sub-line | *DONE IN 28.9 S · 1:2.0* (yield : dose) | *DONE IN 9.5 S* | *DONE IN 9.0 S* | *DONE IN 30.2 S* (auto-stop: *· RISES ≈4° MORE* while it still rises) |
+| Chart | the shot's own pressure area + weight line, over the shot's duration | the weight + the target line | the pressure area + weight line | the milk temperature + the target line |
+| Stats | *DOSE · ≈BAR · BREW TEMP* | *TIME · TARGET · SIZE* (*TID · MÅL · GRAD*) | *TIME · TARGET · BOILER* (manual run: *MAN.*) | *TIME · BOILER · LEVEL* |
+| Ring | yield vs. the brew target (marker = target) | weight vs. the grind target | weight vs. the water target (manual: no marker) | milk vs. target |
+
+* **Captured at the end, not live.** Time = the brew's own duration (pre-infusion + extraction). ≈BAR = the highest
+  conditioned pressure **held for 2 s** during the brew (a start spike is not a peak). BREW TEMP = the brew setpoint
+  (word 11). DOSE = the grind measured since the previous shot (≤ 30 min old), otherwise the grind dose setting. The
+  yield follows the post-drip for 5 s as a running maximum (the weight stop is predictive, the cup keeps gaining a
+  little; lifting the cup does not lower it); the steam result's milk temperature likewise for 12 s (it keeps rising
+  ~4 °C after an auto-stop). A grind's weight follows the settling grounds for 5 s the same way (this is also the
+  measured dose of the next shot), hot water's weight the post-drip. Grind size (word 37) and the boiler temperature
+  are taken at the end. The curve is copied out of the history ring at the end (the live chart keeps only 40 s). A
+  grind / brew / water phase shorter than 0.6 s is a status glitch: it neither clears nor captures anything.
+* **Persistent** — no timeout. It goes away when you tap **✕**, when a **grind or a brew starts**, or when the machine
+  **sleeps** (word 1 = 1 / word 0 = 0, incl. auto off and the power button).
+* **Steam and hot water add a line to a shot, never replace it.** While they run, the normal live view + STOP takes over.
+  When they end, the shot result returns with *STEAM 41.3 S* (purple) or *WATER 9.0 S* / *VAND 9.0 S* (blue) in the
+  third stat field (the latest one wins). Steam that ends during the brew (latched steam on top of a brew) is attached
+  when the shot is captured. A wand run shorter than 5 s is a purge and changes nothing.
+* **Everything else gets its own result.** A grind, hot water or steam that ends while **no shot result** exists
+  (none, or a grind / water / steam result) gets its own persistent result when it ends, replacing the previous one
+  (a grind already cleared it at its start; a wand purge < 5 s leaves it alone). There is no 8 s DONE after a grind or
+  hot water any more; only a lone wand purge still shows it.
+* While an error, OFFLINE or the bean-container message is active, HOME shows that as usual; the result comes back
+  when it clears. A pending start (*STARTING …*) shows the live view; holding an icon shows its *HOLD · …* hint in the
+  result's sub-line.
+* **Touch:** the ✕ is a 44 px circle right of the chip. The four icons stay usable (tap = page, hold = start).
+* **Display only.** No frame, no config write, no frame-policy or MCU change. SIM state `result` {on, shown, kind
+  (shot / grind / water / steam), time_ms, yield, target, dose, dose_measured, brew_t, bar, milk, milk_target, line,
+  line_ms, clock, weight, size, manual, boiler, settle, curve_n, curve_ms, captures, shots, lines, dismissed, cleared,
+  last_clear}; layout target `result_close`; scenarios `shot_result_persistent`, `shot_result_steam_line`,
+  `shot_result_water_line`, `shot_result_dismiss`, `shot_result_next_clears`, `shot_result_grind`,
+  `shot_result_water`, `shot_result_steam_alone`; UI self-test section *issue #15 persistent result*; previews 119–131.
+
+## 25. Updates on the display (unreleased, OTA phase 3)
+
+*SYSTEM › UPDATES* (the row below DIAGNOSTICS; its value is the installed version, or *V6.26 NEW* / *V6.26 READY* /
+*42 %*). **Nothing is contacted until you tap CHECK NOW.** Details and the security design: [ota-plan.md](ota-plan.md)
+"Phase 3 — implemented".
+
+| View | Contents |
+|---|---|
+| UPDATES | title, the SYSTEM line (version · TRIAL / FAILED / FALLBACK), hero = the installed version / *CHECKING* / *UP TO DATE* / *V6.26 NEW*, *LAST CHECK 14:32 · …*, the consent note *ONLY WHEN YOU TAP · DOWNLOADS NOTHING*, BACK + **CHECK NOW** (*SHOW* once a release is known) |
+| install view | *V6.26 AVAILABLE* · *INSTALLED V6.25* · the release's ultrashort notes (CHANGELOG `### On the machine`, up to 4 lines) · *DOWNLOADS ONLY AFTER YOUR CHOICE* / *DOWNLOADING 42 %* / *DOWNLOADED · STARTS AT NEXT START* · **AT NEXT START** / **INSTALL NOW**; the chevron or a swipe = no |
+| locks | only BACK + the reason: *UPDATER MISSING · USE A COMPUTER*, *NEEDS AN INSTALL FROM A COMPUTER* (another launcher), *THIS VERSION IS ON TRIAL · TRY LATER* |
+
+Toasts: *V6.26 AVAILABLE*, *UP TO DATE*, *NO SIGNED RELEASE FOUND*, *NO CONNECTION TO GITHUB*, *SECURE CONNECTION
+FAILED*, *UPDATE REJECTED: SIGNATURE*, *OLDER VERSION REFUSED*, *DOWNLOAD DAMAGED · TRY AGAIN*, *NOT ENOUGH SPACE*,
+*NOT WHILE THE MACHINE IS BUSY*, *V6.26 STARTS AT NEXT START*, *STARTING V6.26*. INSTALL NOW returns to HOME and the
+new version starts as soon as the machine is idle; AT NEXT START at the next power-on. Previews 132–140.

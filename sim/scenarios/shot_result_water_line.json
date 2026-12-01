@@ -1,0 +1,147 @@
+{
+  "name": "shot_result_water_line",
+  "description": "issue #15: hot water ALONE first gets its own WATER result (the brew START clears it); hot water after the shot then ADDS a 'WATER <t> S' line to the shot result (it does not clear or replace it); while the water runs the live WATER view takes over",
+  "duration_s": 74,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "action",
+      "name": "water"
+    },
+    {
+      "t": 16,
+      "target": "ui",
+      "cmd": "action",
+      "name": "brew"
+    },
+    {
+      "t": 56,
+      "target": "ui",
+      "cmd": "action",
+      "name": "water"
+    },
+    {
+      "t": 59,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "water-running"
+    },
+    {
+      "t": 72,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "result-with-water"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "state",
+      "path": "result.kind",
+      "t": 14,
+      "window": 1.0,
+      "equals": "water"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 14,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 19,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.last_clear",
+      "t": 19,
+      "window": 1.0,
+      "equals": "brew"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 54,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.line",
+      "t": 54,
+      "window": 1.0,
+      "equals": "none"
+    },
+    {
+      "kind": "state",
+      "path": "phase",
+      "t": 59,
+      "window": 1,
+      "equals": "WATER"
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 59,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 59,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 72,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.kind",
+      "t": 72,
+      "window": 1.0,
+      "equals": "shot"
+    },
+    {
+      "kind": "state",
+      "path": "result.shots",
+      "t": 72,
+      "window": 1.0,
+      "equals": 1
+    },
+    {
+      "kind": "state",
+      "path": "result.line",
+      "t": 72,
+      "window": 1.0,
+      "equals": "water"
+    },
+    {
+      "kind": "state",
+      "path": "result.line_ms",
+      "t": 72,
+      "window": 1.0,
+      "min": 4000,
+      "max": 15000
+    },
+    {
+      "kind": "state",
+      "path": "result.yield",
+      "t": 72,
+      "window": 1.0,
+      "min": 300,
+      "max": 420
+    }
+  ]
+}

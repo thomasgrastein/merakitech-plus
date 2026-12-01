@@ -1,0 +1,186 @@
+{
+  "name": "shot_result_water",
+  "description": "issue #15: hot water ALONE gets its own persistent result (dispensed weight + time) — captured at the end, no 8 s DONE, kept without timeout; sleep clears it",
+  "duration_s": 80,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "action",
+      "name": "water"
+    },
+    {
+      "t": 6,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "water-running"
+    },
+    {
+      "t": 30,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "water-result"
+    },
+    {
+      "t": 66,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "water-result-later"
+    },
+    {
+      "t": 70,
+      "target": "ui",
+      "cmd": "raw_write",
+      "sub": 1,
+      "words": [
+        1
+      ]
+    },
+    {
+      "t": 76,
+      "target": "ui",
+      "cmd": "raw_write",
+      "sub": 1,
+      "words": [
+        0
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 1,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "phase",
+      "t": 5,
+      "window": 1.0,
+      "equals": "WATER"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 5,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.kind",
+      "t": 30,
+      "window": 1.0,
+      "equals": "water"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 30,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.weight",
+      "t": 30,
+      "window": 1.0,
+      "min": 300,
+      "max": 500
+    },
+    {
+      "kind": "state",
+      "path": "result.time_ms",
+      "t": 30,
+      "window": 1.0,
+      "min": 2000,
+      "max": 30000
+    },
+    {
+      "kind": "state",
+      "path": "result.curve_n",
+      "t": 30,
+      "window": 1.0,
+      "min": 20
+    },
+    {
+      "kind": "state",
+      "path": "result.line",
+      "t": 30,
+      "window": 1.0,
+      "equals": "none"
+    },
+    {
+      "kind": "state",
+      "path": "result.shots",
+      "t": 30,
+      "window": 1.0,
+      "equals": 0
+    },
+    {
+      "kind": "state",
+      "path": "shown.unit",
+      "t": 30,
+      "window": 1.0,
+      "contains": "G"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t0": 30,
+      "t1": 66,
+      "equals": true,
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "result.captures",
+      "t0": 30,
+      "t1": 66,
+      "equals": 1,
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "phase_ui",
+      "t": 50,
+      "window": 1.0,
+      "equals": "READY"
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 73,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.last_clear",
+      "t": 73,
+      "window": 1.0,
+      "equals": "sleep"
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 79,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_writes_between",
+      "t0": 30,
+      "t1": 69,
+      "except_subs": [
+        0,
+        1,
+        112
+      ]
+    }
+  ]
+}

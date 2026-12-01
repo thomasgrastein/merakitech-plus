@@ -2544,11 +2544,80 @@ Gen 2 machine where Meraki+ v6.23 runs: removing the water tank showed *ERROR ·
    35/35 EN + DA (22/35 vs the v6.23 SIM). Full E2E **52/52 EN** and **52/52 DA**, quick 5/5; `sim/selftest.py` 204/0; installer 152/152, launcher (96 power-cut states), switcher 55/0, upd 115/115; hygiene + bin/ drift OK (official zig 0.17.1). Gen 2 bits not verified (issue #1
    asks for the DIAGNOSTICS values); not yet on a machine.
 
+## CHANGES-v6.25
+
+**Grind size ruler + bean container message** (both display-only and read-only; details in
+[ui-guide.md](../ui-guide.md), GRIND page and §23).
+
+1. **Grind size ruler (GRIND page):** word 37 (grind gear, already polled) on a *COARSE … FINE* ruler between GRIND
+   MODE and HOLD TO START (`TX_GS_TITLE`, `TX_GS_FINE`, `TX_GS_COARSE`), mirrored like the physical dial on the bean
+   container (`gs_px()`: FINE at the right end). Scale 1..30, or 0..40 when word 75 ≠ 0xFFFF and word 75 − word 65 ≥ 100
+   (the controller's rule); out-of-scale values pin to the ends; `--` without a value. HOME's grind stat is SIZE / GRAD
+   (signed word 37). SIM state `grind_size`; scenario `grind_size_ruler`; self-test section (7 checks).
+2. **Bean container (work_sta word 33 bit 8):** `phase_raw()` read bit 8 clear as sleep. Now sleep = word 1 = 1 or
+   word 0 = 0, offline = no link, and only then bit 8 clear = new phase `PH_BEAN` (`TX_PH_BEAN` amber chip, `TX_H_BEAN`
+   HOME subline, `TX_G_BEAN` guard text). The start guards block exactly as before. SIM `bean_tank` switch; scenario
+   `bean_container_missing`; self-test section (4 checks).
+3. **Unchanged:** frames, frame policy, guards' decisions, grinder calibration (never written), `config.json`.
+4. **Verification:** UI self-test **603 / 0** EN and DA; `grind_size_ruler` 46/46 and `bean_container_missing` 19/19
+   EN + DA; full E2E EN + DA (CI `merge-gate`), quick 5/5; `sim/selftest.py` 204/0; hygiene + bin/ drift OK (official
+   zig 0.17.1). **Hardware-verified on Gen 1** (same source, previous version string): ruler tab 1 / 15 / 30 = word 37
+   at FINE / middle / COARSE, mirrored orientation confirmed against the dial, bean container lifted → MANGLER, back →
+   KLAR; 0 CRC errors, `config.json` byte-identical.
+
+## CHANGES-unreleased — persistent shot result (issue #15)
+
+**The result of every activity — shot, grind, hot water, steam — stays on HOME until it is dismissed** (display only; user-facing description in
+[ui-guide.md §24](../ui-guide.md#24-persistent-shot-result-unreleased-issue-15)). Design: proposal A of the issue #15
+review (HOME's own skeleton, frozen; the four icons + targets unchanged).
+
+1. **State:** `sres` (the result: kind `SRK_SHOT` / `SRK_GRIND` / `SRK_WATER` / `SRK_STEAM`, end time + wall clock,
+   duration, yield (= the weight for grind / water), target (water: 0 = MANUAL), dose (+ measured flag), brew setpoint,
+   held peak pressure, grind size, milk/target/boiler/level, the added line, a frozen curve of up to 640 samples in
+   `cmode` `SRM_SHOT` (pressure + weight) / `SRM_GRIND` (weight) / `SRM_MILK`) and `srt` (tracking). `sr_track()` runs in `ui_update()` after the phase tracking and works on **edges of
+   the main activity** (`sr_mk(phase_main)`: grind / brew / water — steam separately by `stm.kind`), so a brew that hands
+   over to concurrent steam (EXT → STEAM, both "active" for `act`) is still an end. A link gap is not an edge.
+2. **Capture (`sr_cap_shot`)** at the brew's end: duration from the brew's own start; the yield = `w_disp()` of the
+   latched source, then a running max for `SR_SETTLE_MS` 5 s (stops on a drop > 3 g = cup lifted, or any activity);
+   ≈BAR = the highest conditioned pressure held for `SR_PK_HOLD` 20 samples of in-brew history (plain max for a brew
+   shorter than that); dose = the grind measured since the previous shot (≤ 30 min, ≥ 1 g; the grind's running max
+   for 5 s) else `S_GRINDW`; the curve is copied from the history ring (`g_pd`/`g_wd`/`g_a`).
+3. **Lines / own results:** water end → `SRL_WATER` on a **shot** result, otherwise a **water result** (`sr_cap_water`:
+   the latched weight with the shot's post-drip running max, `wd.man`, the target, word 40); grind end → a **grind
+   result** (`sr_cap_grind`: `srt.gr_w10` = the measured dose, followed for 5 s, word 37, `S_GRINDW`, the weight curve);
+   steam end → `SRL_STEAM` on a shot result, held in `srt.st_*` and attached at capture when it ended during the brew;
+   otherwise a **steam result** (`sr_cap_steam`, milk running max for 12 s). A wand/unknown run < `SR_PURGE_MS` 5 s is
+   ignored (purge); AUTO always counts. A grind / brew / water phase shorter than `SR_GLITCH_MS` 0.6 s (a single
+   status sample) neither clears nor captures; the clear of a real grind / brew start comes 0.6 s after its edge
+   (`srt.clr`), invisible because the live view has taken over.
+4. **Clear:** grind start, brew start, `PH_SLEEP` or `V_OFF` (`SRC_*` in `last_clear`), and the ✕ (`T_SRX`,
+   `sr_dismiss()`: also ends the old 8 s DONE window, the ring fades from the result colour).
+5. **Shown (`sr_shown`)** when a result exists and `phase_main` is READY or HEAT, no steam, no pending start.
+   `home_model()` then overrides HOME's fields (`sr_model`: chip text `TX_H_DONE_AT`, `TX_H_DONE_RATIO`, `TX_ST_DOSE`,
+   `TX_ST_BREWT`, line labels `TX_ST_STEAMR` / `TX_ST_WATERR`), and `draw_home()` adds the ✕ in `W_CHIP` (the CRC pill
+   is not drawn on the result), `sr_chart()` in `W_CHART` and the tinted line pill in `W_STATS`. `act.ph` /
+   `phase_ui` are unchanged (the 8 s DONE still exists internally — the weight-source latch uses it).
+6. **Unchanged:** frames, frame policy, guards, `config.json`, the MCU contract. Grind and hot water alone no longer
+   show the 8 s DONE (only a lone wand purge does).
+7. **Tests:** UI self-test section *issue #15 persistent shot result* (22 checks; 7 mutants killed: steam replacing the
+   shot, water ignored, no sleep clear, live ≈BAR, no grind clear, a 2-min timeout, the live chart). Two v6.9 checks of
+   the live idle chart dismiss the result first. SIM state `result`, layout target `result_close`, scenarios
+   `shot_result_persistent`, `shot_result_steam_line`, `shot_result_water_line`, `shot_result_dismiss`,
+   `shot_result_next_clears`; previews 119–128 (`MERAKIPLUS_PV_RESULT_ONLY=1` renders only those).
+8. **All four activities (maintainer, PR #16 review):** the grind / water / steam-alone results above; `sr_model` adapts
+   hero + stats per kind (new string `TX_ST_TARGETR` TARGET / MÅL), `sr_chart` draws the grind's weight + target line.
+   Self-test checks for the grind result (values captured at the end, frozen against a lifted portafilter and a new
+   grind size, 10 min persistent, ✕), the water result (values, frozen, persistent, MANUAL = *MAN.* without a ring
+   marker), steam after a water result (own steam result), a grind start clearing a steam result, a purge leaving a
+   grind result, sleep clearing it, and the grind/water stat trios in the layout check. Scenarios `shot_result_grind`,
+   `shot_result_water`, `shot_result_steam_alone`; `shot_result_next_clears` and `shot_result_water_line` now expect
+   the grind / water results. Previews 129–131 (grind, water, manual water).
+
 ## Appendix A — string table (id / EN / DA)
 
 <!-- I18N-APPENDIX:BEGIN (generated by i18n_appendix.py — edit STR_TABLE in merakiplus.c, not here) -->
 
-**488 string ids × 2 languages** (54 are the same in EN and DA: units, proper names, technical words and commands). Class = the field the string is shown in; the self-test measures every classified string in both languages against the field's pixel budget (`-` = measured in its context by the layout tests). `%s`/`%d` are placeholders for numbers and names; text in `code font` inside a string is shown in lower case (paths, commands). Source: `round_v6/strings.tsv` (`--dump-strings`). The EN and DA columns are the UI's actual strings and are deliberately kept in both languages.
+**555 string ids × 2 languages** (55 are the same in EN and DA: units, proper names, technical words and commands). Class = the field the string is shown in; the self-test measures every classified string in both languages against the field's pixel budget (`-` = measured in its context by the layout tests). `%s`/`%d` are placeholders for numbers and names; text in `code font` inside a string is shown in lower case (paths, commands). Source: `round_v6/strings.tsv` (`--dump-strings`). The EN and DA columns are the UI's actual strings and are deliberately kept in both languages.
 
 
 **Units (identical in both languages)**
@@ -2578,6 +2647,9 @@ Gen 2 machine where Meraki+ v6.23 runs: removing the water tank showed *ERROR ·
 | `TX_LV_BREW` | - | `BOILER %s° · GROUP %s°` | `KEDEL %s° · GRUPPE %s°` |
 | `TX_LV_WATER` | - | `WATER %s°` | `VAND %s°` |
 | `TX_LV_STEAM` | - | `BOILER %s° · MILK %s°` | `KEDEL %s° · MÆLK %s°` |
+| `TX_GS_TITLE` | - | `GRIND SIZE` | `MALEGRAD` |
+| `TX_GS_FINE` | - | `FINE` | `FIN` |
+| `TX_GS_COARSE` | - | `COARSE` | `GROV` |
 
 **Settings: row labels (SL), notes (SN) and hints (SH)**
 
@@ -2670,6 +2742,7 @@ Gen 2 machine where Meraki+ v6.23 runs: removing the water tank showed *ERROR ·
 |---|---|---|---|
 | `TX_PH_OFFLINE` | phase-chip | `OFFLINE` | `OFFLINE` |
 | `TX_PH_SLEEP` | phase-chip | `ASLEEP` | `SOVER` |
+| `TX_PH_BEAN` | phase-chip | `MISSING` | `MANGLER` |
 | `TX_PH_ERROR` | phase-chip | `ERROR` | `FEJL` |
 | `TX_PH_HEAT` | phase-chip | `HEATING UP` | `VARMER OP` |
 | `TX_PH_READY` | phase-chip | `READY` | `KLAR` |
@@ -2706,6 +2779,18 @@ Gen 2 machine where Meraki+ v6.23 runs: removing the water tank showed *ERROR ·
 | `TX_G_NOLINK` | toast | `NO CONNECTION` | `INGEN FORBINDELSE` |
 | `TX_G_ERROR` | toast | `ERROR ACTIVE · START BLOCKED` | `FEJL AKTIV · START SPÆRRET` |
 | `TX_G_SLEEP` | toast | `WAKING UP · ONE MOMENT` | `VÅGNER · ET ØJEBLIK` |
+| `TX_G_BEAN` | toast | `FIT THE BEAN CONTAINER` | `SÆT BØNNEBEHOLDEREN I` |
+
+**HOME (labels, sub-lines, hold hints, stats, chart, buttons)**
+
+| id | class | EN | DA |
+|---|---|---|---|
+| `TX_H_BEAN` | home-sub | `BEAN CONTAINER MISSING · FIT IT` | `BØNNEBEHOLDER MANGLER · SÆT DEN I` |
+
+**Guards and toasts**
+
+| id | class | EN | DA |
+|---|---|---|---|
 | `TX_G_BUSY` | toast | `ACTIVITY IN PROGRESS` | `AKTIVITET I GANG` |
 | `TX_G_WAIT` | toast | `ONE MOMENT…` | `ET ØJEBLIK…` |
 | `TX_G_NOCFG` | toast | `CONFIG MISSING · START BLOCKED` | `CONFIG MANGLER · START SPÆRRET` |
@@ -2768,6 +2853,8 @@ Gen 2 machine where Meraki+ v6.23 runs: removing the water tank showed *ERROR ·
 | `TX_H_AUTOSTOP_T` | home-sub | `STOPS AT %s°` | `STOPPER VED %s°` |
 | `TX_H_WAND_NOSTOP` | home-sub | `RELEASE THE WAND TO STOP` | `SLIP WAND FOR AT STOPPE` |
 | `TX_H_DONE_RISE` | home-sub | `DONE IN %s · RISES ≈%s° MORE` | `FÆRDIG PÅ %s · STIGER ≈%s° TIL` |
+| `TX_H_DONE_AT` | phase-chip | `DONE · %s` | `FÆRDIG · %s` |
+| `TX_H_DONE_RATIO` | home-sub | `DONE IN %s · 1:%s` | `FÆRDIG PÅ %s · 1:%s` |
 | `TX_H_NORESP` | home-sub | `NO CONNECTION TO THE MACHINE` | `INGEN FORBINDELSE TIL MASKINEN` |
 | `TX_H_WAKING` | home-sub | `WAKING UP…` | `VÅGNER…` |
 | `TX_H_HEATING_TO` | home-sub | `HEATING TO %s°` | `PÅ VEJ MOD %s°` |
@@ -2783,10 +2870,15 @@ Gen 2 machine where Meraki+ v6.23 runs: removing the water tank showed *ERROR ·
 | `TX_ST_PULSE` | - | `PULSE` | `PULS` |
 | `TX_ST_FLOW` | - | `FLOW` | `FLOW` |
 | `TX_ST_CURRENT` | - | `CURRENT` | `STRØM` |
-| `TX_ST_GRINDSTEP` | - | `STEP` | `TRIN` |
+| `TX_ST_GRINDSTEP` | - | `SIZE` | `GRAD` |
 | `TX_ST_BOILER` | - | `BOILER` | `KEDEL` |
 | `TX_ST_STEAMBOILER` | - | `STEAM` | `DAMP` |
 | `TX_ST_LEVEL` | - | `LEVEL` | `NIVEAU` |
+| `TX_ST_DOSE` | - | `DOSE` | `DOSIS` |
+| `TX_ST_BREWT` | - | `BREW TEMP` | `BRYGTEMP` |
+| `TX_ST_STEAMR` | - | `STEAM` | `DAMP` |
+| `TX_ST_WATERR` | - | `WATER` | `VAND` |
+| `TX_ST_TARGETR` | - | `TARGET` | `MÅL` |
 | `TX_ST_GROUP` | - | `GROUP` | `GRUPPE` |
 | `TX_ST_WEIGHT` | - | `WEIGHT` | `VÆGT` |
 | `TX_ST_MILK` | - | `MILK` | `MÆLK` |
@@ -2936,8 +3028,8 @@ Gen 2 machine where Meraki+ v6.23 runs: removing the water tank showed *ERROR ·
 | `TX_DV_YES` | diag-value | `YES` | `JA` |
 | `TX_DV_NO` | diag-value | `NO` | `NEJ` |
 | `TX_DV_MAINS` | - | `%u V · %u HZ` | `%u V · %u HZ` |
-| `TX_DV_VERSION` | - | `MERAKI+ V6.24` | `MERAKI+ V6.24` |
-| `TX_DV_VERSION_RO` | - | `MERAKI+ V6.24 RO` | `MERAKI+ V6.24 RO` |
+| `TX_DV_VERSION` | - | `MERAKI+ V6.25` | `MERAKI+ V6.25` |
+| `TX_DV_VERSION_RO` | - | `MERAKI+ V6.25 RO` | `MERAKI+ V6.25 RO` |
 
 **Other**
 
@@ -2954,6 +3046,70 @@ Gen 2 machine where Meraki+ v6.23 runs: removing the water tank showed *ERROR ·
 |---|---|---|---|
 | `TX_T_UPD_VENDOR` | toast | `VENDOR UPDATE FOUND · RUN INSTALL` | `PRODUCENT-OPD. · KØR INSTALL` |
 | `TX_T_UPD_ROLLED` | toast | `%s FAILED · BACK ON %s` | `%s FEJLEDE · TILBAGE PÅ %s` |
+
+**Other**
+
+| id | class | EN | DA |
+|---|---|---|---|
+| `TX_UPD_ROW` | - | `UPDATES` | `OPDATERINGER` |
+| `TX_UPD_S_CHECKING` | - | `CHECKING` | `TJEKKER` |
+| `TX_UPD_S_AVAIL` | - | `%s NEW` | `%s NY` |
+| `TX_UPD_S_READY` | - | `%s READY` | `%s KLAR` |
+| `TX_UPD_S_LOADING` | - | `%d %%` | `%d %%` |
+| `TX_UPD_TITLE` | - | `UPDATES` | `OPDATERINGER` |
+| `TX_UPD_H_CHECKING` | - | `CHECKING` | `TJEKKER` |
+| `TX_UPD_H_CURRENT` | - | `UP TO DATE` | `OPDATERET` |
+| `TX_UPD_H_NEW` | - | `%s NEW` | `%s NY` |
+| `TX_UPD_NEVER` | status | `NOT CHECKED SINCE START` | `IKKE TJEKKET SIDEN START` |
+| `TX_UPD_LAST` | status | `LAST CHECK %s · %s` | `SENESTE TJEK %s · %s` |
+| `TX_UPD_R_CURRENT` | - | `UP TO DATE` | `OPDATERET` |
+| `TX_UPD_R_NONE` | - | `NO SIGNED RELEASE` | `INGEN SIGNERET UDGIVELSE` |
+| `TX_UPD_R_AVAIL` | - | `%s AVAILABLE` | `%s ER NY` |
+| `TX_UPD_R_FAIL` | - | `FAILED` | `FEJLEDE` |
+| `TX_UPD_CONSENT` | note | `ONLY WHEN YOU TAP · DOWNLOADS NOTHING` | `KUN NÅR DU TRYKKER · HENTER INTET` |
+| `TX_UPD_F1` | foot-1 | `NOTHING ABOUT YOU IS SENT` | `INTET OM DIG SENDES` |
+| `TX_UPD_F2` | foot-2 | `SIGNED RELEASES ONLY` | `KUN SIGNEREDE UDGIVELSER` |
+| `TX_UPD_B_CHECK` | button | `CHECK NOW` | `TJEK NU` |
+| `TX_UPD_B_SHOW` | button | `SHOW` | `VIS` |
+| `TX_UPD_I_TITLE` | - | `%s AVAILABLE` | `%s TILGÆNGELIG` |
+| `TX_UPD_I_SUB` | - | `INSTALLED %s` | `INSTALLERET %s` |
+| `TX_UPD_I_NONOTES` | note | `NOTES: SEE THE RELEASE ON GITHUB` | `NOTER: SE UDGIVELSEN PÅ GITHUB` |
+| `TX_UPD_I_STATUS` | status | `DOWNLOADS ONLY AFTER YOUR CHOICE` | `HENTER FØRST NÅR DU HAR VALGT` |
+| `TX_UPD_I_STAGED` | status | `DOWNLOADED · STARTS AT NEXT START` | `HENTET · STARTER VED NÆSTE START` |
+| `TX_UPD_I_NOTE` | note | `INSTALLS ONLY WHILE THE MACHINE IS IDLE` | `INSTALLERES KUN NÅR MASKINEN ER LEDIG` |
+| `TX_UPD_I_F1` | foot-1 | `SIGNATURE CHECKED FIRST` | `SIGNATUREN TJEKKES FØRST` |
+| `TX_UPD_I_F2` | foot-2 | `A FAILED UPDATE ROLLS BACK` | `FEJL RULLES SELV TILBAGE` |
+| `TX_UPD_B_NEXT` | wide-button | `AT NEXT START` | `VED NÆSTE START` |
+| `TX_UPD_B_NOW` | wide-button | `INSTALL NOW` | `INSTALLER NU` |
+| `TX_UPD_P_DL` | status | `DOWNLOADING %d %%` | `HENTER %d %%` |
+| `TX_UPD_P_VERIFY` | status | `CHECKING THE SIGNATURE` | `TJEKKER SIGNATUREN` |
+| `TX_UPD_P_STAGE` | status | `SAVING THE NEW VERSION` | `GEMMER DEN NYE VERSION` |
+| `TX_UPD_P_CONNECT` | status | `CONNECTING TO GITHUB` | `FORBINDER TIL GITHUB` |
+| `TX_UPD_L_NOHELPER` | note | `UPDATER MISSING · USE A COMPUTER` | `OPDATERER MANGLER · BRUG EN COMPUTER` |
+| `TX_UPD_L_LAUNCHER` | note | `NEEDS AN INSTALL FROM A COMPUTER` | `KRÆVER INSTALLATION FRA COMPUTER` |
+| `TX_UPD_L_TRIAL` | note | `THIS VERSION IS ON TRIAL · TRY LATER` | `DENNE VERSION ER PÅ PRØVE · PRØV SENERE` |
+
+**Guards and toasts**
+
+| id | class | EN | DA |
+|---|---|---|---|
+| `TX_T_UPD_NONE` | toast | `UP TO DATE` | `OPDATERET` |
+| `TX_T_UPD_NOREL` | toast | `NO SIGNED RELEASE FOUND` | `INGEN SIGNERET UDGIVELSE` |
+| `TX_T_UPD_AVAIL` | toast | `%s AVAILABLE` | `%s TILGÆNGELIG` |
+| `TX_T_UPD_BUSY` | toast | `NOT WHILE THE MACHINE IS BUSY` | `IKKE MENS MASKINEN ARBEJDER` |
+| `TX_T_UPD_RUNNING` | toast | `UPDATE ALREADY RUNNING` | `OPDATERING KØRER ALLEREDE` |
+| `TX_T_UPD_NET` | toast | `NO CONNECTION TO GITHUB` | `INGEN FORBINDELSE TIL GITHUB` |
+| `TX_T_UPD_TLS` | toast | `SECURE CONNECTION FAILED` | `SIKKER FORBINDELSE FEJLEDE` |
+| `TX_T_UPD_SIG` | toast | `UPDATE REJECTED: SIGNATURE` | `OPDATERING AFVIST: SIGNATUR` |
+| `TX_T_UPD_HASH` | toast | `DOWNLOAD DAMAGED · TRY AGAIN` | `DOWNLOAD BESKADIGET · PRØV IGEN` |
+| `TX_T_UPD_SPACE` | toast | `NOT ENOUGH SPACE` | `IKKE NOK PLADS` |
+| `TX_T_UPD_OLDER` | toast | `OLDER VERSION REFUSED` | `ÆLDRE VERSION AFVIST` |
+| `TX_T_UPD_LAUNCHER` | toast | `NEEDS INSTALL FROM A COMPUTER` | `KRÆVER INSTALL FRA COMPUTER` |
+| `TX_T_UPD_TRIAL` | toast | `A TRIAL IS RUNNING · TRY LATER` | `EN PRØVE KØRER · PRØV SENERE` |
+| `TX_T_UPD_CHANGED` | toast | `NEW RELEASE · CHECK AGAIN` | `NY UDGIVELSE · TJEK IGEN` |
+| `TX_T_UPD_FAIL` | toast | `UPDATE FAILED` | `OPDATERING FEJLEDE` |
+| `TX_T_UPD_NOW` | toast | `STARTING %s` | `STARTER %s` |
+| `TX_T_UPD_NEXT` | toast | `%s STARTS AT NEXT START` | `%s STARTER VED NÆSTE START` |
 
 **DIAGNOSTICS (labels, values, full-width lines, ABOUT block)**
 

@@ -2,8 +2,9 @@
 
 | File | What | Built from |
 |---|---|---|
-| `merakiplus` | **Meraki+ v6.24** device binary (static ARMv7, musl). Installed as `/new_customer/merakiplus/rel/<version>-<sha8>/demo_v9`. | `src/merakiplus.c` |
+| `merakiplus` | **Meraki+ v6.25** device binary (static ARMv7, musl). Installed as `/new_customer/merakiplus/rel/<version>-<sha8>/demo_v9`. | `src/merakiplus.c` |
 | `merakiplus_boot` | the launcher (static ARMv7, no UI/network/UART). Installed as `/new_customer/demo_v9`; starts the chosen release and rolls back (docs/ota-plan.md phase 1b) | `src/merakiplus_boot.c` |
+| `merakiplus_upd` | the on-device updater (static ARMv7: Ed25519/SHA-256 from the Zig standard library, TLS = BearSSL with the pinned roots of `keys/tls/`). Installed into each release directory; SYSTEM › UPDATES runs it (`check`, `install`). Never a daemon, no listening socket (docs/ota-plan.md phase 3) | `src/merakiplus_upd.c`, `src/merakiplus_upd_net.c`, `src/merakiplus_crypto.zig`, `third_party/bearssl/` |
 | `merakiplus_snd` | sound helper (ARMv7, dynamic against the display's glibc 2.28; `dlopen`s the display's own `libmi_*.so` at run time). Installed into each release directory, next to `audio/` | `src/merakiplus_snd.c` |
 | `switcher` | gesture switcher daemon (center-hold 5 s → stock to Meraki+), only with `--gesture` | `boot/switcher.c` |
 | `merakiplus_boot` | `c0035acd75049bea2570a6ea99c4ab5d` | `./build.sh` → `build/merakiplus_boot` |
@@ -18,6 +19,32 @@
 **No vendor firmware, libraries or scripts are included here or anywhere in this repository.**
 
 ## Provenance of the ARM binaries
+
+**Unreleased — OTA phase 3, on-device update fetch (no version bump; built with the V6.25 string):** `merakiplus`
+(`3e38d831…`, also contains the unreleased persistent result of issue #15), `merakiplus_sim_arm` and the two host SIM builds rebuilt with the official zig 0.17.1 (SYSTEM › UPDATES:
+CHECK NOW, the install view with the release's ultrashort notes, AT NEXT START / INSTALL NOW). **New: `merakiplus_upd`**
+(`36f3df75…`, ~275 KB static ARMv7; review fixes 2026-11-27: 4 KiB URLs, max_seq after the healthy commit, built-in
+THIRD-PARTY-NOTICES; 2026-12-01: the running release is never offered or staged again, `--running`), now shipped in every release directory: the phase 2 verifier plus HTTPS (BearSSL,
+`third_party/bearssl/`, pinned roots `keys/tls/`), `check` and `install`. `merakiplus_boot`, `merakiplus_snd`,
+`switcher`, `tinj_hold`, `keyinj`, `grab_shim.so` and `audio/` are byte-identical to v6.25. **Not yet verified on a
+machine** (hardware plan: docs/ota-plan.md, "Phase 3 — implemented"). Covered by `tests/test_ota_fetch.py` (local
+TLS server, host + ARMv7 container), `tests/test_upd.py`, the UI self-test (EN + DA, also as a 32-bit ARM binary), the
+`ota_update_*` simulator scenarios (the real updater against a TLS stand-in for GitHub) and the full E2E suite. A live
+`merakiplus_upd_host check` against the real GitHub release (v6.25, two redirects, pinned roots) passed on 2026-11-26.
+
+**v6.25 (2026-11-26, grind size ruler + bean container message):** `merakiplus` (`ac0fa84c…`), `merakiplus_sim_arm`
+and the two host SIM builds were rebuilt from the v6.25 source with the official zig 0.17.1. Both changes are display-only
+and read-only: the GRIND page shows the grinder's measured grind size (word 37, already polled) on a ruler mirrored like
+the physical dial (FINE right, COARSE left), the HOME grind stat is SIZE / GRAD, and a lifted bean container (work_sta
+word 33 bit 8) shows *BEAN CONTAINER MISSING* / *MANGLER* instead of *ASLEEP*. No UART frame, frame-policy rule or guard
+changed, and the grinder calibration is never written. `merakiplus_boot`, `merakiplus_snd`, `switcher`, `tinj_hold`,
+`keyinj`, `grab_shim.so` and `audio/` are byte-identical to v6.24. **Hardware-verified on a Gen 1 machine** with the
+same source under the previous version string (`V6.24`; the release build differs only in the version string): the
+ruler tab read 1 / 15 / 30 = word 37 with the dial at FINE, middle and COARSE (scale 1..30 on that machine), the
+mirrored orientation was confirmed against the physical dial, HOME showed *GRAD* during a grind, and lifting the bean
+container showed *MANGLER* with the new subline, putting it back *KLAR*; 0 CRC errors, no error words, `config.json`
+byte-identical. Also covered by the UI self-test (EN + DA), `sim/selftest.py` and the full simulator E2E suite (EN + DA)
+incl. `grind_size_ruler` and `bean_container_missing`. The MQTT / Home Assistant work is not part of this release.
 
 **v6.24 (2026-11-25, water tank messages — issue #1):** `merakiplus` (`9182753f…`), `merakiplus_sim_arm` and the two
 host SIM builds were rebuilt from the v6.24 source with the official zig 0.17.1. The change is display-only: three
@@ -136,14 +163,15 @@ self-test and the simulator E2E suite.
 
 | File | md5 (this repo) | Built with |
 |---|---|---|
-| `merakiplus` (V6.24) | `9182753f4d277821f9f06b810a066096` | `./build.sh` → `build/merakiplus` |
-| `merakiplus_sim_arm` (V6.24) | `1c2b4ac4b1de1474b654ac4679d68537` | `./build.sh` → `build/merakiplus_sim_arm` |
+| `merakiplus` (V6.25 + unreleased) | `3e38d831f60e99fd374bd7bbcb71cd1d` | `./build.sh` → `build/merakiplus` |
+| `merakiplus_sim_arm` (V6.25 + unreleased) | `ea7e8244b7e3b3eaefff527dad1a1f27` | `./build.sh` → `build/merakiplus_sim_arm` |
 | `merakiplus_snd` (V6.18.1) | `a7659c176b8ef78385b0b612a69e81ca` | `./build.sh` → `build/merakiplus_snd` |
 | `switcher` | `e02a463c16278545c04b8e4022b8369f` | `./build.sh` → `build/switcher` |
 | `tinj_hold` | `e9806fb92e9b8a7e506a34639173c648` | `./build.sh` → `build/tinj_hold` |
 | `keyinj` | `a0cbd4bc2a670abe0e250ec34a193843` | `./build.sh` → `build/keyinj` |
-| `merakiplus_sim-linux-x86_64` (V6.24) | `8994c3a10ae40c2eceaca597c3d9c977` | `zig cc -target x86_64-linux-musl -DMERAKIPLUS_SIM -O2 -static -s src/merakiplus.c -lm` |
-| `merakiplus_sim-macos-arm64` (V6.24) | `f4b59e4452839d8549a9cb8c65ec6fdb` | `zig cc -DMERAKIPLUS_SIM -O2 -s src/merakiplus.c -lm` (Mach-O builds are not bit-reproducible) |
+| `merakiplus_upd` (unreleased, OTA phase 3) | `36f3df7582877f3c2bc371d3222d128d` | `./build.sh` → `build/merakiplus_upd` |
+| `merakiplus_sim-linux-x86_64` (V6.25 + unreleased) | `54793ebf9547b0e8c62d780d4822fdce` | `zig cc -target x86_64-linux-musl -DMERAKIPLUS_SIM -O2 -static -s src/merakiplus.c -lm` |
+| `merakiplus_sim-macos-arm64` (V6.25 + unreleased) | `7338b5c26e996d7a72485a2692879937` | `zig cc -DMERAKIPLUS_SIM -O2 -s src/merakiplus.c -lm` (Mach-O builds are not bit-reproducible) |
 
 The ARM builds above are reproducible: running `./build.sh` on the same sources with the **official**
 zig 0.17.1 release (the ziglang.org tarball CI installs) gives the same md5 on macOS and Linux,
@@ -154,23 +182,26 @@ reproducible file with the official toolchain (`switcher`, `tinj_hold`, `keyinj`
 Note that a zig cache shared with a Homebrew zig of the same version can hand its objects to the official
 zig: use a separate `ZIG_GLOBAL_CACHE_DIR`. `tests/hygiene.py` rejects Homebrew-built files in `bin/`. The Linux SIM build (`-target x86_64-linux-musl
 -static -s`) is reproducible the same way. CI enforces this on every push and PR
-(`tests/check_bins.py`): the committed `bin/` must be byte-identical to fresh builds of these eight
-reproducible targets, so a source change without a `bin/` rebuild fails CI. `grab_shim.so` (trimmed
-verified build, see below) and `merakiplus_sim-macos-arm64` (Mach-O is not bit-reproducible) are
-excluded from that check; `tests/hygiene.py` still md5-gates every file in `bin/`.
+(`tests/check_bins.py`): the committed `bin/` must be byte-identical to fresh builds of these ten
+reproducible targets (including the trimmed `grab_shim.so`, see below), so a source change without a `bin/`
+rebuild fails CI. Only `merakiplus_sim-macos-arm64` (Mach-O is not bit-reproducible) is excluded from that
+check; `tests/hygiene.py` still md5-gates every file in `bin/`.
 
-GitHub releases are maintained automatically by `.github/workflows/release.yml`: a `v*` tag push, a
-manual dispatch, or a push to `main` that bumps `VERSION` past the latest release builds, runs the
-full quick test gate and publishes the committed `bin/` assets (device binary, sound helper, switcher, `grab_shim.so`, the three
-WAVs from `audio/`, ARM SIM, Linux SIM, macOS SIM, `MD5SUMS`, `SHA256SUMS`) with the CHANGELOG section as notes. Re-runs update the existing release
-instead of creating a duplicate. The macOS SIM asset is the committed build from the table above —
+GitHub releases are built by `.github/workflows/release.yml` as **drafts**: a push to `main` that bumps
+`VERSION` past the latest release (or a manual run on `main`) builds, runs the full quick test gate from a cold
+zig cache and creates a draft with the committed `bin/` assets (device binary, sound helper, switcher, `grab_shim.so`, the three
+WAVs from `audio/`, ARM SIM, Linux SIM, macOS SIM, `MD5SUMS`, `SHA256SUMS`) with the CHANGELOG section as notes. CI never changes an existing release; the
+maintainer signs the draft and publishes it (docs/release-process.md). The macOS SIM asset is the committed build from the table above —
 CI does not rebuild it (no macOS runner needed), it ships exactly what `bin/MD5SUMS` lists.
 
 `grab_shim.so` (`c42076c807c54d477a5868977404186d`) is still the exact build that was verified on a real
 machine: its source change was comments/self-test text only and compiles to the same `.so` as before.
-Like the earlier verified builds it has only the non-loaded trailer removed (debug info, symbol table
-and section headers, which contained the original build machine's file paths); every loadable segment
-is byte-identical to the verified build, which is why its md5 differs from a `./build.sh` build.
+Like the earlier verified builds it has only the non-loaded trailer removed (section headers and the
+non-loaded sections after the last loadable segment); every loadable segment is byte-identical to the
+verified build. Since the security hardening (v6.25) `./build.sh` applies that trim deterministically —
+the file is cut at the end of the last program header's file range and `e_shoff`, `e_shentsize`, `e_shnum`
+and `e_shstrndx` are cleared — so `build/grab_shim.so` equals this file byte for byte (official zig 0.17.1)
+and the drift check and the signing rebuild cover it like every other binary. The bytes did not change.
 
 Earlier history: the V6.16 builds (after the rename) were `737db9b97dcea27764c682381b70dff2` (`merakiplus`) and
 `9c3f1fdb3692283a4c9e1cbaebc05a56` (`merakiplus_sim_arm`). The translated-source v6.14 build of `merakiplus` was `eb4d9360756e391df4cc95f92b875c90`

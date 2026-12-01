@@ -1,0 +1,162 @@
+{
+  "name": "shot_result_steam_alone",
+  "description": "issue #15: steam ALONE (no shot) gets its own persistent result (milk temperature + time); the next grind START clears it and the grind's end replaces it with the grind result",
+  "duration_s": 90,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "action",
+      "name": "steam"
+    },
+    {
+      "t": 3,
+      "target": "sim",
+      "event": {
+        "type": "wand",
+        "on": true
+      }
+    },
+    {
+      "t": 12,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "steaming"
+    },
+    {
+      "t": 50,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "steam-result"
+    },
+    {
+      "t": 60,
+      "target": "ui",
+      "cmd": "action",
+      "name": "grind"
+    },
+    {
+      "t": 86,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "grind-result"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 1,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "phase",
+      "t": 12,
+      "window": 2,
+      "equals": "STEAM"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 12,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.kind",
+      "t": 50,
+      "window": 1.0,
+      "equals": "steam"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 50,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.milk",
+      "t": 50,
+      "window": 1.0,
+      "min": 450
+    },
+    {
+      "kind": "state",
+      "path": "result.time_ms",
+      "t": 50,
+      "window": 1.0,
+      "min": 10000,
+      "max": 45000
+    },
+    {
+      "kind": "state",
+      "path": "result.line",
+      "t": 50,
+      "window": 1.0,
+      "equals": "none"
+    },
+    {
+      "kind": "state",
+      "path": "result.shots",
+      "t": 50,
+      "window": 1.0,
+      "equals": 0
+    },
+    {
+      "kind": "state",
+      "path": "result.curve_n",
+      "t": 50,
+      "window": 1.0,
+      "min": 50
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t0": 48,
+      "t1": 59,
+      "equals": true,
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 64,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.last_clear",
+      "t": 64,
+      "window": 1.0,
+      "equals": "grind"
+    },
+    {
+      "kind": "state",
+      "path": "result.kind",
+      "t": 86,
+      "window": 1.0,
+      "equals": "grind"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 86,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.captures",
+      "t": 86,
+      "window": 1.0,
+      "equals": 2
+    }
+  ]
+}

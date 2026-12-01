@@ -1,0 +1,204 @@
+{
+  "name": "shot_result_grind",
+  "description": "issue #15: a grind ALONE gets its own persistent result (dose weight on the grind scale + time) — captured at the end, no 8 s DONE, kept without timeout, dismissed with the ✕",
+  "duration_s": 80,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "action",
+      "name": "grind"
+    },
+    {
+      "t": 6,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "grinding"
+    },
+    {
+      "t": 30,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "grind-result"
+    },
+    {
+      "t": 68,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "grind-result-later"
+    },
+    {
+      "t": 72,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "result_close",
+      "ms": 90
+    },
+    {
+      "t": 77,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "dismissed"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 1,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "phase",
+      "t": 6,
+      "window": 1.0,
+      "equals": "GRIND"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 6,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 17,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.kind",
+      "t": 17,
+      "window": 1.0,
+      "equals": "grind"
+    },
+    {
+      "kind": "state",
+      "path": "result.kind",
+      "t": 30,
+      "window": 1.0,
+      "equals": "grind"
+    },
+    {
+      "kind": "state",
+      "path": "result.weight",
+      "t": 30,
+      "window": 1.0,
+      "min": 120,
+      "max": 260
+    },
+    {
+      "kind": "state",
+      "path": "result.yield",
+      "t": 30,
+      "window": 1.0,
+      "min": 120,
+      "max": 260
+    },
+    {
+      "kind": "state",
+      "path": "result.time_ms",
+      "t": 30,
+      "window": 1.0,
+      "min": 5000,
+      "max": 16000
+    },
+    {
+      "kind": "state",
+      "path": "result.curve_n",
+      "t": 30,
+      "window": 1.0,
+      "min": 30
+    },
+    {
+      "kind": "state",
+      "path": "result.target",
+      "t": 30,
+      "window": 1.0,
+      "min": 50,
+      "max": 300
+    },
+    {
+      "kind": "state",
+      "path": "shown.unit",
+      "t": 30,
+      "window": 1.0,
+      "contains": "G"
+    },
+    {
+      "kind": "state",
+      "path": "result.shots",
+      "t": 30,
+      "window": 1.0,
+      "equals": 0
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t0": 17,
+      "t1": 70,
+      "equals": true,
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "result.captures",
+      "t0": 17,
+      "t1": 70,
+      "equals": 1,
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "phase_ui",
+      "t": 40,
+      "window": 1.0,
+      "equals": "READY"
+    },
+    {
+      "kind": "state",
+      "path": "shown.unit",
+      "t": 66,
+      "window": 1.0,
+      "contains": "G"
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 75,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.last_clear",
+      "t": 75,
+      "window": 1.0,
+      "equals": "dismiss"
+    },
+    {
+      "kind": "state",
+      "path": "shown.unit",
+      "t": 76,
+      "window": 1.0,
+      "not_contains": "G"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_writes_between",
+      "t0": 20,
+      "t1": 80,
+      "except_subs": [
+        0,
+        1,
+        112
+      ]
+    }
+  ]
+}

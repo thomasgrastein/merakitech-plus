@@ -5,7 +5,7 @@ Normally used through ./install.sh and ./revert.sh. Python 3.8+, standard librar
 
     merakiplus.py status  --ip ADDR            read-only overview (safe)
     merakiplus.py scan                          find the display on your /24 (telnet fingerprint)
-    merakiplus.py install --ip ADDR [--persist] [--gesture] [--dry-run] [--yes]
+    merakiplus.py install --ip ADDR [--persist] [--gesture] [--dry-run] [--yes] [--allow-unsigned]
     merakiplus.py revert  --ip ADDR [--purge]  [--dry-run] [--yes]
     merakiplus.py verify-release DIR            check a downloaded release against its signed manifest
 
@@ -14,6 +14,12 @@ server on port 23. Commands are sent over that; files are pushed with the displa
 busybox `nc -l` (raw TCP), and every file is md5-verified after transfer and after install
 (plus SHA-256 when the display's busybox has sha256sum). On the computer every file is checked
 against the pinned SHA-256 and md5 tables below before anything is sent.
+
+Trust model (docs/signing.md): installs are SIGNED BY DEFAULT. Every file is checked against the pinned SHA-256/md5
+tables below AND against the Ed25519-signed manifest of release v<VERSION> (signed offline by the maintainer); without a
+valid signed manifest the installer stops. --allow-unsigned is the explicit escape hatch for development builds, and is
+refused on a display that already accepted a signed release unless --allow-downgrade is given too. Downloads come from
+the release tag v<VERSION> (--ref accepts only release tags and full commit SHAs), never from a moving branch.
 
 Safety model (see README "Security and OTA" and the disclaimer):
   * Slot A (/customer/demo_v9, libs, test.sh) is never written. config.json is never written.
@@ -58,18 +64,19 @@ import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "6.24"
+VERSION = "6.25"
 REPO = "thomasgrastein/merakitech-plus"
 RAW_BASE = "https://raw.githubusercontent.com/" + REPO + "/{ref}/bin/{name}"
 RAW_AUDIO = "https://raw.githubusercontent.com/" + REPO + "/{ref}/audio/{name}"
 
 # md5 of the shipped device binaries in bin/ (kept in sync with bin/MD5SUMS by CI).
 BIN_MD5 = {
-    "merakiplus": "9182753f4d277821f9f06b810a066096",
+    "merakiplus": "3e38d831f60e99fd374bd7bbcb71cd1d",
     "switcher": "e02a463c16278545c04b8e4022b8369f",
     "grab_shim.so": "c42076c807c54d477a5868977404186d",
     "merakiplus_snd": "a7659c176b8ef78385b0b612a69e81ca",
     "merakiplus_boot": "c0035acd75049bea2570a6ea99c4ab5d",
+    "merakiplus_upd": "36f3df7582877f3c2bc371d3222d128d",          # OTA phase 3: the on-device updater (in every release directory)
 }
 # v6.18: Meraki+'s own sounds (tools/gen_audio.py; docs/audio.md; v6.19: marimba / glockenspiel timbres) — installed next to the sound helper
 AUDIO_MD5 = {
@@ -80,11 +87,12 @@ AUDIO_MD5 = {
 # SHA-256 of the same files (docs/ota-plan.md phase 1a). Checked on the computer before upload, and on the display
 # when its busybox has sha256sum. md5 stays as well (the display always has md5sum; older docs/scripts quote it).
 BIN_SHA256 = {
-    "merakiplus": "df92571082c0dc975b92314f266d81b69c5d55666241624fa26ebf69f3685057",
+    "merakiplus": "3a69cb49eb7261c376cf33e964c0267734577688b798ad7d348443a74542db13",
     "switcher": "6af721e297e8d13dedc9ad9c14bf39d925eb7d4cc7ae9fab49f99b428873d5bf",
     "grab_shim.so": "c02f61b53ec4613f04950966bcfab7e7aa2ad53dfe1035eae22a542861d268d7",
     "merakiplus_snd": "84c06c507a04d0c06ae9250a60405f10bcf05b105e481144869180fd30d479cb",
     "merakiplus_boot": "4cbcc5fb20469ba25b79ee1523b4639a2a81af84e96b996e97d2af0d535fd8ed",
+    "merakiplus_upd": "d1644c3a3d114f1ce74f363ad34bcdb3a85f7417167cb0735852d714590c61aa",
 }
 AUDIO_SHA256 = {
     "start.wav": "4633a9ecd800119732886e5255f404d76eb9743dda3ebdd2c270d5106650ff01",
@@ -577,7 +585,8 @@ def get_binary(name, args, out, sub="bin"):
         with urllib.request.urlopen(url, timeout=60) as r:
             data = r.read()
     except Exception as e:
-        raise Abort(f"Download failed ({e}). Clone the repo instead: git clone https://github.com/{REPO}")
+        raise Abort(f"Download failed ({e}). Clone the repo and check out the latest release tag instead: "
+                    f"git clone https://github.com/{REPO}")
     if sha256b(data) != want256 or md5b(data) != want:
         raise Abort(f"Downloaded {name} has sha256 {sha256b(data)}, expected {want256} — refusing to use it.")
     out.ok(f"{name}: downloaded, sha256 {want256[:16]}… and md5 {want} verified")
@@ -847,23 +856,53 @@ def fetch_signed_manifest(args, o):
     return got[0], got[1].decode("ascii", errors="replace")
 
 
+def ota_max_seq(ota):
+    """The newest signed seq this display accepted, or None: max_seq, raised by a release the on-device updater staged
+    (trial_seq=<name> <seq>) once the launcher committed it as healthy (current=<name>). A rolled-back trial does not count
+    (src/merakiplus_upd.c state_read: the same rule)."""
+    ms = int(ota["max_seq"]) if ota.get("max_seq", "").isdigit() else None
+    t = ota.get("trial_seq", "").split()
+    if len(t) == 2 and t[1].isdigit() and t[0] and t[0] == ota.get("current") and int(t[1]) > (ms or 0):
+        ms = int(t[1])
+    return ms
+
+
 def check_signed_release(args, o, files, max_seq):
-    """Verify the installed files against the release's signed manifest (computer side). Returns the manifest or None
-    (unsigned / unreachable: a warning, or an abort with --require-signed). Never touches the display."""
+    """Verify the installed files against the release's signed manifest (computer side). Never touches the display.
+
+    Signed by default: no signed manifest (unsigned / unreachable) is an abort. --allow-unsigned (development builds,
+    offline) turns it into a warning — but not on a display that already accepted a signed release (it has max_seq),
+    unless --allow-downgrade is given as well. With --allow-unsigned, files that differ from the signed release of
+    v<VERSION> (a development commit between releases) are installed as UNSIGNED; a bad signature, an unknown key or
+    an older seq is refused either way. Returns the manifest, or None for an unsigned install."""
+    def unsigned(why):
+        if not args.allow_unsigned:
+            raise Abort(f"{why}. Installs are signed by default, so nothing was changed. Install a signed release "
+                        f"(the latest release tag, see README), or pass --allow-unsigned for a development build "
+                        f"you built or trust yourself (docs/signing.md).")
+        if max_seq is not None and not args.allow_downgrade:
+            raise Abort(f"{why}, and this display already accepted signed release seq {max_seq}: an unsigned install "
+                        "would bypass that. Nothing was changed. To install an unsigned development build on it on "
+                        "purpose, pass --allow-downgrade as well.")
+        o.warn(f"UNSIGNED install (--allow-unsigned): {why} — the files were checked against this installer's pinned "
+               "SHA-256 table only" + (f"; the display's max_seq {max_seq} is kept" if max_seq is not None else ""))
+        return None
+
     try:
         got = fetch_signed_manifest(args, o)
         if got is None:
-            msg = (f"no signed manifest found for v{VERSION} (offline, or the release is not signed yet) — the files "
-                   "were checked against this installer's pinned SHA-256 table only")
-            if args.require_signed:
-                raise Abort(msg.split(" — ")[0] + " and --require-signed was given. Nothing was changed.")
-            o.warn(msg)
-            return None
+            return unsigned(f"no signed manifest found for v{VERSION} (offline, or the release is not signed)")
         m = verify_manifest(got[0], got[1],
                             max_seq=None if args.allow_downgrade or max_seq is None else max_seq)
         if m["version"] != VERSION:
             raise SigError("format", f"the signed manifest is for v{m['version']}, this installer installs v{VERSION}")
-        verify_assets(m, files)
+        try:
+            verify_assets(m, files)
+        except SigError as e:
+            if args.allow_unsigned:
+                return unsigned(f"these files are not the signed release v{VERSION} ({e})")
+            raise SigError(e.kind, f"{e} — if this is a development checkout between releases, check out the latest "
+                                   "release tag (git checkout vX.Y) or pass --allow-unsigned")
     except SigError as e:
         raise Abort(f"signed release check FAILED ({e.kind}): {e}. Nothing was changed."
                     + (" Use --allow-downgrade to install an older release on purpose." if e.kind == "older" else ""))
@@ -872,6 +911,18 @@ def check_signed_release(args, o, files, max_seq):
     if max_seq is not None and m["seq"] < max_seq:
         o.warn(f"DOWNGRADE on purpose (--allow-downgrade): seq {max_seq} -> {m['seq']}")
     return m
+
+
+_REF = re.compile(r"v\d{1,4}\.\d{1,4}(?:\.\d{1,4})?\Z|[0-9a-f]{40}\Z")
+
+
+def check_ref(ref):
+    """--ref / MERAKIPLUS_REF: a release tag (vX.Y[.Z]) or a full 40-hex commit SHA — never a branch name, which can
+    move under you (the files must still match this installer's pins and the signed manifest)."""
+    if not _REF.match(ref or ""):
+        raise Abort(f"--ref/MERAKIPLUS_REF must be a release tag like v{VERSION} or a full 40-character commit SHA, "
+                    f"not {ref!r}. Branches are not accepted: use a git clone for development builds.")
+    return ref
 
 
 def cmd_verify_release(o, args):
@@ -1061,8 +1112,8 @@ def print_status(o, st):
         o.say(f"  releases           : current {ota.get('current') or '-'}, previous {ota.get('previous') or '-'}"
               + (f", TRIAL {ota['pending']} (started {ota.get('tries', '0')}x)" if ota.get("pending") else "")
               + f"   [on flash: {', '.join(st['rels']) or 'none'}]")
-        if ota.get("max_seq"):
-            o.say(f"  signed releases    : newest accepted seq {ota['max_seq']} (older ones need --allow-downgrade)")
+        if ota_max_seq(ota) is not None:
+            o.say(f"  signed releases    : newest accepted seq {ota_max_seq(ota)} (older ones need --allow-downgrade)")
         if ota.get("last", "").startswith("rolled_back:"):
             r = ota["last"].split(":")
             o.say(f"  last rollback      : {r[1]} ({r[2] if len(r) > 2 else '?'}) — the launcher went back automatically")
@@ -1305,6 +1356,8 @@ def cmd_install(dev, o, args):
     want = BIN_MD5["merakiplus"]
     snd = get_binary("merakiplus_snd", args, o)                  # v6.18: sound helper + our own sounds
     check_arm_elf(snd, "merakiplus_snd")
+    upd = get_binary("merakiplus_upd", args, o)                  # OTA phase 3: the on-device updater (SYSTEM > UPDATES)
+    check_arm_elf(upd, "merakiplus_upd")
     boot = get_binary("merakiplus_boot", args, o)                # v6.21: the launcher (/new_customer/demo_v9)
     check_arm_elf(boot, "merakiplus_boot")
     sounds = {n: get_binary(n, args, o, sub="audio") for n in AUDIO_MD5}
@@ -1316,12 +1369,12 @@ def cmd_install(dev, o, args):
         extra["grab_shim.so"] = get_binary("grab_shim.so", args, o)
         check_arm_elf(extra["grab_shim.so"], "grab_shim.so", shared=True)
     # OTA phase 2: the release's signed manifest (Ed25519, offline key) must list every file we install
-    max_seq = int(st["ota"]["max_seq"]) if st["ota"].get("max_seq", "").isdigit() else None
-    signed = check_signed_release(args, o, {"merakiplus": merakiplus, "merakiplus_snd": snd, "merakiplus_boot": boot,
+    max_seq = ota_max_seq(st["ota"])
+    signed = check_signed_release(args, o, {"merakiplus": merakiplus, "merakiplus_snd": snd, "merakiplus_upd": upd, "merakiplus_boot": boot,
                                             **sounds, **extra}, max_seq)
     rel = rel_name(VERSION, merakiplus)
     rel_exe = f"{REL_DIR}/{rel}/demo_v9"
-    files = [("demo_v9", merakiplus), ("merakiplus_snd", snd)] + [("audio/" + n, b) for n, b in sounds.items()]
+    files = [("demo_v9", merakiplus), ("merakiplus_snd", snd), ("merakiplus_upd", upd)] + [("audio/" + n, b) for n, b in sounds.items()]
     man = manifest(VERSION, files)
     # free space: the new release + the launcher (+ its upload) + a migrated copy of the running build + margin
     need_kb = (sum(len(b) for _, b in files) * 2 + len(boot) * 2 + sum(map(len, extra.values()))) // 1024 + 512
@@ -1402,6 +1455,7 @@ def cmd_install(dev, o, args):
             new_ota["current"] = ota.get("previous", "")          # (re-trial of a build that is current: keep a real fallback)
     if signed:                                                    # anti-downgrade record (docs/signing.md)
         new_ota["max_seq"] = str(signed["seq"] if args.allow_downgrade else max(signed["seq"], max_seq or 0))
+        new_ota.pop("trial_seq", None)                            # folded into max_seq above (or dropped on purpose)
     if new_ota != st["ota"]:
         dev.w(f"rm -f {dev.d(OTA_HEALTHY)}")
         write_ota_state(dev, new_ota)
@@ -1795,13 +1849,19 @@ def main(argv=None):
     p.add_argument("--gesture", action="store_true",
                    help="also install the center-hold gesture switcher (adds ONE line to /customer/demo.sh)")
     p.add_argument("--no-activate", action="store_true", help="install only; do not start Meraki+ now")
-    p.add_argument("--ref", default=os.environ.get("MERAKIPLUS_REF", "main"), help="git ref to download bin/ from")
+    p.add_argument("--ref", default=os.environ.get("MERAKIPLUS_REF") or "v" + VERSION,
+                   help=f"release tag (default v{VERSION}, this installer's version) or full commit SHA to download "
+                        "bin/ from when there is no local copy; branch names are refused")
     p.add_argument("--bin-dir", help="use binaries from this directory (sha256 + md5 checked; a signed manifest.json + "
                                      "manifest.sig in it is used instead of downloading them)")
+    p.add_argument("--allow-unsigned", action="store_true",
+                   help="development builds / offline: install even without a valid signed manifest for these files "
+                        "(on a display that already accepted a signed release, only together with --allow-downgrade)")
     p.add_argument("--require-signed", action="store_true",
-                   help="refuse to install unless the release's signed manifest verifies (docs/signing.md)")
+                   help=argparse.SUPPRESS)       # the default since signed-by-default; kept so older docs/scripts work
     p.add_argument("--allow-downgrade", action="store_true",
-                   help="allow a signed release older than the newest one this display accepted")
+                   help="allow a signed release older than the newest one this display accepted (and, with "
+                        "--allow-unsigned, an unsigned build on such a display)")
     p.add_argument("--health-seconds", type=int, default=HEALTH_S, help=argparse.SUPPRESS)   # tests
     p.add_argument("--reload-wait", type=int, default=45, help=argparse.SUPPRESS)              # tests
     p = sub.add_parser("revert", help="restore the stock UI and remove Meraki+")
@@ -1830,6 +1890,10 @@ def main(argv=None):
         if args.cmd == "verify-release":
             cmd_verify_release(o, args)
             return 0
+        if args.cmd == "install":
+            if args.allow_unsigned and args.require_signed:
+                raise Abort("--allow-unsigned and --require-signed contradict each other")
+            check_ref(args.ref)
         ip = resolve_ip(o, args)
         args.ip = ip
         dev = Device(ip, args.port, o, dry=args.dry_run, prefix=args.test_prefix or "")

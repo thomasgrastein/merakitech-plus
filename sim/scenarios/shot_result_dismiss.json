@@ -1,0 +1,88 @@
+{
+  "name": "shot_result_dismiss",
+  "description": "issue #15: the result's ✕ (layout target 'result_close', 44 px touch circle) dismisses it to the live HOME/READY view — display only, nothing is written to the machine",
+  "duration_s": 52,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "action",
+      "name": "brew"
+    },
+    {
+      "t": 44,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "result"
+    },
+    {
+      "t": 46,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "result_close",
+      "ms": 90
+    },
+    {
+      "t": 50,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "dismissed"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 44,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 48.5,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.dismissed",
+      "t": 48.5,
+      "window": 1.0,
+      "equals": 1
+    },
+    {
+      "kind": "state",
+      "path": "result.last_clear",
+      "t": 48.5,
+      "window": 1.0,
+      "equals": "dismiss"
+    },
+    {
+      "kind": "state",
+      "path": "phase_ui",
+      "t": 49,
+      "window": 1.0,
+      "equals": "READY"
+    },
+    {
+      "kind": "state",
+      "path": "shown.unit",
+      "t": 49,
+      "window": 1.0,
+      "not_contains": "G"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_writes_between",
+      "t0": 40,
+      "t1": 52,
+      "except_subs": [
+        0,
+        1,
+        112
+      ]
+    }
+  ]
+}

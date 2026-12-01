@@ -17,37 +17,160 @@ No code or binary changed.
 - [docs/presets-spec.md](docs/presets-spec.md): the tag recipe layer (§4.6, `[tag]` block), updated phase references;
   the rule that neither a preset nor a tag writes `config.json` is unchanged.
 
-## Unreleased — CoffeeSense NFC documentation
-
+## Unreleased — OTA phase 3 on-device fetch
+**Updates from the machine's own screen: SYSTEM › UPDATES (opt-in, default off, signed releases only).**
+Not yet verified on a machine. Details: [docs/ota-plan.md](docs/ota-plan.md) (Phase 3 — implemented).
+### On the machine
+- Updates from GitHub, on the screen
+- Signed releases only, you decide
 ### Added
+- **SYSTEM › UPDATES** (row below DIAGNOSTICS): CHECK NOW asks GitHub for the newest signed release (manifest +
+  signature + these notes only, nothing on flash); the install view shows the notes and offers AT NEXT START (the
+  launcher starts it at the next power-on) or INSTALL NOW (exec-reload once the machine is idle). The download starts
+  only after that choice; never during an activity. A failed new version rolls back by itself (phase 1b).
+- **`merakiplus_upd check | install`**: HTTPS with BearSSL (third_party/bearssl, MIT) and 9 pinned root certificates
+  (keys/tls/), GitHub hosts only, ≤ 5 redirects, clock floor; Ed25519 signature + anti-downgrade before any asset;
+  streamed SHA-256 staging into rel/, state `pending` + `trial_seq` under ota/lock. URLs up to 4095 bytes (GitHub's
+  signed asset URLs are ~900 and vary per download). The updater ships in every release directory from now on (bin/,
+  release asset, installer).
+- **Anti-downgrade counts only healthy releases:** an on-device install raises `max_seq` only after the launcher has
+  committed it as healthy (`trial_seq` in ota/state; the computer installer applies the same rule). A release that was
+  rolled back is offered again and can be retried; older signed releases are still refused. The release that is
+  running is never offered or staged again, also while it is a trial the launcher has not committed yet (right after
+  INSTALL NOW): CHECK NOW says UP TO DATE (`--running`).
+- **`THIRD-PARTY-NOTICES`** (BearSSL, Zig standard library, musl — MIT): a release asset and built into the updater
+  (`merakiplus_upd notices`); `LICENSE` points to it and to `third_party/`. `tests/hygiene.py` locks the vendored
+  BearSSL to upstream commit 7bea48e (git tree hashes); `.gitattributes` marks `third_party/` as vendored.
+- **Weekly live canary** (`.github/workflows/live-canary.yml`, `tests/live_canary.py`): the updater against the real
+  GitHub with only the pinned roots (check, full install, signed-URL lengths); not part of the merge gate.
+- **Release notes on the machine:** every release (and every Unreleased block) carries a `### On the machine`
+  subsection (1–4 bullets, ≤ 36 ASCII characters), published as the signed asset `notes.txt`; hygiene, release.yml
+  and sign_release.py refuse a release without it.
 
-- [Original CoffeeSense NFC reference](docs/stock-coffeesense-nfc.md) covering the tag format, background
-  codes, compatible exports and writing a MIFARE Classic 1K tag.
-
-## Unreleased — pull-request workflow (repository process only)
-No code or binary changed. Details: [CONTRIBUTING.md](CONTRIBUTING.md#how-changes-reach-main), [docs/release-process.md](docs/release-process.md).
+## Unreleased — persistent shot result (issue #15)
+**The result of every activity (grind, brew, hot water, steam) stays on the screen until you close it.** Display only:
+no UART frame, frame-policy rule, guard or config write changed. Not yet verified on a machine. Details:
+[docs/ui-guide.md](docs/ui-guide.md) §24.
+### On the machine
+- Grind/shot/water/steam results stay
+- Close a result with the X
+- Steam/water after a shot add a line
+- Next grind, shot or sleep clears it
 ### Changed
+- **The DONE view after a shot is now a frozen, persistent shot result** on HOME: chip *DONE · 16:34* /
+  *FÆRDIG · 16:34* with a round ✕ (44 px touch area), the yield as the big number, *DONE IN 28.9 S · 1:2.0*, the
+  shot's own pressure/weight curve, *DOSE · ≈BAR · BREW TEMP*, and the ring = yield vs. target. The four activity
+  icons with their targets stay as on HOME (tap = page, hold = start). Values are **captured when the brew ends**
+  (before, the 8 s DONE showed the idle machine's live ≈BAR / FLOW): ≈BAR is the highest pressure held for 2 s, the
+  dose is the grind measured since the previous shot (else the dose setting), the yield follows the post-drip for 5 s.
+- **Grind, hot water and steam get the same persistent result**, with the hero and stats of their own: a grind shows
+  the dose on the grind scale (*18.6 G*, *DONE IN 9.5 S*, *TIME · TARGET · SIZE*, its weight curve); hot water the
+  dispensed weight (*40.4 G*, *DONE IN 9.0 S*, *TIME · TARGET · BOILER*, *MAN.* for a manual run); steam the milk
+  temperature (*68.9°*, *DONE IN 30.2 S*, *TIME · BOILER · LEVEL*). The 8 s DONE after a grind or hot water is gone.
+- It stays **until the ✕, the next grind or brew starts, or the machine sleeps** — no timeout. While anything runs
+  (or an error / offline / bean message is active) the normal live view takes over and the result returns afterwards.
+- **Steam and hot water after a shot add a line instead of replacing it:** when they end, *STEAM 41.3 S* (purple) or
+  *WATER 9.0 S* / *VAND 9.0 S* (blue) is added in the third stat field. Steam that ends during the brew is attached to
+  the shot. A wand purge shorter than 5 s changes nothing. Without a shot result, a steam or hot-water run replaces the
+  previous result with its own. A grind / brew / water status glitch shorter than 0.6 s is ignored.
+### Added
+- SIM state JSON `result` {…, kind shot/grind/water/steam, weight, size, manual, boiler}, layout target
+  `result_close`; scenarios `shot_result_persistent`, `shot_result_steam_line`, `shot_result_water_line`,
+  `shot_result_dismiss`, `shot_result_next_clears`, `shot_result_grind`, `shot_result_water`,
+  `shot_result_steam_alone`; UI self-test section *issue #15 persistent result*; previews 119–131.
+### Verification
+- UI self-test **631 / 0** EN and DA (648 / 0 after merging with OTA phase 3), also as a 32-bit ARM binary (ARMv7
+  container); the section has 28 checks. It caught 7 mutants in the first round, and the generalisation to all four
+  activities adds 13 more, all killed (no grind capture, water always/never a line, steam line on any result, no
+  glitch guard, no grind settle, live grind size / hero / water hero / boiler, manual ignored, no grind clear, an 8 s
+  grind timeout). Scenarios: persistent 31, steam_line 23, water_line 26, dismiss 18, next_clears 26, grind 32, water
+  29, steam_alone 27 checks; full E2E **62/62 EN and 62/62 DA** locally (no retries), quick 5/5; `sim/selftest.py`
+  204/0; switcher, launcher, `test_upd` 145/145, installer all pass; hygiene + bin/ drift OK (official zig 0.17.1;
+  only `merakiplus`, `merakiplus_sim_arm` and the two host SIMs changed, version string still 6.25). Not yet verified
+  on a machine.
+
+## [6.25] — 2026-11-26
+**Grinder: the measured grind size as a ruler, and a bean container message instead of *ASLEEP*.** Both are display-only
+and read-only: no UART frame, frame-policy rule or guard changed, and the grinder calibration is never written.
+**Hardware-verified on a Gen 1 machine** (ruler tab 1 / 15 / 30 = word 37 at the dial's FINE end, middle and COARSE
+end; mirrored orientation confirmed against the physical dial; bean container lifted → *MANGLER*, back → *KLAR*).
+Details: [docs/ui-guide.md](docs/ui-guide.md) (GRIND page, §23).
+### Added
+- **GRIND page: the measured grind size as a ruler** (*GRIND SIZE* / *MALEGRAD*), between GRIND MODE and HOLD TO
+  START: the stock dial unrolled into a *COARSE … FINE* (*GROV … FIN*) scale with a marker and a value tab, **mirrored
+  like the physical dial on the bean container** (FINE / FIN at the right end, COARSE / GROV at the left, numbers
+  ascending right-to-left; hw-confirmed on Gen 1). The value is
+  the controller's grind gear, word 37, which Meraki+ already polls. The scale is 1..30 (labels 1 · 5 · 10 … 30). It is
+  0..40 (labels every 10) when the machine's gear-40 point is calibrated: word 75 ≠ 0xFFFF and word 75 − word 65 ≥ 100,
+  the same rule as the controller. There the controller can report down to −3. Values outside the scale pin to its ends,
+  and the tab still shows the number. With no connection, or before word 37 has been read, it shows *--* with no marker,
+  and HOLD TO START is dimmed by its usual guard.
+- **Bean container message (work_sta word 33 bit 8, docs/ui-guide.md §23):** lifting the bean container showed
+  *ASLEEP* / *SOVER* because bit 8 clear was read as sleep. Stock shows `lackBeenTank.png` for that bit. The new BEAN
+  phase shows an amber *MISSING* / *MANGLER* chip and *BEAN CONTAINER MISSING · FIT IT* /
+  *BØNNEBEHOLDER MANGLER · SÆT DEN I* on HOME; sleep stays word 1 = 1 / word 0 = 0, offline stays no link. The start
+  guards block as before with the new text *FIT THE BEAN CONTAINER* / *SÆT BØNNEBEHOLDEREN I*. Display only.
+- SIM state JSON: `grind_size` {value, shown, lo, hi, scale40, marker, pos, pinned, labels, drawn, start}; new
+  scenarios `grind_size_ruler` and `bean_container_missing` (SIM `bean_tank` switch event); UI self-test sections
+  (7 + 4 checks, EN + DA); previews 113–118.
+### Changed
+- HOME during a grind: the third stat is **SIZE** / **GRAD** (was STEP / TRIN). It shows word 37 as a signed number
+  (*-3*, not *65533*).
+### Verification
+- UI self-test **603 / 0** EN and DA (sections *grinder size ruler* and *v6.25 bean container*). SIM scenarios
+  `grind_size_ruler` 46/46 and `bean_container_missing` 19/19 EN + DA; full E2E EN + DA in CI (`merge-gate`), quick
+  E2E 5/5, `sim/selftest.py` 204/0, hygiene + bin/ drift OK (official zig 0.17.1).
+- On a Gen 1 machine (the same source with the previous version string): ruler follows the dial live (scale 1..30
+  on that machine), HOME stat *GRAD* during a grind, bean container message both ways; 0 CRC errors, no error words,
+  `config.json` byte-identical.
+
+### Installer and releases (security hardening)
+No device binary changed by these. Details:
+[docs/release-process.md](docs/release-process.md), [docs/signing.md](docs/signing.md).
+#### Changed (behaviour)
+- **Installer: signed by default.** `./install.sh` stops when the files are not covered by a valid signed manifest
+  of their release (no manifest, unreachable, or files that differ from it). `--allow-unsigned` installs development
+  builds on purpose, with an `UNSIGNED install` warning; on a display that already accepted a signed release it also
+  needs `--allow-downgrade`. A bad signature, an unknown key or an older `seq` is refused either way.
+  `--require-signed` is still accepted (now the default).
+- **Installs come from release tags, never from a branch.** The default `--ref` is the installer's own release tag
+  (`v<VERSION>`); `--ref` / `MERAKIPLUS_REF` accept only `vX.Y[.Z]` tags and full commit SHAs. The standalone
+  `install.sh` (curl) resolves the **latest published release** and fetches the installer and binaries from that tag.
+  README: clone, then check out the latest release tag.
+- **Releases: draft → sign → publish.** `release.yml` builds a *draft* release (not public, no tag) and never changes
+  an existing release; `tools/sign_release.py sign --upload` signs the draft and publishes it. No unsigned release is
+  public any more. It runs on `main` only (no tag trigger; a dispatch on another branch is refused).
+#### Added
+- **Signing review:** before signing, `sign_release.py` shows the commits, diffstat and changed **trust anchors** since
+  the last signed release, checks the three pinned key copies at the release commit against a key pin kept **outside
+  the repository** (`~/.merakiplus/trusted-key-pin`, `pin-keys`; a difference is refused unless
+  `--accept-key-change`), and asks for the reviewed commit SHA. It refuses to run in CI and to sign a draft whose
+  commit is not on `origin/main`.
+- **`grab_shim.so` is verifiable:** `build.sh` trims the fresh build deterministically (loaded segments only), which
+  reproduces the shipped, on-device-verified file byte for byte; the `bin/` drift check and the signing rebuild now
+  cover it.
+- **`.github/CODEOWNERS`** for the trust anchors, **Dependabot** for the pinned actions, and a CI warning on PRs that
+  touch a trust anchor.
+#### Security (CI)
+- Every action pinned to a full commit SHA; `persist-credentials: false` on every checkout; read-only workflow token,
+  `contents: write` only on the draft-release job (no repository code runs there); cold zig cache (`use-cache: false`)
+  for the `bin/` drift check and the release build. `tests/hygiene.py` fails if any of this regresses, or if a trust
+  anchor is not code-owned.
+- Tests: installer (signed by default, `--allow-unsigned`, `max_seq`, `--ref`, the `install.sh` bootstrap with a fake
+  `curl`), signing (key pin, review, draft commit, CI refusal, `release.yml` shape).
+
+### Repository process: pull requests
+No code or binary changed. Details: [CONTRIBUTING.md](CONTRIBUTING.md#how-changes-reach-main), [docs/release-process.md](docs/release-process.md).
+#### Changed
 - **`main` is protected; every change arrives as a pull request.** One required CI check, `merge-gate`, plus one
   maintainer approval for community PRs; force-push and branch deletion are blocked.
 - **CI:** `merge-gate` aggregates the quick gate and the full E2E suite (EN + DA). The full suite now runs
   automatically for every change to `src/`, `sim/`, `boot/`, `build.sh` or the CI workflow; docs-only changes
   need only the quick gate.
 
-## Unreleased — signed releases (OTA phase 2, tooling only)
-No device binary changed. Details: [docs/signing.md](docs/signing.md), [docs/ota-plan.md](docs/ota-plan.md#phase-2--implemented-2026-11-23).
-### Added
-- **Signed release manifests.** `manifest.json` (every asset with size + SHA-256, a monotonic `seq`, tag and commit)
-  + `manifest.sig` (Ed25519, signify format), signed **offline** by the maintainer with `tools/sign_release.py` after
-  a byte-for-byte rebuild of the tag with the official zig. CI cannot sign; it publishes `manifest.unsigned.json` for
-  comparison and refuses to replace assets under an existing signed manifest. **v6.23 is signed** (seq 1; the two
-  files were added to the published release).
-- **Installer:** verifies the release's signed manifest on the computer before any change on the display, records the
-  newest accepted `seq` on the display and refuses older signed releases (`--allow-downgrade`); `--require-signed`;
-  `merakiplus.py verify-release DIR` for downloads; `--bin-dir` also takes the WAVs and a signed manifest.
-- **Device verifier** `merakiplus_upd` (C + Zig standard library crypto), built and tested on the host and as a static
-  ARMv7 binary in an arm32v7 container — not shipped yet (phase 3).
-- Tests: `tests/test_upd.py` (118 checks), installer scenario *2: signed release manifest*, hygiene check that the
-  pinned keys agree and that no private key is in the tree.
+### Documentation
+- [Original CoffeeSense NFC reference](docs/stock-coffeesense-nfc.md) covering the tag format, background
+  codes, compatible exports and writing a MIFARE Classic 1K tag.
 
 ## [6.24] — 2026-11-25
 **Water tank: a real message instead of *UNKNOWN FAULT*** (fixes [#1](https://github.com/thomasgrastein/merakitech-plus/issues/1)).
@@ -72,6 +195,21 @@ Meraki+ had no text for; the stock UI shows them as water-tank icons. Details: [
   `sim/selftest.py` 204/0, installer suite 152/152, launcher tests (96 power-cut states), switcher 55/0, manifest
   tests 115/115, hygiene + bin/ drift OK (official zig 0.17.1).
 - **Not yet on a machine.**
+### Also in v6.24: signed releases (OTA phase 2, tooling only)
+No device binary changed. Details: [docs/signing.md](docs/signing.md), [docs/ota-plan.md](docs/ota-plan.md#phase-2--implemented-2026-11-23).
+#### Added
+- **Signed release manifests.** `manifest.json` (every asset with size + SHA-256, a monotonic `seq`, tag and commit)
+  + `manifest.sig` (Ed25519, signify format), signed **offline** by the maintainer with `tools/sign_release.py` after
+  a byte-for-byte rebuild of the tag with the official zig. CI cannot sign; it publishes `manifest.unsigned.json` for
+  comparison and refuses to replace assets under an existing signed manifest. **v6.23 is signed** (seq 1; the two
+  files were added to the published release).
+- **Installer:** verifies the release's signed manifest on the computer before any change on the display, records the
+  newest accepted `seq` on the display and refuses older signed releases (`--allow-downgrade`); `--require-signed`;
+  `merakiplus.py verify-release DIR` for downloads; `--bin-dir` also takes the WAVs and a signed manifest.
+- **Device verifier** `merakiplus_upd` (C + Zig standard library crypto), built and tested on the host and as a static
+  ARMv7 binary in an arm32v7 container — not shipped yet (phase 3).
+- Tests: `tests/test_upd.py` (118 checks), installer scenario *2: signed release manifest*, hygiene check that the
+  pinned keys agree and that no private key is in the tree.
 
 ## [6.23] — 2026-11-23
 **Auto off: 30 minutes by default, like the stock UI.** Until now Meraki+'s AUTO OFF was *off* unless you turned it

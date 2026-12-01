@@ -9,6 +9,10 @@ name: CI
 # Docs-only changes skip full-e2e and merge-gate still passes; code changes need full-e2e green. Requiring only
 # merge-gate avoids the "skipped required check" deadlock. Do not rename the merge-gate job: its name is the
 # check that branch protection requires.
+#
+# Hardening (docs/release-process.md "CI hardening"): read-only token, every action pinned to a full commit SHA
+# (Dependabot proposes updates), no persisted git credentials, cold zig cache for the bin/ drift check. Never add
+# pull_request_target / workflow_run, and never put ${{ }} expressions straight into a run: script (use env:).
 
 on:
   push:
@@ -40,9 +44,10 @@ jobs:
     outputs:
       code: ${{ steps.f.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Does this change need the full E2E suite?
         id: f
         env:
@@ -75,19 +80,30 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "Full E2E required: **$code** ($EVENT)" >> "$GITHUB_STEP_SUMMARY"
           echo "full E2E required: $code"
+      - name: Trust-anchor changes (advisory, for the reviewer)
+        run: |
+          # Paths that decide what users install or trust (installer, pins, keys, signing tool, gates, workflows;
+          # list: TRUST_ANCHORS in tools/sign_release.py, owned via .github/CODEOWNERS). A change is not an error,
+          # but it must be read with extra care — this puts it on the run summary and as a warning on the PR.
+          if [ -f changed.txt ]; then python3 tests/hygiene.py --trust-anchors changed.txt; fi
 
   quick:
     name: build + quick tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
+          # cold build: the bin/ drift check below must compare against a build from an EMPTY zig cache, never one
+          # restored from (or saved for) another run (docs/release-process.md "CI hardening")
+          use-cache: false
       - name: Repository hygiene (checksums, no vendor files, no personal data)
         run: python3 tests/hygiene.py
       - name: Build (host SIM, switcher, self-tests)
@@ -113,11 +129,13 @@ jobs:
         run: python3 tests/test_launcher.py
       - name: Signed release manifests (both verifiers, signing tool, workflow manifest step)
         run: python3 tests/test_upd.py
+      - name: On-device HTTPS check + install (the updater against a local TLS server; OTA phase 3)
+        run: python3 tests/test_ota_fetch.py
       - name: Installer / revert against the mock display
         run: python3 tests/test_installer.py
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quick-reports
           path: |
@@ -132,11 +150,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.1
       - run: ./build.sh host
@@ -192,7 +212,7 @@ jobs:
               || { echo "::error::full E2E ($E2E_LANG): $sc failed again on retry"; exit 1; }
           done
           echo "full E2E ($E2E_LANG): passed after retrying: $failed" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: full-e2e-reports

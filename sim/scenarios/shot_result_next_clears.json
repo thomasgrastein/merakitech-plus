@@ -1,0 +1,143 @@
+{
+  "name": "shot_result_next_clears",
+  "description": "issue #15: a grind START clears the shot result and the grind's end gives its own GRIND result; the next brew START clears that, and the new shot is captured with the grind's MEASURED dose",
+  "duration_s": 100,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "action",
+      "name": "brew"
+    },
+    {
+      "t": 44,
+      "target": "ui",
+      "cmd": "action",
+      "name": "grind"
+    },
+    {
+      "t": 62,
+      "target": "ui",
+      "cmd": "action",
+      "name": "brew"
+    },
+    {
+      "t": 98,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "second-shot"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 42,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.shots",
+      "t": 42,
+      "window": 1.0,
+      "equals": 1
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 47,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.last_clear",
+      "t": 47,
+      "window": 1.0,
+      "equals": "grind"
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t0": 46,
+      "t1": 52,
+      "equals": false,
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "result.kind",
+      "t": 58,
+      "window": 1.0,
+      "equals": "grind"
+    },
+    {
+      "kind": "state",
+      "path": "result.shown",
+      "t": 58,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.weight",
+      "t": 58,
+      "window": 1.0,
+      "min": 120,
+      "max": 260
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 65,
+      "window": 1.0,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "result.last_clear",
+      "t": 65,
+      "window": 1.0,
+      "equals": "brew"
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t0": 65,
+      "t1": 88,
+      "equals": false,
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "result.on",
+      "t": 98,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.shots",
+      "t": 98,
+      "window": 1.0,
+      "equals": 2
+    },
+    {
+      "kind": "state",
+      "path": "result.dose_measured",
+      "t": 98,
+      "window": 1.0,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "result.dose",
+      "t": 98,
+      "window": 1.0,
+      "min": 100,
+      "max": 250
+    }
+  ]
+}
