@@ -17,6 +17,9 @@ No code or binary changed.
 - [docs/presets-spec.md](docs/presets-spec.md): the tag recipe layer (§4.6, `[tag]` block), updated phase references;
   the rule that neither a preset nor a tag writes `config.json` is unchanged.
 
+### On the machine
+- Docs only, no machine change
+
 ## Unreleased — OTA phase 3 on-device fetch
 **Updates from the machine's own screen: SYSTEM › UPDATES (opt-in, default off, signed releases only).**
 Not yet verified on a machine. Details: [docs/ota-plan.md](docs/ota-plan.md) (Phase 3 — implemented).
