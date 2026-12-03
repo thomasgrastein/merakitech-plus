@@ -7,8 +7,9 @@ update + trial rollback 2026-11-23; **v6.25 signed install + pre-Wi-Fi crash fal
 2026-11-26** — see "Hardware results" under phase 1b); **phase 2 implemented 2026-11-23** (signed release manifests,
 offline Ed25519 key, v6.23 is the first signed release — see [Phase 2 — implemented](#phase-2--implemented-2026-11-23)
 and [signing.md](signing.md)).
-**Phase 3 implemented 2026-11-26, released with v6.26, tested on a machine by the maintainer** (on-device HTTPS check + fetch with
-consent, SYSTEM › UPDATES — see [Phase 3 — implemented](#phase-3--implemented-2026-11-26)). Phase 4 (automation) is
+**Phase 3 implemented 2026-11-26, released with v6.26; first real on-device update on a Gen 1 machine 2026-12-03** (INSTALL NOW,
+development build → signed v6.26; on-device HTTPS check + fetch with consent, SYSTEM › UPDATES — see
+[Phase 3 — implemented](#phase-3--implemented-2026-11-26) and its "Hardware results"). Phase 4 (automation) is
 a plan, not implemented. It builds on the vendor A/B mechanism described in
 [boot.md](boot.md) and refines its §7 (vendor OTA interaction).
 Confidence: **H** = proven from code or an on-device observation; **M** = strong inference; **L** = guess.
@@ -751,7 +752,7 @@ Deviations from the plan text above, all deliberate:
 ### Phase 3 — implemented (2026-11-26)
 
 **Released with v6.26** (CHANGELOG [6.26], *Updates on the machine (OTA phase 3)*),
-**tested on a machine by the maintainer** (reported 2026-12-03). `merakiplus_upd` ships from now on (bin/, release asset, installed into every
+**first real on-device update on a Gen 1 machine 2026-12-03** ("Hardware results" below). `merakiplus_upd` ships from now on (bin/, release asset, installed into every
 release directory).
 
 | Item | Implementation |
@@ -808,7 +809,7 @@ Deviations from the plan text above, all deliberate:
 - **The UPDATES row sits below DIAGNOSTICS** (one row of scrolling when SYSTEM is closed) instead of being a fifth
   section, so the v6.17 layout of the other five rows is unchanged.
 
-Hardware verification (separate, user-attended session; not done yet):
+Hardware verification plan (user-attended; what is recorded so far is in "Hardware results (2026-12-03)" below the list):
 
 1. Install this build with `./install.sh --allow-unsigned` (development build) — or, better, after the release PR the
    signed release — so that `rel/<x>/merakiplus_upd` exists. `merakiplus_upd --selftest` and `--version` on the
@@ -829,6 +830,20 @@ Hardware verification (separate, user-attended session; not done yet):
    floor only if the RTC is ever found wrong.
 8. Record the live chains (`openssl s_client` from a computer) next to the session report; if GitHub changed CA,
    update `keys/tls/` before the release.
+
+#### Hardware results (2026-12-03, Gen 1, development build → v6.26)
+
+Performed and reported by the maintainer; no logs or device state were recorded.
+
+| Item | Result |
+|---|---|
+| Update from the screen (items 2 + 4) | **PASS.** A development build with the updater fetched the signed **v6.26** (seq 4, commit `38c4fd2`) from the real GitHub through SYSTEM › UPDATES and installed it with **INSTALL NOW** |
+| Version after the update | **PASS.** DIAGNOSTICS → VERSION shows `V6.26` |
+| CHECK NOW on v6.26 (item 2) | **PASS.** Up to date |
+| Power cycle (item 4) | **PASS.** Still v6.26 afterwards, so the trial did not roll back (the commit itself is inferred; `ota/state` was not read) |
+
+Not recorded: the on-device self-test and DNS probe (item 1), RAM and UI responsiveness during TLS (item 2), back out of the
+install view + AT NEXT START (item 3), same PID at the reload (item 4), and items 5–8. No Gen 2 result is recorded.
 
 ### Phase 4 — opt-in automation (1.5–2 d)
 
