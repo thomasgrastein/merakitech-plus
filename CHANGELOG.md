@@ -3,6 +3,17 @@
 All notable changes to Meraki+. Details (with evidence, frames and test figures) are in
 [docs/dev/UI_v6.md](docs/dev/UI_v6.md) under *CHANGES-v6.x*. All dates are 2026.
 
+## [Unreleased]
+
+### On the machine
+
+- Documentation update
+
+### Documentation
+
+- [On-machine CoffeeSense Dial-In proposal](docs/coffeesense-dial-in-plan.md) covering shot review,
+  recipe recommendations, comparison trials and confirmed recipe updates to a tag.
+
 ## [6.26] — 2026-12-03
 **Results that stay, CoffeeSense tags with the bean on HOME, and updates from the machine's own screen.**
 **Hardware status:** tested on a machine by the maintainer (reported 2026-12-03). Individual results of the hardware plans
