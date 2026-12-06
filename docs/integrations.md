@@ -1,6 +1,8 @@
 # Integrations — one read-only data interface (design, not implemented)
 
-Status: **design for review. Nothing in this file is implemented, and no release contains it.**
+Status: **design for review.** v6.26 shows the last shot result on HOME. MQTT is prototyped in
+[PR #3](https://github.com/thomasgrastein/merakitech-plus/pull/3). This document proposes a shared JSON format
+for shots and recipes.
 It is the technical background for [issue #2](https://github.com/thomasgrastein/merakitech-plus/issues/2)
 (shot history, coffee journal, MQTT and Home Assistant). Research date: **2026-11-25**.
 
@@ -10,6 +12,8 @@ The short version:
   (state, live samples, events, shot records, recipe, maintenance counters).
 * The feed has two outputs: **journal files** on the display's own flash, and **MQTT publishing** to a broker on
   your own network through a small helper, `merakiplus_mqtt`, with Home Assistant discovery.
+* A shot and a recipe each have a versioned JSON record. Local files, MQTT and a future HTTPS receiver
+  use the same record definitions. A bridge can forward them from the user's network (§5.10).
 * It is **read-only and outbound-only**. The machine publishes. It never subscribes, never listens and never
   accepts a command. It is **off by default**.
 * **Home Assistant over MQTT is served first**: it has by far the largest reach (§2) and needs nothing on the
@@ -320,7 +324,7 @@ live      = 1
 | Resource | Budget |
 |---|---|
 | RAM | Helper under 1 MB; feed buffers in the UI under 16 KB |
-| Flash | Helper about 50 KB per release; journal capped at about 3 MB (§8) |
+| Flash | Helper about 50 KB per release; shot logs capped at 3 MiB plus counters and optional recipe storage (§8) |
 | CPU | A few lines of text per second; negligible next to drawing the screen |
 | Network | State every 5 s at most (about 400 bytes); live samples at 2 per second only during an activity |
 
@@ -418,18 +422,25 @@ codes. The key is named `event_type` because that is what Home Assistant's event
 
 ```json
 {"schema": "merakiplus.shot/1", "source": "Meraki+", "seq": 418,
+ "client_shot_id": "06cba65b-7ab3-4f4f-860c-4329b744b7ab",
  "start_utc": "2026-11-25T07:14:03Z", "clock_ok": true, "uptime_s": 520.4,
  "kind": "espresso", "complete": true, "completion_reason": "target_weight",
- "duration_estimate_s": 28.4, "preinfusion_s": 6.0, "first_drip_s": 7.5,
- "settled_yield_g": 36.2, "yield_at_stop_g": 34.9,
+ "completion_reason_source": "confirmed",
+ "duration_estimate_s": 28.4, "timing_basis": "brew_start_to_stop",
+ "preinfusion_s": 6.0, "first_drip_s": 7.5,
+ "settled_yield_g": 36.2, "yield_at_stop_g": 34.9, "yield_settled": true,
+ "yield_settle_ms": 5000, "yield_settle_reason": "stable",
  "dose_g": 18.1, "dose_source": "measured", "ratio": 2.0,
  "dose_target_g": 18.0, "yield_target_g": 36.0, "brew_set_c": 93.0, "group_set_c": 92.0,
  "grind_setting": 12,
  "pre_infusion": {"enabled": 1, "pressure_choice": 4, "duration_setting_s": 6},
- "grind_workflow": {"duration_estimate_s": 9.8, "dose_setting_g": 18.0, "settled_dose_g": 18.1},
+ "grind_workflow": {"duration_estimate_s": 9.8, "dose_setting_g": 18.0, "settled_dose_g": 18.1,
+                    "grind_setting": 12, "grind_setting_source": "observed"},
  "temps": {"brew_boiler_start_c": 93.1, "group_start_c": 88.0, "group_avg_c": 90.4},
  "pump": {"preinfusion_raw": 358, "extraction_raw": 1346, "pressure_est_bar": 9.1},
- "preset": null, "bean": null,
+ "preset": null, "bean": null, "tasting": null,
+ "goals": {"dose_g": 18.0, "yield_g": 36.0, "time_min_s": 25.0, "time_max_s": 30.0,
+           "dose_fixed": true, "yield_fixed": true},
  "machine": {"model": "gen1", "controller_fw": "V5.1.4", "ui_version": "6.25"},
  "curve": {"fidelity": "full", "t": [0, 250, 250], "weight": [0, 0, 1],
            "flow_raw": [0, 180, 205], "pump_raw": [350, 361, 358]}}
@@ -437,26 +448,72 @@ codes. The key is named `event_type` because that is what Home Assistant's event
 
 | Key | Meaning | Source |
 |---|---|---|
-| `seq` | Counter that only goes up, kept in the journal. With the device id it identifies the shot even when the clock is wrong. | Meraki+ |
-| `kind` | `espresso`, or `short` for a brew under 15 s or under 2 g (a flush) | §3.3 definitions |
-| `completion_reason` | `target_weight`, `manual_stop`, `fault`, `timeout` | UI phase model |
-| `duration_estimate_s` | Brew start to brew stop | word 33 transitions |
+| `seq` | Local counter kept in the journal. Orders records even when the clock is wrong. | Meraki+ |
+| `client_shot_id` | Random UUID generated once when a new shot record is created. Keep it when writing, retrying or projecting a summary. Receivers may assign their own record ID. | Meraki+ |
+| `kind` | `espresso`, or `short` for a brew under 15 s or under 2 g. Keep `short` records. Duration alone cannot tell a fast espresso from a flush. | §3.3 thresholds |
+| `complete` | `true` when the recorder observed both brew start and stop and can account for the brew interval between them. `false` when capture started late, ended early, or a gap prevents determining that interval reliably. Omitted on older records means unknown. | UI phase model |
+| `completion_reason`, `completion_reason_source` | `target_weight`, `manual_stop`, `fault`, `timeout` or `unknown`. Add `confirmed` or `inferred` when the source is known. A final weight near the target only supports an inference. An older `target_weight` with no source has unverified provenance. | UI phase model |
+| `duration_estimate_s`, `timing_basis` | Monotonic elapsed time from the detected brew start through the detected brew stop, including pre-infusion and excluding the yield follow-up. New records label this `brew_start_to_stop`. A consumer needs a known timing basis to compare an imported duration with a goal. | word 33 transitions |
 | `preinfusion_s`, `first_drip_s` | Length of the pre-infusion plateau; first sustained 0.3 g rise | words 51, 39 |
-| `settled_yield_g`, `yield_at_stop_g` | Weight after the last drips; weight at the stop | word 39 |
-| `dose_g`, `dose_source` | Settled weight of the grind that ended at most 300 s before the shot (`measured`), otherwise the target (`target`) | word 38 or word 4 |
+| `settled_yield_g`, `yield_at_stop_g` | Final valid cup reading from the yield follow-up and reading at brew stop. When the cup is lifted early, the follow-up value can be the peak before the lift. `yield_settled` describes its quality. | word 39 |
+| `yield_settled`, `yield_settle_ms`, `yield_settle_reason` | Whether the scale reached the stability rule, how long the follow-up lasted, and why it ended. Proposed reasons are `stable`, `window_elapsed`, `cup_removed`, `interrupted`, and `link_lost`. A missing flag means stability is unknown. | UI result capture |
+| `dose_g`, `dose_source` | Settled weight from the associated grind (`measured`), actual dose entered by the user (`user_confirmed`), or the configured target (`target`). A recent grind within 300 s is a candidate. Do not reuse a measured grind for a second shot. | word 38, user input or word 4 |
 | `dose_target_g`, `yield_target_g` | Targets at the start | words 4, 23 |
 | `brew_set_c` | The controller's brew set temperature, word 11 ÷ 10, **no offset**. Deliberately not named `brew_target_c`: Companion adds 5 °C to the same word (§3.5), and until that is settled the two keys must not be confused. | word 11 |
 | `group_set_c` | Group head set temperature | word 114 |
-| `grind_setting` | The grinder dial position the controller reports | word 37 |
+| `grind_setting` | Dial position the controller reports at brew start. The dial can have moved since grinding. | word 37 |
+| `grind_workflow.grind_setting`, `grind_workflow.grind_setting_source` | Position used to grind the dose for this shot. Source is `observed` when the machine read the dial during the associated grind, or `user_confirmed` when the user confirmed the actual setting, including for an external grinder. Leave the source absent on older records or when unknown. A recipe's suggested position stays in `grind.grind_setting_target` in §5.7. | word 37 or user input |
 | `pre_infusion` | Switch, pressure choice (3 or 4) and time, Companion's key names | words 112, 113 |
 | `pump` | Mean raw pump value in each phase, and the labelled estimate | word 51 |
 | `preset` | `{id, name}` of the active preset once [presets](presets-spec.md) exist, else null | presets file |
-| `bean` | Always null from the machine in version 1. The machine does not know which coffee is in the hopper. Bean, roaster, roast date, taste and rating belong to the journal that receives the record (Home Assistant, Beanconqueror, Companion) and are attached there by `seq`. | — |
-| `curve` | Parallel arrays. `t` is milliseconds since the previous sample and `weight` is decigrams since the previous sample — **Beanconqueror's `flow` encoding** [S10], which is also the controller's native 0.1 g unit. `flow_raw` and `pump_raw` are absolute. Four samples per second; `fidelity` becomes `downsampled` for brews over 120 s. | words 39, 52, 51 |
+| `bean` | Optional snapshot of the coffee and batch at brew start. See the fields below. | User selection or associated coffee record |
+| `context` | Optional comparison context for the shot, including equipment and concurrent steam. See the fields below. | User selection and observed activities |
+| `tasting` | Optional user annotation. Absent or `null` means the shot has no rating. Individual scores and observations can also be absent or `null`. | User input |
+| `goals` | Optional snapshot of the user's goals in force at brew start. Equal time bounds mean a point goal, distinct bounds mean an inclusive range, and absent bounds mean no time goal. `dose_fixed` and `yield_fixed` record the user's constraints. The effective controller targets are the top-level `*_target_g` values. | Meraki+ |
+| `recipe_at_start` | Optional effective §5.7 object frozen at brew start. Its shared settings agree with the top-level values. It can reference a saved recipe revision when the effective settings match that revision. | Meraki+ |
+| `curve` | Parallel arrays. `t` is milliseconds since the previous sample and `weight` is decigrams since the previous sample — **Beanconqueror's `flow` encoding** [S10], which is also the controller's native 0.1 g unit. `flow_raw` and `pump_raw` are absolute. Samples start at four per second. `fidelity` becomes `downsampled` when the capture exceeds its sample budget. An optional `stop_ms` marks the brew stop within a curve that includes the yield follow-up. | words 39, 52, 51 |
 
-A full record is at most about 8 KB. A summary without `curve` is about 600 bytes.
+A summary omits `curve` and retains the same `client_shot_id` and all other fields. Size estimates and
+retention are in §8.
+[JSON Schema and reference shots](schema/README.md)
 
-### 5.7 `recipe` — the settings in force (on change; retained)
+`complete` describes how much of the brew the recorder captured. Use `completion_reason` to describe why the
+brew stopped and `yield_settled` to describe the cup reading. A manual stop can have `complete: true`. Lifting
+the cup after an observed stop can leave `complete: true` and `yield_settled: false`. Temperature, curve and
+rating are independently optional.
+
+**Coffee and comparison context.** All fields are optional. `bean.coffee_id` identifies the coffee and
+`bean.batch_id` identifies the bag or batch used for this shot. Both are opaque IDs scoped to the source journal.
+`bean.name` and `bean.roaster` are display strings. `bean.roast_date` and `bean.opened_date` are calendar dates
+in `YYYY-MM-DD` form. Keep the dates as recorded. Derive roast age only when the shot has a trusted date and the
+roast date is on or before it. Compare batch IDs from the same source to identify repeated shots from one batch.
+
+`context.session_id` identifies a comparison session. `context.basket_id` and `context.grinder_id` are local
+equipment IDs. `context.steam_during_brew` is `true` if steam overlapped the brew interval and `false` if the
+machine observed no overlap. Omit it when unknown. A known change of coffee, batch or equipment starts a new
+comparison session. A dial position is comparable only within a known grinder and dial scale. Export coffee
+associations and local context IDs only with the user's consent. Raw tag UIDs stay local.
+
+**Tasting.** `sourness`, `bitterness`, `sweetness`, `body` and `balance` are integers from 1 to 5. `overall`
+is an integer from 1 to 10. `strength` is `too_weak`, `as_expected` or `too_strong`. `uneven_flow` is a boolean
+for something the user saw. `false` means they explicitly reported even flow. A skipped field means unknown.
+Zero and empty strings are invalid ratings. The journal can add or edit `tasting` using `client_shot_id` after
+the brew while preserving the captured observations.
+
+Example optional fields for a shot with a known batch and a partial rating.
+
+```json
+{
+  "bean": {"coffee_id": "coffee-7", "batch_id": "batch-12", "name": "House espresso",
+           "roaster": "Example Roaster", "roast_date": "2026-11-16", "opened_date": "2026-11-23"},
+  "context": {"session_id": "session-19", "basket_id": "basket-2", "grinder_id": "grinder-1",
+              "steam_during_brew": false},
+  "tasting": {"overall": 8, "sourness": 3, "bitterness": null, "sweetness": 4, "body": 4,
+              "balance": 4, "strength": "as_expected", "uneven_flow": null}
+}
+```
+
+### 5.7 `recipe` — effective settings or a saved recipe
 
 ```json
 {"schema": "merakiplus.recipe/1",
@@ -468,9 +525,28 @@ A full record is at most about 8 KB. A summary without `curve` is about 600 byte
  "preset": null}
 ```
 
-Read-only exposure of words 2, 4, 23, 11, 114, 112/113, 14, 25, 16/19 and 17. When presets ship, this record
-shows the *effective* values ([presets-spec.md §3.2](presets-spec.md)) and names the preset. Nothing can be
-written back: a recipe is changed on the machine, or later by a preset or an NFC tag, never over the network.
+The retained `recipe` topic describes the *effective* values ([presets-spec.md §3.2](presets-spec.md)) and names
+the active preset when available. Its inputs are words 2, 4, 23, 11, 114, 112/113, 14, 25, 16/19 and 17.
+
+A local recipe library or an export can use the same object with `recipe_kind: "saved"`, a stable random
+`recipe_id` (UUID), and an integer `revision` starting at 1 and incrementing on each save that changes the
+recipe. A saved recipe may carry its display `name`. `recipe_kind: "effective"` describes settings in force,
+and is the default when the key is absent.
+A saved object may omit groups outside that recipe's scope. `grind.grind_setting_target` is the advisory dial
+position in a saved recipe. `grind.grind_setting` is an observed position in an effective record. Both use the
+machine's dial scale. `brew.brew_set_c` uses the controller setpoint in both contexts.
+
+```json
+{"schema": "merakiplus.recipe/1", "recipe_kind": "saved",
+ "recipe_id": "0804b22d-3e42-48e6-ac62-1260fa7ec940", "revision": 2,
+ "name": "House espresso",
+ "grind": {"mode": "weight", "dose_target_g": 20.0, "grind_setting_target": 12},
+ "brew": {"yield_target_g": 40.0, "brew_set_c": 93.0}}
+```
+
+A record carries values. Meraki+ applies recipes locally through its existing controls, preset or tag layer.
+The compact preset file and the CoffeeSense tag encoding remain their own formats. A reader maps them to this
+JSON model at the boundary.
 
 ### 5.8 `maintenance` — counters (after each activity; retained)
 
@@ -494,6 +570,25 @@ written back: a recipe is changed on the machine, or later by a preset or an NFC
 `online` when the helper connects, `offline` as the broker's last-will message. Because the display loses power
 when the machine is switched off, `offline` is the normal resting state, and every retained record stays readable
 while the machine is off.
+
+### 5.10 Records across files, MQTT and HTTPS
+
+| Binding | Representation |
+|---|---|
+| Local storage | A UTF-8 JSON object per line in the shot journal or in a JSON-format recipe library (§8). Capture and local review can work with the network disabled. |
+| MQTT | The object is the payload. §6 defines topics, QoS and retain. Shot summary and full messages describe the same shot. The retained recipe topic describes the current effective settings. An opt-in recipe-library export can publish saved recipe objects on a separate topic. |
+| Future HTTPS receiver | The same object in an `application/json` request body. A user-run bridge can read a journal file or subscribe to MQTT and forward records. Endpoint, authentication and response IDs belong to HTTP. An API key, when required by the receiver, goes in the `Authorization` header. |
+
+A receiver deduplicates shots by `client_shot_id` within its account scope when applicable. It can add a later
+full curve to an earlier summary with matching captured fields. Conflicting captured fields for the same ID
+require a conflict response or an import error. A retry or a summary arriving later must not erase a curve.
+Older records without a UUID can be keyed by the original publisher ID and `seq` when both are available.
+Saved recipe revisions are identified by `recipe_id` and `revision`. A receiver that keeps only the latest
+revision must not let an older retry replace it.
+
+Keep recommendation outcomes as journal entries linked to the shot. Leave secrets, raw NFC UIDs,
+tag dumps, hardware serials and register dumps out of the portable records. A user-run bridge is the proposed
+HTTPS path under R3. A direct HTTPS publisher on the display would require a separate project decision.
 
 ## 6. MQTT binding
 
@@ -585,9 +680,18 @@ The journal works with no network at all and is the base for an on-screen histor
 
 | File (in `/new_customer/merakiplus/journal/`) | Content | Written | Size cap |
 |---|---|---|---|
-| `ledger.jsonl` | One summary line per shot (§5.6 without `curve`), about 600 bytes | Appended and synced once per shot | 512 KB, then rotated once (`ledger.1.jsonl`): at least the last 850 shots |
-| `curves.jsonl` | Full records of the most recent shots | Appended once per shot | 1 MB, rotated once: at least the last 125 shots, typically 250–500 |
+| `ledger.jsonl` | One summary line per shot (§5.6 without `curve`) | Appended and synced once per shot | 512 KiB per file, with one rotated file. The examples use 1,258–1,636 bytes per line, giving roughly 320–830 shots after the first rotation. |
+| `curves.jsonl` | Full records of the most recent shots | Appended once per shot | 1 MiB per file, with one rotated file. At 8 KiB per line, roughly 125–250 shots after the first rotation. |
 | `counters.json` | §5.8 | Replaced atomically after an activity | under 1 KB |
+| `recipes.jsonl` (optional library) | Latest saved §5.7 record per recipe ID | Replaced atomically when a recipe changes | An example budget of 128 KiB holds roughly 64–128 recipes at 1–2 KiB per line. The preset plan provides eight UI slots separately. |
+
+The two rotating shot logs use up to 3 MiB together, counting both active and rotated copies of each. Full
+curves belong to a subset of the summary history. The counts are sizing examples, including the newline in each
+record size. Actual retention depends on payload size, rotation and the free-space check. The OTA survey
+measured about 60 MB free on slot B with Meraki+ installed on its reference display. The logger must leave
+room for staged updates and for atomic replacements.
+Read recent summary lines incrementally on demand to keep journal memory bounded.
+[Reference display storage](ota-plan.md#2-inventory-task-a) · [Preset slots](presets-spec.md#1-goals-and-non-goals)
 
 * **Flash wear:** at most three small writes per shot, none per sample. The curve is held in RAM during the brew.
   Nothing of this goes to `/tmp`, which is RAM.
@@ -601,6 +705,19 @@ The journal works with no network at all and is the base for an on-screen histor
 * **Removal:** `./revert.sh --purge` deletes the journal; a plain revert keeps it.
 * **Journal on the screen** (phase 3): *LAST SHOTS* — time, yield, dose, ratio, and a small curve. Tasting notes
   are out of scope for a round display with no keyboard; they belong in the app that receives the record.
+
+### 8.1 Starting the next shot from local history
+
+An optional local dial-in feature can read recent summaries before brewing and suggest a starting recipe. Use
+an explicitly known local coffee or batch association, matching basket and grinder where recorded, and
+comparable dose, yield and timing goals. Prefer a recent recipe the user accepted for that setup. Use
+comparable trials with one known change to estimate a correction. Changes in the coffee or equipment and
+uncertain measurements reduce the value of earlier trials. The user confirms a candidate before applying it.
+With no suitable history, use the current recipe or the recipe read from a tag.
+
+The baseline can come from the summary alone. Full curves can rotate out sooner without losing historical
+brew time, mass, settings and measurement quality. Use the `bean`, `context` and `tasting` fields in §5.6
+when they are available.
 
 ## 9. Mapping to Companion, Beanconqueror and Visualizer
 
@@ -670,15 +787,16 @@ still awaits Gen 2 values for the water-tank error bits). The schema below is bu
 
 * **`schema` on every record.** Within one major version, changes only add keys. A consumer ignores unknown keys
   and treats a missing key as "not available".
-* **A breaking change gets a new topic** (`shot2`, `state2`), and the old one keeps being published for at least
-  two releases.
+* **A breaking change gets a new schema major**. Files and HTTP receivers dispatch by `schema`. MQTT also gets
+  a new topic (`shot2`, `state2`), and the old one keeps being published for at least two releases.
 * **`caps` in `info`** lists the groups this machine really provides. On a controller the UI does not fully know,
   the feed publishes only groups it has verified for that firmware, plus the raw `e1`/`e2`/`e3` and the
   `controller_fw` string so a report is useful. It never guesses a value.
 * **Raw values stay raw.** `flow_raw` and `pump_raw` are published without a unit, so a later calibration adds new
   keys instead of changing the meaning of old ones.
-* **Machine-readable definitions.** Phase 0 adds JSON Schema files and example payloads under `docs/schema/`,
-  generated from simulator scenarios, so that other projects can test against them without a machine.
+* **Machine-readable definitions.** The [shot schema and synthetic reference records](schema/README.md) under
+  `docs/schema/` let consumers check the record without a machine. Compare simulator output with these
+  definitions when implementing the feed.
 
 ## 12. Phases
 
@@ -745,9 +863,20 @@ All of step 1 needs no change on the machine.
    everything unavailable, and that the recorder stays small with the live entities off.
 2. **Phase 1 on the simulator:** run the UI's simulator build with the helper against the same broker and replay
    the recorded brew scenarios; compare each published shot with the scenario.
+   Reuse fixture objects for JSONL, MQTT and future HTTP receiver checks. Cover a normal shot with post-drip,
+   a fast espresso, an early cup lift, and a saved recipe with a revision. Import a summary followed by the
+   full shot and then retry the summary. Check that the receiver keeps one shot and preserves its curve.
 3. **Phase 1 on the machine:** enable it, pull one shot, compare the record with the screen (weight, time, dose);
    switch the machine off and on and check `offline` / `online` and rediscovery; stop the broker during a brew and
    confirm the brew is unaffected.
+
+| Fixture | Expected across bindings |
+|---|---|
+| Normal shot, 28.4 s brew, 38.8 g at stop, 40.1 g stable after 5 s | Duration stays 28.4 s; both weights and `yield_settled: true` survive a round trip. |
+| Fast espresso, 14.8 s brew, 40.0 g stable | Its `short` record is preserved with the same ID; it remains available for classification and review. |
+| Cup removed after 2 s, 38.8 g at stop, 39.5 g last valid peak | Preserve `complete: true`, `yield_settled: false` and `yield_settle_reason: "cup_removed"`. A history reader can exclude it from calibration. |
+| Capture lost before the brew stop | Preserve `complete: false` even if an earlier weight was near the target. |
+| Shot reviewed with an overall score and sweetness only | Preserve the supplied ratings. Other tasting values remain unknown. |
 
 ## 14. Sources
 

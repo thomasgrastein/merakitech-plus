@@ -1,0 +1,240 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Meraki+ shot record v1",
+  "description": "A full shot or its summary. The summary omits curve and keeps the same shot identity.",
+  "type": "object",
+  "required": ["schema", "source", "seq", "kind"],
+  "dependentRequired": {
+    "start_utc": ["clock_ok"],
+    "completion_reason_source": ["completion_reason"],
+    "dose_source": ["dose_g"]
+  },
+  "properties": {
+    "schema": { "const": "merakiplus.shot/1" },
+    "source": { "const": "Meraki+" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "client_shot_id": {
+      "description": "Stable, randomly generated UUID for new records. Older MQTT records may omit it.",
+      "$ref": "#/$defs/uuid"
+    },
+    "start_utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "clock_ok": { "type": "boolean" },
+    "uptime_s": { "$ref": "#/$defs/nonNegativeNumber" },
+    "kind": { "enum": ["espresso", "short"] },
+    "complete": {
+      "description": "Whether both brew boundaries and the interval between them were reliably captured.",
+      "type": "boolean"
+    },
+    "completion_reason": {
+      "oneOf": [
+        { "enum": ["target_weight", "manual_stop", "fault", "timeout", "unknown"] },
+        { "const": "other", "description": "Legacy MQTT prototype value. Interpret as unknown." }
+      ]
+    },
+    "completion_reason_source": { "enum": ["confirmed", "inferred"] },
+    "duration_estimate_s": {
+      "description": "Elapsed time from detected start to brew stop, including pre-infusion.",
+      "$ref": "#/$defs/nonNegativeNumber"
+    },
+    "timing_basis": { "const": "brew_start_to_stop" },
+    "preinfusion_s": { "$ref": "#/$defs/nonNegativeNumber" },
+    "first_drip_s": { "$ref": "#/$defs/nonNegativeNumber" },
+    "yield_at_stop_g": { "type": "number" },
+    "settled_yield_g": { "type": "number" },
+    "yield_settled": { "type": "boolean" },
+    "yield_settle_ms": { "$ref": "#/$defs/nonNegativeInteger" },
+    "yield_settle_reason": {
+      "enum": ["stable", "window_elapsed", "cup_removed", "interrupted", "link_lost"]
+    },
+    "dose_g": { "$ref": "#/$defs/nonNegativeNumber" },
+    "dose_source": { "enum": ["measured", "user_confirmed", "target"] },
+    "ratio": { "$ref": "#/$defs/nonNegativeNumber" },
+    "dose_target_g": { "$ref": "#/$defs/nonNegativeNumber" },
+    "yield_target_g": { "$ref": "#/$defs/nonNegativeNumber" },
+    "brew_set_c": { "type": "number" },
+    "group_set_c": { "type": "number" },
+    "grind_setting": { "$ref": "#/$defs/nonNegativeNumber" },
+    "pre_infusion": { "$ref": "#/$defs/preInfusion" },
+    "grind_workflow": { "$ref": "#/$defs/grindWorkflow" },
+    "temps": { "$ref": "#/$defs/temperatures" },
+    "pump": { "$ref": "#/$defs/pump" },
+    "preset": { "$ref": "#/$defs/preset" },
+    "bean": { "$ref": "#/$defs/bean" },
+    "context": { "$ref": "#/$defs/context" },
+    "tasting": { "$ref": "#/$defs/tasting" },
+    "goals": { "$ref": "#/$defs/goals" },
+    "recipe_at_start": { "$ref": "#/$defs/recipeSnapshot" },
+    "machine": { "$ref": "#/$defs/machine" },
+    "curve": { "$ref": "#/$defs/curve" }
+  },
+  "$defs": {
+    "nonNegativeNumber": {
+      "type": "number",
+      "minimum": 0
+    },
+    "nonNegativeInteger": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "opaqueId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "fivePointRating": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "maximum": 5
+    },
+    "preInfusion": {
+      "type": "object",
+      "properties": {
+        "enabled": { "enum": [0, 1] },
+        "pressure_choice": { "$ref": "#/$defs/nonNegativeInteger" },
+        "duration_setting_s": { "$ref": "#/$defs/nonNegativeInteger" }
+      }
+    },
+    "grindWorkflow": {
+      "type": "object",
+      "dependentRequired": {
+        "grind_setting_source": ["grind_setting"]
+      },
+      "properties": {
+        "duration_estimate_s": { "$ref": "#/$defs/nonNegativeNumber" },
+        "dose_setting_g": { "$ref": "#/$defs/nonNegativeNumber" },
+        "settled_dose_g": { "$ref": "#/$defs/nonNegativeNumber" },
+        "grind_setting": { "$ref": "#/$defs/nonNegativeNumber" },
+        "grind_setting_source": { "enum": ["observed", "user_confirmed"] },
+        "ended_before_s": { "$ref": "#/$defs/nonNegativeNumber" }
+      }
+    },
+    "temperatures": {
+      "type": "object",
+      "properties": {
+        "brew_boiler_start_c": { "type": "number" },
+        "group_start_c": { "type": "number" },
+        "group_avg_c": { "type": "number" }
+      }
+    },
+    "pump": {
+      "type": "object",
+      "properties": {
+        "preinfusion_raw": { "$ref": "#/$defs/nonNegativeInteger" },
+        "extraction_raw": { "$ref": "#/$defs/nonNegativeInteger" },
+        "max_raw": { "$ref": "#/$defs/nonNegativeInteger" },
+        "pressure_est_bar": { "$ref": "#/$defs/nonNegativeNumber" }
+      }
+    },
+    "preset": {
+      "type": ["object", "null"],
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "$ref": "#/$defs/opaqueId" },
+        "name": { "type": "string" }
+      }
+    },
+    "bean": {
+      "type": ["object", "null"],
+      "properties": {
+        "coffee_id": { "$ref": "#/$defs/opaqueId" },
+        "batch_id": { "$ref": "#/$defs/opaqueId" },
+        "name": { "type": "string" },
+        "roaster": { "type": "string" },
+        "roast_date": { "$ref": "#/$defs/date" },
+        "opened_date": { "$ref": "#/$defs/date" }
+      }
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "session_id": { "$ref": "#/$defs/opaqueId" },
+        "basket_id": { "$ref": "#/$defs/opaqueId" },
+        "grinder_id": { "$ref": "#/$defs/opaqueId" },
+        "steam_during_brew": { "type": "boolean" }
+      }
+    },
+    "tasting": {
+      "type": ["object", "null"],
+      "properties": {
+        "sourness": { "$ref": "#/$defs/fivePointRating" },
+        "bitterness": { "$ref": "#/$defs/fivePointRating" },
+        "sweetness": { "$ref": "#/$defs/fivePointRating" },
+        "body": { "$ref": "#/$defs/fivePointRating" },
+        "balance": { "$ref": "#/$defs/fivePointRating" },
+        "overall": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 10
+        },
+        "strength": { "enum": ["too_weak", "as_expected", "too_strong", null] },
+        "uneven_flow": { "type": ["boolean", "null"] }
+      }
+    },
+    "goals": {
+      "type": "object",
+      "dependentRequired": {
+        "time_min_s": ["time_max_s"],
+        "time_max_s": ["time_min_s"]
+      },
+      "properties": {
+        "dose_g": { "$ref": "#/$defs/nonNegativeNumber" },
+        "yield_g": { "$ref": "#/$defs/nonNegativeNumber" },
+        "time_min_s": { "type": "number", "exclusiveMinimum": 0 },
+        "time_max_s": { "type": "number", "exclusiveMinimum": 0 },
+        "dose_fixed": { "type": "boolean" },
+        "yield_fixed": { "type": "boolean" }
+      }
+    },
+    "recipeSnapshot": {
+      "description": "An effective recipe snapshot. See the recipe definition in the integration design.",
+      "type": "object",
+      "required": ["schema"],
+      "properties": {
+        "schema": { "const": "merakiplus.recipe/1" },
+        "recipe_kind": { "const": "effective" },
+        "recipe_id": { "$ref": "#/$defs/uuid" },
+        "revision": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "machine": {
+      "type": "object",
+      "properties": {
+        "model": { "type": "string" },
+        "controller_fw": { "type": "string" },
+        "ui_version": { "type": "string" }
+      }
+    },
+    "curve": {
+      "type": "object",
+      "required": ["fidelity", "t", "weight"],
+      "properties": {
+        "fidelity": { "enum": ["full", "downsampled"] },
+        "stop_ms": { "$ref": "#/$defs/nonNegativeInteger" },
+        "t": { "$ref": "#/$defs/nonNegativeSamples" },
+        "weight": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "integer" }
+        },
+        "flow_raw": { "$ref": "#/$defs/nonNegativeSamples" },
+        "pump_raw": { "$ref": "#/$defs/nonNegativeSamples" }
+      }
+    },
+    "nonNegativeSamples": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/nonNegativeInteger" }
+    }
+  }
+}
