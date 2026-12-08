@@ -43,6 +43,8 @@ frame, the same ready points as the stock UI. Built on v6.26. Not yet verified o
 
 - **Manual hot water:** HOME shows the dispensed weight when the controller includes the cup in its reading.
   The live display, curve and result use the same zero while AUTO and the raw readings keep using the controller scale.
+  Only on controllers ≤ 5.1.2 (or an unreported version): > 5.1.2 tares the scale itself at every water start, so
+  there is no idle offset there — the same version gate as AUTO water.
 
 ## [6.26] — 2026-12-03
 **Results that stay, CoffeeSense tags with the bean on HOME, and updates from the machine's own screen.**
