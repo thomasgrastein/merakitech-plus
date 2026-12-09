@@ -1,7 +1,7 @@
 # Meraki+ — a community UI for the round display of MerakiTech espresso machines
 
 [![CI](https://github.com/thomasgrastein/merakitech-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/thomasgrastein/merakitech-plus/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/Meraki%2B-v6.26-c9955c)
+![version](https://img.shields.io/badge/Meraki%2B-v6.27-c9955c)
 ![license](https://img.shields.io/badge/license-MIT-blue)
 ![status](https://img.shields.io/badge/status-unofficial%20%C2%B7%20experimental-red)
 
@@ -155,11 +155,14 @@ available to go back to.
   or uses the display's own stock sounds. See [Sounds](#sounds).
 - **Boot selection in the UI** — *SYSTEM → STOCK UI → BOOT UI* selects whether the machine starts Meraki+ or the
   original UI.
-- **Cleaning cycle (unreleased, not yet verified on a machine)** — *SYSTEM → CLEANING* runs the controller's own
+- **Cleaning cycle (v6.27, not yet verified on a machine)** — *SYSTEM → CLEANING* runs the controller's own
   back-flush program, as the stock UI's cleaning tutorial does: fit the blind basket, tap START, move the extraction
   lever. Four pump pulses, about 30 seconds; the lever back — or STOP on the screen — ends it at once. Meraki+
   remembers the day and shows *CLEANING IS DUE* on HOME a month later (*SYSTEM → SCHEDULE → CLEANING REMINDER* turns
   that off) ([details](docs/ui-guide.md), §28).
+- **Changelog on the machine (v6.27)** — *SYSTEM → UPDATES → CHANGELOG* is a scrollable list of what changed in each
+  release, newest first, built into the UI (nothing is downloaded). The release that runs and the other releases on the
+  machine are marked; a release CHECK NOW found is listed first with its signed notes ([details](docs/ui-guide.md), §25).
 - **DIAGNOSTICS** (advanced, behind SYSTEM — or one tap on HOME's error line) — connection, error codes
   E1–E3, version, controller firmware, boot slot, network status, raw counters.
 - **English and Danish** (switch under *SYSTEM → DISPLAY · SOUND → UI LANGUAGE*).

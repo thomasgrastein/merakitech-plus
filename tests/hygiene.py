@@ -294,7 +294,8 @@ if not _dep.is_file() or "package-ecosystem: github-actions" not in _dep.read_te
     fail(".github/dependabot.yml must keep the pinned GitHub Actions up to date (package-ecosystem: github-actions)")
 
 # 11. release notes on the machine (OTA phase 3): every Unreleased block and every release after 6.25 has a valid
-#     "### On the machine" subsection (1..4 bullets, <= 36 ASCII characters) — release.yml publishes it as notes.txt
+#     "### On the machine" subsection (1..12 bullets, <= 36 ASCII characters) — release.yml publishes it as notes.txt;
+#     the UI carries every released one in src/merakiplus_changelog.h (SYSTEM > UPDATES > CHANGELOG)
 import release_notes as _rn  # noqa: E402
 _cl = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 _blocks = re.split(r"(?m)^(?=## )", _cl)
@@ -307,6 +308,10 @@ for _b in _blocks:
             _rn.device_lines(_b)
         except _rn.NotesError as e:
             fail(f"CHANGELOG.md '{_h[3:60]}': {e}")
+# the UI's built-in changelog matches CHANGELOG.md (tools/gen_changelog_h.py --check)
+import gen_changelog_h as _gch  # noqa: E402
+if (ROOT / "src/merakiplus_changelog.h").read_text(encoding="utf-8") != _gch.render():
+    fail("src/merakiplus_changelog.h differs from CHANGELOG.md — run python3 tools/gen_changelog_h.py")
 # the anchors header matches keys/tls/ (tools/gen_anchors.py --check)
 import gen_anchors as _ga  # noqa: E402
 _fl = re.search(r"/\* (\d{4}-\d{2}-\d{2}) 00:00 UTC", (ROOT / "src/merakiplus_upd_anchors.h").read_text())
