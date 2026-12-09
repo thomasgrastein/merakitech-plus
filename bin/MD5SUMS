@@ -1,11 +1,11 @@
 c42076c807c54d477a5868977404186d  grab_shim.so
 a0cbd4bc2a670abe0e250ec34a193843  keyinj
-a80dd41b2ed60fc3845792d37a8c7c67  merakiplus
+cb236eb916955acf2f4f5e900270c749  merakiplus
 c0035acd75049bea2570a6ea99c4ab5d  merakiplus_boot
 e342db1e56c08eb22c3dbf2272ee7128  merakiplus_nfc
-a4c42f01d9a358ead8da9b36079a2c82  merakiplus_sim-linux-x86_64
-f0072c09befff060a8985b6208b36d1a  merakiplus_sim-macos-arm64
-16ff21edd0867149ec7d4da1a9e92f89  merakiplus_sim_arm
+4a57ecdfeaca9d2af400c8ce2bdf5da6  merakiplus_sim-linux-x86_64
+9182d52e0ebb3e88b00c065c183cba5b  merakiplus_sim-macos-arm64
+8913c150498b3849eb36aaeac5f0b206  merakiplus_sim_arm
 a7659c176b8ef78385b0b612a69e81ca  merakiplus_snd
 36f3df7582877f3c2bc371d3222d128d  merakiplus_upd
 e02a463c16278545c04b8e4022b8369f  switcher

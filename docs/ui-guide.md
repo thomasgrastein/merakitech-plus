@@ -20,7 +20,7 @@ HOME ─ icon, tap ─► GRIND / BREW / WATER / STEAM   (live line · that feat
      ─ gear ──────► SYSTEM ─ DISPLAY · SOUND · CLOCK · SCHEDULE · STOCK UI (sections, one open at a time)
      │                     ├ DIAGNOSTICS ─► DIAGNOSTICS
      │                     ├ UPDATES ─► CHECK NOW ─► the install view (v6.26, OTA phase 3, §25)
-     │                     └ CLEANING ─► START ─► move the lever ─► the back-flush cycle (unreleased, §28)
+     │                     └ CLEANING ─► START ─► move the lever ─► the back-flush cycle (v6.27, §28)
      └ error / offline hint, tap ─► DIAGNOSTICS
 ```
 
@@ -54,8 +54,8 @@ always the largest:
 
 | Phase | Hero | Gauge | Stats |
 |---|---|---|---|
-| READY / HEATING UP | **the clock** (unreleased; 12 h: + *A.M.*/*P.M.*), label = the date (*WED 18 NOV* / *ONS 18. NOV*), sub-line *BREWS AT 87.0°* (HEATING UP: *HEATING TO 99.5° · BREWS AT 87.0°*); the small clock at the top steps aside. Clock not set: the wordmark. **Something on the scale** (≥ 2.0 g for 0.4 s): the weight, label *ON THE SCALE* | **none** (§27) | group (42), brew boiler (40), steam (47) — unreleased; before: group, steam, weight (39) |
-| ASLEEP / ERROR | brew boiler temp (word 40), label *BREW BOILER*, sub-line = the state / error | **none** (unreleased: the gauge is shown only while something runs; at rest the icons' readiness rings carry the boiler state, §27) | group (42), brew boiler (40), steam (47) — unreleased; before: group, steam, weight (39) |
+| READY / HEATING UP | **the clock** (v6.27; 12 h: + *A.M.*/*P.M.*), label = the date (*WED 18 NOV* / *ONS 18. NOV*), sub-line *BREWS AT 87.0°* (HEATING UP: *HEATING TO 99.5° · BREWS AT 87.0°*); the small clock at the top steps aside. Clock not set: the wordmark. **Something on the scale** (≥ 2.0 g for 0.4 s): the weight, label *ON THE SCALE* | **none** (§27) | group (42), brew boiler (40), steam (47) — v6.27; before: group, steam, weight (39) |
+| ASLEEP / ERROR | brew boiler temp (word 40), label *BREW BOILER*, sub-line = the state / error | **none** (v6.27: the gauge is shown only while something runs; at rest the icons' readiness rings carry the boiler state, §27) | group (42), brew boiler (40), steam (47) — v6.27; before: group, steam, weight (39) |
 | GRINDING | dose weight (word 38) | weight / target, marker = target | time, current (58), grinder step (37) |
 | PRE-INFUSION / EXTRACTION | weight in the cup (word 39), label *IN THE CUP*, sub-line *STOPS AT 36.0 G* (v6.17: the target is stated once) | **raw pressure** (word 51, 0–1600) + inner ring = weight/target | time, ≈bar, flow (52) |
 | HOT WATER | weight (39) | weight / target | time, flow, boiler |
@@ -149,7 +149,7 @@ WATER SHORTCUT, HIDE CLEAN GUIDE (before the cleaning cycle: CLEANING REMINDER),
 | WATER SHORTCUT | `hotWaterShortcut` | 0..1 | OFF / ON | 2 | **PROVEN** |
 | DAYLIGHT SAVING | `sumtime` | 0..1 | OFF / ON | 2 | **PROVEN** |
 | HIDE CLEAN GUIDE (before the cleaning cycle: CLEANING REMINDER) | `clearTip` | 0..1 | OFF / ON | 2 | **PROVEN** — the stock cleaning tutorial's "don't show next time" box, not a reminder (§28) |
-| **CLEANING REMINDER** (unreleased, §28) | *(none — its own file `/new_customer/merakiplus/clean`, `remind=`)* | 0..1 | OFF / ON | — | merakiplus's own setting, under SCHEDULE: the monthly *CLEANING IS DUE* line on HOME |
+| **CLEANING REMINDER** (v6.27, §28) | *(none — its own file `/new_customer/merakiplus/clean`, `remind=`)* | 0..1 | OFF / ON | — | merakiplus's own setting, under SCHEDULE: the monthly *CLEANING IS DUE* line on HOME |
 | TIME FORMAT | `timemode` | 0..1 | **0 = 12-HOUR / 1 = 24-HOUR** (corrected in v6.16) | 3 | **PROVEN** [`update_time` 0xD5944: `model[0x59]` is XORed with 1 at 0xD5970] |
 | AUTO TIME | `Automatically` | 0..1 | OFF / ON | 3 | **PROVEN** |
 | TIME ZONE | `timeZone` | — | `UTC+01:00` + place names (v6.16) | 3 | **LOCKED** (set in the stock UI) |
@@ -183,7 +183,7 @@ in the stock UI, and correct `max` in the two SF_EST rows.
 | `presetStore` / NFC | deferred | §9 |
 | Wi-Fi (`ssid`, `password`, `wifionoff`), `init`, `patch`, version fields | not exposed | must not be touched / not user settings |
 | calibration (words 26/27), reboot (word 30), drain (28/29), self-test (8) | not exposed **and** impossible to send | §7a |
-| back-flush (word 20) | *SYSTEM › CLEANING* (unreleased): the arm word only, with its own intent, only from that view; until then not exposed and impossible to send | §28 |
+| back-flush (word 20) | *SYSTEM › CLEANING* (v6.27): the arm word only, with its own intent, only from that view; until then not exposed and impossible to send | §28 |
 
 ### 4.6 Range guard (three layers)
 1. **The stepper** clamps to the range and snaps to the step grid.
@@ -588,7 +588,7 @@ Meraki+ can write is a roast date, when you tap SAVE (below). Details and the ke
   key's source and state (*STOCK · FOUND*, *… · OK* after the first good tag — never the key itself), the last tag,
   counters and the active recipe. Previews 141–154.
 
-## 27. Boiler readiness (unreleased)
+## 27. Boiler readiness (v6.27)
 
 Each start that needs a boiler waits for it — the owner's call; the stock UI only reports readiness:
 
@@ -635,7 +635,7 @@ covers them. The sub-line still says what a hold will do (*HOLD · BREW 36.0 G*)
 The gauge is unchanged while something runs (pressure during a brew, weight / target during grind and water, milk temperature
 during steam) and on the persistent result.
 
-## 28. Cleaning cycle (unreleased, issue #25)
+## 28. Cleaning cycle (v6.27, issue #25)
 
 *SYSTEM › CLEANING* (the last row of SYSTEM, below UPDATES; value *BACK-FLUSH*, the age of the last run, or *DUE*) runs the controller's own back-flush
 program — the one the stock UI reaches through its cleaning tutorial. Frames, the controller's behaviour and the evidence:

@@ -585,7 +585,7 @@ additive; the contract above, `mcu_sim.py` and the runner are unchanged. Backgro
   `only_now` / `save_to_tag`, HOME `bean` / `bean_exit`. The card stays open while the dial (word 37) is outside the bean's range, so scenarios
   that expect it to close set word 37 = 12 first. `coffeesense_bean_grind` (46 s, 41 checks; the real helper) covers the whole path.
 
-## ADDENDUM (unreleased) — cleaning cycle and its reminder (state.clean, `lever` event, `page clean`, sim_log `event`)
+## ADDENDUM v6.27 — cleaning cycle and its reminder (state.clean, `lever` event, `page clean`, sim_log `event`)
 
 **Applies to:** the merakiplus SIM build, `sim/mcu_sim.py`, `sim/proto.py`, `sim/run_e2e.py` and three new scenarios.
 Everything is additive. Background: [docs/protocol.md §5.3](../docs/protocol.md), [docs/ui-guide.md §28](../docs/ui-guide.md).
