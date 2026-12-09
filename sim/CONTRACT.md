@@ -610,3 +610,14 @@ Everything is additive. Background: [docs/protocol.md §5.3](../docs/protocol.md
   `MERAKIPLUS_CLEANFILE` overrides the record file (default `<sandbox>/new_customer/merakiplus/clean`).
 * **Scenarios** (all `ui_only`): `backflush_clean` (53 s, 68 checks), `backflush_stop` (47 s, 45 checks),
   `backflush_reminder` (50 s, 41 checks).
+
+## ADDENDUM v6.27 — CHANGELOG page (`page log`, page key `log`, `changelog` target, 12 notes)
+
+**Applies to:** the merakiplus SIM build. Everything is additive; `mcu_sim.py` and the runner are unchanged.
+Background: [docs/ui-guide.md §25](../docs/ui-guide.md).
+
+* **ctrl `page`:** `{"cmd":"page","name":"log"}` opens *SYSTEM › UPDATES › CHANGELOG* (its back goes to the UPDATES view).
+  The page key in `state` / `layout` is `"log"`; `layout` lists only `back` there (the page scrolls like DIAGNOSE).
+* **`layout`:** the UPDATES view adds `changelog` (the pill under its buttons, also when the view is locked); the install
+  view adds `changelog` (its notes) when the release has more than four lines.
+* **State JSON `upd.notes`:** 12 entries (was 4), as the updater's status file now has `notes1`..`notes12`.

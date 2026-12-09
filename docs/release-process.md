@@ -34,7 +34,7 @@ their agents' PRs with `gh pr merge --admin` once `merge-gate` is green; see
 
 A feature, fix or tooling PR **never claims a release version**. `VERSION` in `tools/merakiplus.py` and
 `MERAKIPLUS_VERSION` in `src/merakiplus.c` stay at the last released version, and its `CHANGELOG.md` entry goes under
-`## [Unreleased]` — with a `### On the machine` subsection of 1–4 ultrashort bullets (≤ 36 ASCII characters; what
+`## [Unreleased]` — with a `### On the machine` subsection of 1–12 ultrashort bullets (≤ 36 ASCII characters; what
 an owner sees on the display before installing; see §3). Such a PR **does not touch `bin/`**, even when it changes a
 shipped binary's source: the release PR rebuilds and pins every binary once (§3), so concurrent PRs never collide on
 binaries and checksums. CI's `bin/` drift check is therefore a report for these PRs and strict only for a change that
@@ -51,8 +51,10 @@ A release is an ordinary PR that additionally:
 - moves the `Unreleased` entries in `CHANGELOG.md` into a `## [X.Y] — date` section (the release notes are taken
   from it by `tools/release_notes.py`) and merges their **`### On the machine`** bullets into the section's own one
   (exactly one per release; `release_notes.py --device` refuses two, so lines are never dropped silently):
-  **1–4 bullets, plain ASCII, at most 36 characters each** — the ultrashort notes the display shows in
-  SYSTEM › UPDATES before INSTALL. They are published as the release asset `notes.txt` (covered by the signed
+  **1–12 bullets, plain ASCII, at most 36 characters each** — the ultrashort notes the display shows in
+  SYSTEM › UPDATES before INSTALL and, built in from v6.27, in SYSTEM › UPDATES › CHANGELOG
+  (`tools/gen_changelog_h.py` regenerates `src/merakiplus_changelog.h`; `tests/hygiene.py` checks it). Put the most
+  important first: a v6.26 display shows only the first four. They are published as the release asset `notes.txt` (covered by the signed
   manifest). `tests/hygiene.py` (CI), `release.yml` (`release_notes.py --device`) and `sign_release.py` refuse a
   release without valid ones,
 - rebuilds `bin/` from the release source — official zig 0.17.1 with its own, cold `ZIG_GLOBAL_CACHE_DIR`, `./build.sh`

@@ -533,14 +533,23 @@ until you close it. The hero number and the stats follow the activity: a shot sh
 
 | View | Contents |
 |---|---|
-| UPDATES | title, the SYSTEM line (version · TRIAL / FAILED / FALLBACK), hero = the installed version / *CHECKING* / *UP TO DATE* / *V6.26 NEW*, *LAST CHECK 14:32 · …*, the consent note *ONLY WHEN YOU TAP · DOWNLOADS NOTHING*, BACK + **CHECK NOW** (*SHOW* once a release is known) |
-| install view | *V6.26 AVAILABLE* · *INSTALLED V6.25* · the release's ultrashort notes (CHANGELOG `### On the machine`, up to 4 lines) · *DOWNLOADS ONLY AFTER YOUR CHOICE* / *DOWNLOADING 42 %* / *DOWNLOADED · STARTS AT NEXT START* · **AT NEXT START** / **INSTALL NOW**; the chevron or a swipe = no |
+| UPDATES | title, the SYSTEM line (version · TRIAL / FAILED / FALLBACK), hero = the installed version / *CHECKING* / *UP TO DATE* / *V6.26 NEW*, *LAST CHECK 14:32 · …*, the consent note *ONLY WHEN YOU TAP · DOWNLOADS NOTHING*, BACK + **CHECK NOW** (*SHOW* once a release is known), and under them **CHANGELOG** (v6.27, also when the view is locked) |
+| install view | *V6.26 AVAILABLE* · *INSTALLED V6.25* · the release's ultrashort notes (CHANGELOG `### On the machine`, up to 4 lines; from v6.27 a release can have up to 12 — then three lines and *+9 MORE · CHANGELOG*, a tap opens the CHANGELOG) · *DOWNLOADS ONLY AFTER YOUR CHOICE* / *DOWNLOADING 42 %* / *DOWNLOADED · STARTS AT NEXT START* · **AT NEXT START** / **INSTALL NOW**; the chevron or a swipe = no |
 | locks | only BACK + the reason: *UPDATER MISSING · USE A COMPUTER*, *NEEDS AN INSTALL FROM A COMPUTER* (another launcher), *THIS VERSION IS ON TRIAL · TRY LATER* |
 
 Toasts: *V6.26 AVAILABLE*, *UP TO DATE*, *NO SIGNED RELEASE FOUND*, *NO CONNECTION TO GITHUB*, *SECURE CONNECTION
 FAILED*, *UPDATE REJECTED: SIGNATURE*, *OLDER VERSION REFUSED*, *DOWNLOAD DAMAGED · TRY AGAIN*, *NOT ENOUGH SPACE*,
 *NOT WHILE THE MACHINE IS BUSY*, *V6.26 STARTS AT NEXT START*, *STARTING V6.26*. INSTALL NOW returns to HOME and the
 new version starts as soon as the machine is idle; AT NEXT START at the next power-on. Previews 132–140.
+
+**CHANGELOG (v6.27).** *SYSTEM › UPDATES › CHANGELOG* is a scrollable page with the `### On the machine` notes of every
+release, newest first, each under *V6.27 · 9 DEC 2026*. Every build carries its own notes and those of every release
+before it (built in from `CHANGELOG.md`, from v6.26 on), so nothing is downloaded. The release that runs is marked
+*RUNNING NOW*, every other release that is on the machine (a directory in `rel/`, e.g. the one a failed update rolls back
+to) *INSTALLED*; an installed release this build has no notes for — older than v6.26, or newer than the one that runs —
+is listed with *NO NOTES ON THIS MACHINE*. A release CHECK NOW found comes first, *AVAILABLE* (or *STARTS AT NEXT START*
+once downloaded), with all of its signed notes. The chevron or a swipe right goes back to the view it was opened from.
+Display only: the page reads `rel/` when it opens and writes nothing. Previews 172–175.
 
 ## 26. CoffeeSense tags (v6.26)
 

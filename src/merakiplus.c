@@ -6,7 +6,8 @@
  *  a start waits for its boiler, HOME at rest is a clock face with three temperatures, no hold-progress fills; the scale face drops a
  *  stale start tare. (2) CLEANING CYCLE (issue #25, ui-guide §28): SYSTEM › CLEANING arms the controller's back-flush program (word 20 = 1,
  *  intent I_CLEAN, only from that view; fail-safe disarm) and a monthly reminder. (3) Manual hot water shows the net weight on
- *  controllers <= 5.1.2. Not hardware-verified: CHANGELOG [6.27].
+ *  controllers <= 5.1.2. (4) CHANGELOG (ui-guide §25): SYSTEM › UPDATES › CHANGELOG, a scrollable page with the built-in notes of every
+ *  release (src/merakiplus_changelog.h), installed ones marked; up to 12 notes lines (was 4). Not hardware-verified: CHANGELOG [6.27].
  * v6.26 = v6.25 + (1) PERSISTENT RESULT of every activity (issue #15, docs/ui-guide.md §24; display only). (2) SYSTEM › UPDATES (OTA
  *  phase 3, docs/ota-plan.md §8, ui-guide §25): opt-in check + install of signed releases through the helper merakiplus_upd; nothing is
  *  downloaded before the user's choice. (3) COFFEESENSE TAGS (docs/nfc-plan.md, ui-guide §26): the helper merakiplus_nfc reads a tag, its
@@ -260,6 +261,7 @@ typedef int64_t ms_t;
 #if !defined(MERAKIPLUS_PREVIEW) && !defined(SIM_RT)
 #define DEVICE_RT 1
 #endif
+#include "merakiplus_changelog.h"   /* the "On the machine" notes of every release (tools/gen_changelog_h.py) */
 #ifdef DEVICE_RT
 #include <linux/fb.h>
 #include <linux/input.h>
@@ -1685,6 +1687,16 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_UPD_I_TITLE, K0, "%s AVAILABLE", "%s TILGÆNGELIG") \
  X(TX_UPD_I_SUB, K0, "INSTALLED %s", "INSTALLERET %s") \
  X(TX_UPD_I_NONOTES, KNOTE, "NOTES: SEE THE RELEASE ON GITHUB", "NOTER: SE UDGIVELSEN PÅ GITHUB") \
+ X(TX_UPD_I_MORE, KST, "+%d MORE · CHANGELOG", "+%d MERE · ÆNDRINGSLOG") \
+ /* v6.27: SYSTEM › UPDATES › CHANGELOG — the notes of every release this build knows, the installed ones marked */ \
+ X(TX_PG_LOG, KTITLE, "CHANGELOG", "ÆNDRINGSLOG") \
+ X(TX_LOG_B, KBTNW, "CHANGELOG", "ÆNDRINGSLOG") \
+ X(TX_LOG_RUN, KST, "RUNNING NOW", "KØRER NU") \
+ X(TX_LOG_INST, KST, "INSTALLED", "INSTALLERET") \
+ X(TX_LOG_AVAIL, KST, "AVAILABLE", "TILGÆNGELIG") \
+ X(TX_LOG_STAGED, KST, "STARTS AT NEXT START", "STARTER VED NÆSTE START") \
+ X(TX_LOG_NONE, KDF, "NO NOTES ON THIS MACHINE", "INGEN NOTER PÅ MASKINEN") \
+ X(TX_LOG_HEAD, K0, "V%s · %d %s %d", "V%s · %d. %s %d") \
  X(TX_UPD_I_STATUS, KST, "DOWNLOADS ONLY AFTER YOUR CHOICE", "HENTER FØRST NÅR DU HAR VALGT") \
  X(TX_UPD_I_STAGED, KST, "DOWNLOADED · STARTS AT NEXT START", "HENTET · STARTER VED NÆSTE START") \
  X(TX_UPD_I_NOTE, KNOTE, "INSTALLS ONLY WHILE THE MACHINE IS IDLE", "INSTALLERES KUN NÅR MASKINEN ER LEDIG") \
@@ -4353,9 +4365,9 @@ enum { V_SPLASH=0, V_MAIN, V_DETAIL, V_SYS, V_BYE, V_OFF };   /* v6.14: V_OFF = 
  *   SYSTEM row        -> DIAGNOSTICS (advanced; also opened by tapping HOME's error / offline hint)
  * Before v6.17 the pages were a carousel (HOME | BREW | STEAM · WATER | SYSTEM | DIAGNOSTICS: swipe, invisible edge zones, page dots) and
  * the settings lived in three lists that followed the spec's tiers, not the activity they belong to. */
-enum { PG_HOME=0, PG_GRIND, PG_BREW, PG_WATER, PG_STEAM, PG_SYS, PG_DIAG, NPAGE };
+enum { PG_HOME=0, PG_GRIND, PG_BREW, PG_WATER, PG_STEAM, PG_SYS, PG_DIAG, PG_LOG, NPAGE };   /* v6.27: PG_LOG = SYSTEM › UPDATES › CHANGELOG */
 #define PG_T0 PG_GRIND     /* first list page (page = PG_T0 + SET[].tier) */
-enum { T_NONE=0, T_ACT0, T_ACT1, T_ACT2, T_ACT3, T_STOP, T_MINUS, T_PLUS, T_SAVE, T_CANCEL, T_START, T_DIAG, T_GRAPH, T_PINFO, T_GEAR, T_BACK, T_STOPS, T_STEAMH, T_ALT, T_SRX, T_BEAN, T_BEANX, T_DATE, T_WH0, T_WH1, T_WH2, T_CLEANH, T_ROW0=32 };   /* v6.11: T_GEAR (HOME -> SYSTEM), T_BACK (close chevron); v6.17: T_START (a feature page's HOLD TO START), T_DIAG (HOME's error/offline hint -> DIAGNOSTICS); v6.20: T_STEAMH (HOME's HOLD · STEAM during a brew); OTA phase 3: T_ALT (UPDATES' AT NEXT START); issue #15: T_SRX (the result's ✕) */
+enum { T_NONE=0, T_ACT0, T_ACT1, T_ACT2, T_ACT3, T_STOP, T_MINUS, T_PLUS, T_SAVE, T_CANCEL, T_START, T_DIAG, T_GRAPH, T_PINFO, T_GEAR, T_BACK, T_STOPS, T_STEAMH, T_ALT, T_SRX, T_BEAN, T_BEANX, T_DATE, T_WH0, T_WH1, T_WH2, T_CLEANH, T_LOG, T_ROW0=32 };   /* v6.11: T_GEAR (HOME -> SYSTEM), T_BACK (close chevron); v6.17: T_START (a feature page's HOLD TO START), T_DIAG (HOME's error/offline hint -> DIAGNOSTICS); v6.20: T_STEAMH (HOME's HOLD · STEAM during a brew); OTA phase 3: T_ALT (UPDATES' AT NEXT START); issue #15: T_SRX (the result's ✕) */
 static int pinfo_hit(int x,int y);   /* v6.10: tap on the chart / BAR field -> toast w. the basis for ≈BAR (defined at draw_chart) */
 static void sr_dismiss(ms_t now);    /* issue #15: the result's ✕ (defined at the result tracking, before ui_update) */
 static int clean_hint_shown(void);
@@ -4547,8 +4559,10 @@ static int page_parent(int pg){ return pg==PG_DIAG?diag_from:PG_HOME; }
 #define DG_NFC (DG_MCU+28+DG_P+10)           /* CoffeeSense NFC: reader · key · last tag · counters + the active tag recipe — where ABOUT was in v6.25 */
 #define DG_ABOUT (DG_NFC+28+3*DG_P+10)       /* CoffeeSense NFC: + NFC. v6.22: + CONTROLLER. v6.18: + SOUND. v6.14: + POWER BUTTON. v6.11: + RAW COUNTERS. v6.3: heading of the ABOUT block (UI language, wordmark, tagline); v6.7: + the NET line; v6.9: + the GRAPH row; v6.10: + PRESSURE · ESTIMATE */
 #define DG_BOTTOM (DG_ABOUT+76+24+11+22)
+static float log_bottom(void);
 static float scroll_max(int pg){
     if(pg==PG_DIAG) return DG_BOTTOM-(LIST_VY1-14);
+    if(pg==PG_LOG){ float m=log_bottom()-(LIST_VY1-14); return m>0?m:0; }   /* v6.27: the CHANGELOG page */
     if(!pg_list(pg)) return 0;
     int n=page_rows(pg); float m=n*ROW_P-8-(list_vy1(pg)-LIST_VY0-20); return m>0?m:0;
 }
@@ -4747,7 +4761,8 @@ static void nav_open(int np,ms_t now){
     if(pg_feat(np)) scroll[np]=0;
     go_page(np,1,now);
 }
-static void nav_back(ms_t now){ if(page!=PG_HOME&&!tr.type) go_page(page_parent(page),-1,now); }
+static void log_close(ms_t now);
+static void nav_back(ms_t now){ if(page==PG_LOG){ log_close(now); return; } if(page!=PG_HOME&&!tr.type) go_page(page_parent(page),-1,now); }   /* v6.27: CHANGELOG goes back to the view it was opened from */
 static void sec_toggle(int sc){
     sec_open=(sec_open==sc)?-1:sc;
     scroll[PG_SYS]=clampf(sec_open<0?0:(float)(sc*ROW_P),0,scroll_max(PG_SYS));   /* the opened header goes to the top of the field */
@@ -4894,13 +4909,17 @@ static void clean_step(ms_t now){
  * a hung helper ends by its own deadlines). Default OFF: without a tap nothing is ever contacted. */
 #define UPD_STATUS "/tmp/merakiplus_upd.status"
 #define UPD_BTN_W 168
+#define LOGB_W 200                                   /* v6.27: the CHANGELOG pill under UPDATES' buttons */
+#define LOGB_Y 350
+#define LOGB_H 34
+#define UPD_NOTES 12                                       /* merakiplus_upd NOTES_N, tools/release_notes.py DEVICE_MAX_LINES */
 enum { UO_NONE=0, UO_CHECK, UO_INSTALL };
 enum { UM_NONE=0, UM_NEXT, UM_NOW };
 static struct {
     int pid, op, mode, done_op, ok, reload;
     ms_t t_poll;
     int64_t t_check;                               /* wall clock (clk_utc) of the last finished check; 0 = none since start */
-    char result[16], error[16], phase[16], version[16], name[64], blocked[16], msg[160], notes[4][64];
+    char result[16], error[16], phase[16], version[16], name[64], blocked[16], msg[160], notes[UPD_NOTES][64];   /* v6.27: 12 lines (was 4) */
     int pct;
 } upd;
 static const char* upd_helper(void){
@@ -4918,6 +4937,7 @@ static int upd_avail(void){
 }
 /* a release the helper staged and the launcher has not started yet (state pending, not the running release) */
 static int upd_staged(void){ return ota.pend[0]&&strcmp(ota.pend,ota.name); }
+static int upd_nnotes(void){ int n=0; for(int k=0;k<UPD_NOTES;k++) if(upd.notes[k][0]) n++; return n; }   /* v6.27: the signed notes' lines (0..12) */
 /* the install view is not possible (yet): helper missing, no launcher in slot B, this release on trial, the release needs another launcher */
 static int upd_lock_tx(int install){
     if(!upd_have()) return TX_UPD_L_NOHELPER;
@@ -4930,14 +4950,14 @@ static int upd_lock_tx(int install){
     return 0;
 }
 static void upd_read_status(void){
-    char b[2048]; int fd=open(rp(UPD_STATUS),O_RDONLY); if(fd<0) return;
+    char b[4096]; int fd=open(rp(UPD_STATUS),O_RDONLY); if(fd<0) return;
     int n=(int)read(fd,b,sizeof b-1); close(fd); if(n<=0) return; b[n]=0;
     for(char*l=b;l&&*l;){ char*e=strchr(l,'\n'); if(e) *e=0; char*v=strchr(l,'=');
         if(v){ *v++=0;
 #define UF(k,f) if(!strcmp(l,k)) snprintf(upd.f,sizeof upd.f,"%s",v)
             UF("result",result); else UF("error",error); else UF("phase",phase); else UF("version",version); else UF("name",name);
-            else UF("blocked",blocked); else UF("msg",msg); else UF("notes1",notes[0]); else UF("notes2",notes[1]); else UF("notes3",notes[2]);
-            else UF("notes4",notes[3]); else if(!strcmp(l,"pct")) upd.pct=clampi(atoi(v),0,100);
+            else UF("blocked",blocked); else UF("msg",msg); else if(!strcmp(l,"pct")) upd.pct=clampi(atoi(v),0,100);
+            else if(!strncmp(l,"notes",5)){ int k=atoi(l+5); if(k>=1&&k<=UPD_NOTES) snprintf(upd.notes[k-1],sizeof upd.notes[0],"%s",v); }
 #undef UF
         }
         l=e?e+1:NULL; }
@@ -5174,6 +5194,8 @@ static int hit_test(int x,int y,ms_t now){
     if(view==V_SPLASH||view==V_BYE||view==V_OFF||tr.type) return T_NONE;
     if((view==V_SYS||view==V_DETAIL)&&in_r(x,y,BACK_X0,BACK_Y0,BACK_W,BACK_H)) return T_BACK;   /* v6.11: close chevron at the top */
     if(view==V_SYS){
+        if(xsel==X_UPD&&in_r(x,y,CX-LOGB_W/2,LOGB_Y-6,LOGB_W,LOGB_H+12)) return T_LOG;   /* v6.27: CHANGELOG (also when the updater is missing) */
+        if(xsel==X_UPDI&&upd_nnotes()>4&&in_r(x,y,60,124,360,100)) return T_LOG;       /* v6.27: "+N MORE · CHANGELOG" */
         if(sys_one()){ if(in_r(x,y,170,284,140,64)) return T_CANCEL; return T_NONE; }
         if(xsel==X_BOOTUI){ if(in_c(x,y,84,184,42)) return T_MINUS; if(in_c(x,y,396,184,42)) return T_PLUS; }
         if(xsel==X_DATE){ for(int k=0;k<3;k++) if(in_r(x,y,WH_X[k]-WH_HW,WH_Y-104,2*WH_HW,208)) return T_WH0+k; if(in_r(x,y,CX-132,346,130,54)) return T_ALT; if(in_r(x,y,CX+2,346,130,54)) return T_SAVE; return T_NONE; }
@@ -5236,6 +5258,7 @@ static void stop_step(ms_t now){
     if(wq.seq!=stp.seq&&wq.result==WR_FAIL&&!wq_busy()){ stp.active=0; stp.n_fail++; toast_show(TR(TX_T_STOP_NOACK),C_ERR,now); return; }
     if(now-stp.t_req>=STOP_CONFIRM_MS){ stp.active=0; stp.n_fail++; toast_show(TR(TX_T_STOP_UNCONF),C_WARN,now); }
 }
+static void log_open(ms_t now); static void log_enter(int from,int anim,ms_t now);
 static void activate(int t,ms_t now){
     if(t==T_STOP||t==T_STOPS){ int sk[2]; stop_btns(now,sk); int k=sk[t==T_STOPS]; if(k!=ACT_NONE) stop_request(k,now); return; }   /* v6.13 */
     if(t>=T_ACT0&&t<=T_ACT3){ nav_open(PG_GRIND+(t-T_ACT0),now); return; }          /* v6.17: a TAP opens the feature's page (v6.6-v6.16: only a toast "HOLD THE BUTTON TO START"); the HOLD still starts */
@@ -5245,7 +5268,8 @@ static void activate(int t,ms_t now){
     if(t==T_BEANX){ bean_exit(now); return; }
     if(t==T_SRX){ sr_dismiss(now); return; }                                         /* issue #15: dismiss the result -> the live HOME */
     if(t==T_DIAG){ nav_open(PG_DIAG,now); return; }                                  /* v6.17 */
-    if(t==T_CLEANH){ clean_open(now); return; }                                      /* issue #25: the reminder on HOME -> the cleaning view (it closes back to HOME) */
+    if(t==T_CLEANH){ clean_open(now); return; }
+    if(t==T_LOG){ log_open(now); return; }                                           /* v6.27: SYSTEM › UPDATES › CHANGELOG */                                      /* issue #25: the reminder on HOME -> the cleaning view (it closes back to HOME) */
     if(t==T_BACK&&view==V_MAIN){ nav_back(now); return; }                            /* v6.17: a page's header chevron */
     if(view==V_SYS&&xsel==X_CLEAN&&(t==T_BACK||t==T_CANCEL)){ if(t==T_BACK) clean_close(now); else clean_cancel(now); return; }   /* issue #25: the chevron always leaves (and disarms); the button is BACK / CANCEL / STOP / CLOSE */
     if(t==T_BACK) t=T_CANCEL;                                                        /* v6.11: chevron = CANCEL/BACK */
@@ -6625,7 +6649,7 @@ static void overlays_draw(ms_t now){
 }
 
 /* ================= page: HOME ================= */
-enum { W_CHIP=1, W_LABEL, W_HERO, W_SUB, W_CHART, W_STATS, W_ACT, W_FOOT, W_LIST, W_SCROLL, W_DHERO, W_DCHG, W_MINUS, W_PLUS, W_CANCEL, W_SAVE, W_DIAG, W_SPL, W_XNOTE, W_XFOOT, W_BYE, W_GEAR, W_BACKCH, W_OFF, W_CLOCK, W_LIVE, W_START };   /* v6.16: W_CLOCK = HOME's top line (clock / wordmark); v6.17: W_LIVE / W_START (a page's live line, HOLD TO START) */
+enum { W_CHIP=1, W_LABEL, W_HERO, W_SUB, W_CHART, W_STATS, W_ACT, W_FOOT, W_LIST, W_SCROLL, W_DHERO, W_DCHG, W_MINUS, W_PLUS, W_CANCEL, W_SAVE, W_DIAG, W_SPL, W_XNOTE, W_XFOOT, W_BYE, W_GEAR, W_BACKCH, W_OFF, W_CLOCK, W_LIVE, W_START, W_LOG, W_LOGB };   /* v6.16: W_CLOCK = HOME's top line (clock / wordmark); v6.17: W_LIVE / W_START (a page's live line, HOLD TO START) */
 /* v6.9: latest chart scale (state JSON "chart" + selftest) */
 static struct { int mode,active,full,top,raw_max,disp_max,ticks,bticks,n,clip,na,wmax,wtop; } cst;   /* v6.15: + wmax/wtop (weight line, mode 0) */
 static int cmp_int(const void*a,const void*b){ int x=*(const int*)a,y=*(const int*)b; return (x>y)-(x<y); }
@@ -6898,7 +6922,7 @@ static void draw_home(ms_t now){
 static void static_home(void){ }   /* v6.16: the wordmark is drawn by W_CLOCK (draw_home) — it gives way to the clock */
 /* v6.17: a page's title. Feature pages: the feature's icon in its colour + its name (the same icon as on HOME, so the page is
  * recognisably "the thing behind that button"); SYSTEM / DIAGNOSTICS: the name. No descriptive sub-line any more. */
-static const char* page_title(int pg){ return pg==PG_DIAG?TR(TX_PG_DIAG):TR(TIER_NAME[clampi(tier_of_page(pg),0,4)]); }
+static const char* page_title(int pg){ return pg==PG_DIAG?TR(TX_PG_DIAG):(pg==PG_LOG?TR(TX_PG_LOG):TR(TIER_NAME[clampi(tier_of_page(pg),0,4)])); }
 static float page_title_w(int pg){ return text_wf(page_title(pg),F_M)+(pg_feat(pg)?text_wf(ACT_ICON[pg-PG_GRIND],F_IC)+8:0); }
 static void static_page_title(void){
     const char*t=page_title(page); float x=CX-page_title_w(page)/2;
@@ -7447,12 +7471,14 @@ static void draw_sys(ms_t now){
             W_end();
         }
     } else if(xsel==X_UPDI){                        /* OTA phase 3: up to four lines of the signed release notes instead of a hero */
-        uint32_t h=hi(H0,xsel); for(int k=0;k<4;k++) h=hs(h,upd.notes[k]);
+        int nl=upd_nnotes(), sh=nl>4?3:nl, pm=pressed(T_LOG);           /* v6.27: more than four -> three + "+N MORE · CHANGELOG" (a tap opens it) */
+        uint32_t h=hi(hi(H0,xsel),pm*2+ui_lang); for(int k=0;k<UPD_NOTES;k++) h=hs(h,upd.notes[k]);
         if(W_begin(W_DHERO,R(60,128,360,92),h)){
-            int nl=0; for(int k=0;k<4;k++) if(upd.notes[k][0]) nl++;
             if(!nl) text_c(CX,166,TR(TX_UPD_I_NONOTES),F_XS,C_TXT3,255);
-            for(int k=0,y=173-nl*11;k<4;k++){ if(!upd.notes[k][0]) continue; char l[72]; snprintf(l,sizeof l,"%s",upd.notes[k]); fit_text(l,F_XS,340);
-                text_c(CX,y,l,F_XS,k?C_TXT2:C_TXT,255); y+=22; }
+            int y=173-(nl>4?4:nl)*11;
+            for(int k=0,s=0;k<UPD_NOTES&&s<sh;k++){ if(!upd.notes[k][0]) continue; char l[72]; snprintf(l,sizeof l,"%s",upd.notes[k]); fit_text(l,F_XS,340);
+                text_c(CX,y,l,F_XS,s?C_TXT2:C_TXT,255); y+=22; s++; }
+            if(nl>4){ char m[64]; snprintf(m,sizeof m,TR(TX_UPD_I_MORE),nl-3); text_c(CX,y,m,F_XS,pm?C_TXT:C_ACC,255); }
             W_end();
         }
     } else if(xsel==X_CLEAN&&!t.hero){              /* issue #25: PREP — the three things to do before START, instead of a hero */
@@ -7541,6 +7567,9 @@ static void draw_sys(ms_t now){
         if(act_ok) draw_pill_btn(R(248,292,124,48),t.ok,xsel==X_SWITCH||xsel==X_UPD||xsel==X_TAG?F_XS:F_S,rgb(250,204,140),rgb(232,174,100),C_ACCD,pressed(T_SAVE));
         else draw_pill_btn(R(248,292,124,48),t.ok,xsel==X_UPD||xsel==X_TAG?F_XS:F_S,C_SURF2,C_SURF,C_DIS,0);
         W_end();
+    }
+    if(xsel==X_UPD&&W_begin(W_LOGB,R(CX-LOGB_W/2-4,LOGB_Y-4,LOGB_W+8,LOGB_H+8),hi(hi(H0,pressed(T_LOG)),ui_lang))){   /* v6.27: SYSTEM › UPDATES › CHANGELOG */
+        draw_pill_btn(R(CX-LOGB_W/2,LOGB_Y,LOGB_W,LOGB_H),TR(TX_LOG_B),F_XS,C_SURF2,C_SURF,C_TXT2,pressed(T_LOG)); W_end();
     }
     if(W_begin(W_XFOOT,R(70,392,340,40),hi(hs(hs(H0,t.l1),t.l2),(int)t.c_l1))){
         text_c(CX,398,t.l1,F_XS,t.c_l1,255); text_c(CX,416,t.l2,F_XS,C_TXT3,255); W_end();
@@ -7785,6 +7814,96 @@ static void draw_diag(ms_t now){
     draw_scroll_ind(DG_BOTTOM-DG_Y0+16);
 }
 
+/* ================= v6.27: SYSTEM › UPDATES › CHANGELOG (docs/ui-guide.md §25) =================
+ * A scrollable page with the "On the machine" notes of every release this build knows — its own and every earlier one, built in
+ * from CHANGELOG.md (src/merakiplus_changelog.h, tools/gen_changelog_h.py) — newest first. The release that runs is marked RUNNING
+ * NOW, every other one that has a directory in rel/ INSTALLED; an installed release this build has no notes for (older than v6.26, or
+ * newer than this one) is listed with NO NOTES ON THIS MACHINE. A signed release that CHECK NOW found (or that is staged) comes first,
+ * with its notes from the updater (up to 12 lines). Display only: it reads rel/ when the page opens and writes nothing. */
+enum { LS_NONE=0, LS_RUN, LS_INST, LS_AVAIL, LS_STAGED };
+typedef struct { char ver[16]; int y,m,d, st, n; const char*l[LOG_MAXL>UPD_NOTES?LOG_MAXL:UPD_NOTES]; } LogE;
+#define LOG_NE 24
+#define LOG_NINST 8
+static struct { char inst[LOG_NINST][16]; int ninst, from; LogE e[LOG_NE]; int n; uint32_t sig; } lg={.from=X_UPD};
+static int log_vkey(const char*v){ int a=0,b=0,c=0; sscanf(v,"%d.%d.%d",&a,&b,&c); return a*1000000+b*1000+c; }
+/* the versions with a release directory (rel/<version>-<sha8>; .stage-* / .damaged-* are not releases) */
+static void log_scan(void){
+    lg.ninst=0; DIR*d=opendir(rp(OTA_REL_PFX)); if(!d) return; struct dirent*de;
+    while((de=readdir(d))&&lg.ninst<LOG_NINST){ const char*s=de->d_name; size_t l=strcspn(s,"-");
+        if(s[0]=='.'||!s[l]||l<3||l>=sizeof lg.inst[0]||!isdigit((unsigned char)s[0])) continue;
+        int dup=0; for(int k=0;k<lg.ninst;k++) if(!strncmp(lg.inst[k],s,l)&&!lg.inst[k][l]) dup=1;
+        if(!dup) snprintf(lg.inst[lg.ninst++],sizeof lg.inst[0],"%.*s",(int)l,s); }
+    closedir(d);
+}
+static int log_installed(const char*v){ for(int k=0;k<lg.ninst;k++) if(!strcmp(lg.inst[k],v)) return 1; return 0; }
+static LogE* log_add(const char*v,int st){
+    for(int k=0;k<lg.n;k++) if(!strcmp(lg.e[k].ver,v)) return &lg.e[k];
+    if(lg.n>=LOG_NE) return NULL;
+    LogE*e=&lg.e[lg.n++]; memset(e,0,sizeof *e); snprintf(e->ver,sizeof e->ver,"%s",v); e->st=st; return e;
+}
+static void log_build(void){
+    char run[16]; snprintf(run,sizeof run,"%s",&MERAKIPLUS_VERSION[1]);      /* "V6.27" -> "6.27" */
+    lg.n=0;
+    if(upd_avail()||upd_staged()){                                             /* what CHECK NOW found / what waits for the next start */
+        char v[24]; if(upd_avail()) snprintf(v,sizeof v,"%s",upd.version); else { ota_ver(ota.pend,v,sizeof v); memmove(v,v+1,strlen(v)); }
+        LogE*e=log_add(v,upd_staged()?LS_STAGED:LS_AVAIL);
+        if(e&&!strcmp(v,upd.version)) for(int k=0;k<UPD_NOTES;k++) if(upd.notes[k][0]) e->l[e->n++]=upd.notes[k];
+    }
+    for(int i=0;i<LOG_NREL;i++){
+        const LogRel*r=&LOG_REL[i]; if(log_vkey(r->ver)>log_vkey(run)) continue;   /* never notes of a release newer than this build */
+        LogE*e=log_add(r->ver,!strcmp(r->ver,run)?LS_RUN:(log_installed(r->ver)?LS_INST:LS_NONE)); if(!e||e->n) continue;
+        e->y=r->y; e->m=r->m; e->d=r->d; for(int k=0;k<r->n;k++) e->l[e->n++]=r->l[k];
+    }
+    if(!log_add(run,LS_RUN)) {}                                               /* the running release, even without notes */
+    for(int k=0;k<lg.ninst;k++) log_add(lg.inst[k],!strcmp(lg.inst[k],run)?LS_RUN:LS_INST);
+    for(int a=1;a<lg.n;a++) for(int b=a;b>0&&log_vkey(lg.e[b].ver)>log_vkey(lg.e[b-1].ver);b--){ LogE x=lg.e[b]; lg.e[b]=lg.e[b-1]; lg.e[b-1]=x; }   /* newest first */
+    uint32_t h=hi(H0,lg.n); for(int k=0;k<lg.n;k++){ h=hi(hs(h,lg.e[k].ver),lg.e[k].st*64+lg.e[k].n); for(int q=0;q<lg.e[k].n;q++) h=hs(h,lg.e[k].l[q]); }
+    lg.sig=h;
+}
+#define LOG_Y0 (LIST_VY0+10)
+#define LOG_CAP 30                                   /* the caption (version · date) */
+#define LOG_ST 22                                    /* the status line */
+#define LOG_LP 22                                    /* one note line */
+#define LOG_GAP 18
+static int log_h(const LogE*e){ return LOG_CAP+(e->st?LOG_ST:0)+(e->n?e->n:1)*LOG_LP+LOG_GAP; }
+static float log_bottom(void){ log_build(); int y=LOG_Y0; for(int k=0;k<lg.n;k++) y+=log_h(&lg.e[k]); return (float)y; }
+static void log_head(char*o,size_t n,const LogE*e){
+    if(e->y) snprintf(o,n,TR(TX_LOG_HEAD),e->ver,e->d,TR(TX_MO1+clampi(e->m,1,12)-1),e->y); else snprintf(o,n,"V%s",e->ver);
+}
+static void draw_log(void){
+    draw_pback(); log_build();
+    int sc=(int)lroundf(scroll[PG_LOG]); float mx=scroll_max(PG_LOG);
+    Rect vr=R(40,LIST_VY0,400,LIST_VY1-LIST_VY0);
+    if(W_begin(W_LOG,vr,hi(hi(hi(lg.sig,sc),ui_lang),(int)mx))){
+        int y=LOG_Y0-sc;
+        for(int k=0;k<lg.n;k++){ const LogE*e=&lg.e[k]; int yy=y; y+=log_h(e);
+            if(y<vr.y0||yy>vr.y1) continue;
+            char hd[48]; log_head(hd,sizeof hd,e); dg_caption(yy,hd,vr); yy+=LOG_CAP;
+            if(e->st){ static const short ST[]={0,TX_LOG_RUN,TX_LOG_INST,TX_LOG_AVAIL,TX_LOG_STAGED}; uint32_t c=e->st==LS_RUN?C_OK:(e->st==LS_INST?C_TXT2:C_ACC);
+                if(yy+16>=vr.y0&&yy<=vr.y1) text_c(CX,yy,TR(ST[e->st]),F_XS,c,255); yy+=LOG_ST; }
+            if(!e->n){ if(yy+16>=vr.y0&&yy<=vr.y1) text_c(CX,yy,TR(TX_LOG_NONE),F_XS,C_TXT3,255); continue; }
+            for(int q=0;q<e->n;q++,yy+=LOG_LP){ if(yy+16<vr.y0||yy>vr.y1) continue;
+                char l[72]; snprintf(l,sizeof l,"%s",e->l[q]); int dd=abs(yy-CY)>abs(yy+16-CY)?abs(yy-CY):abs(yy+16-CY); float w=dd>=RSAFE?0:2*sqrtf((float)(RSAFE*RSAFE-dd*dd))-28;   /* the chord at this line */ fit_text(l,F_XS,w<DG_FULL_W?w:DG_FULL_W);
+                text_c(CX,yy,l,F_XS,C_TXT,255); }
+        }
+        edge_fade(vr,sc>0,sc<(int)mx);
+        W_end();
+    }
+    draw_scroll_ind(log_bottom()-LIST_VY0+16);
+}
+/* open from the UPDATES view (or its install view) / close back to it: one slide, the view goes with it */
+static void log_enter(int from,int anim,ms_t now){
+    log_scan(); lg.from=from; scroll[PG_LOG]=0;
+    if(anim){ if(tr.type) return; view=V_MAIN; xsel=-1; x_from_switch=0; go_page(PG_LOG,1,now); return; }
+    view=V_MAIN; xsel=-1; x_from_switch=0; page=PG_LOG; static_dirty=1;
+}
+static void log_open(ms_t now){ log_enter(xsel==X_UPDI?X_UPDI:X_UPD,1,now); }
+static void log_close(ms_t now){
+    if(tr.type) return;
+    int x=lg.from==X_UPDI&&(upd_avail()||upd_staged())?X_UPDI:X_UPD;           /* the install view only while there is something to install */
+    boot_poll(now); view=V_SYS; xsel=x; x_edit=x_orig=bs.flag; garc.f_d=0; go_page(PG_SYS,-1,now);
+}
+
 /* ================= boot splash ================= */
 #define SPLASH_W 300
 static void splash_status(char*b,size_t n){ snprintf(b,n,MERAKIPLUS_VERSION " · %s",TR(cfg_ok?TX_SPL_CFG_OK:TX_SPL_CFG_MISSING)); }
@@ -7928,7 +8047,7 @@ static void static_build(void){
     else if(view==V_SYS){ if(xsel==X_TAG&&tcv.mode!=CV_NONE) bean_bg_paint(tcv.c.t[CT_BGN],1); tx_halo=bean_bg_on(); static_sys(); tx_halo=0; }
     else if(view==V_MAIN){
         if(pg_list(page)) static_list();
-        else if(page==PG_DIAG) static_diag();
+        else if(page==PG_DIAG||page==PG_LOG) static_diag();
         else { if(tagl.on) bean_bg_paint(tagl.card.t[CT_BGN],0); static_home(); }
     }
     memcpy(slay,bgbase,(size_t)W*H*4);
@@ -7951,6 +8070,7 @@ static void compose(ms_t now){
     else if(view==V_OFF) draw_off(now);                               /* v6.14 */
     else if(page==PG_HOME) draw_home(now);
     else if(page==PG_DIAG) draw_diag(now);
+    else if(page==PG_LOG) draw_log();
     else draw_list(now);
     tx_halo=0; overlays_draw(now);
     force_all=0;
@@ -8457,7 +8577,7 @@ static int sim_bye_on=0; static ms_t sim_bye_until=0;
 static const char* sim_page_key(void){
     if(view==V_BYE) return "bye"; if(view==V_DETAIL) return "detail"; if(view==V_SYS) return "sys"; if(view==V_OFF) return "off";
     if(view==V_SPLASH||page==PG_HOME) return "home";
-    return page==PG_DIAG?"diag":"settings";
+    return page==PG_DIAG?"diag":(page==PG_LOG?"log":"settings");
 }
 static const char* sim_bpr(int r){ static const char*const k[]={"none","ok","noack","blocked","nocfg","skipped"}; return k[r]; }
 static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's content changed, or 90 ms have passed */
@@ -8510,7 +8630,7 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
       jb(&j,",\"result\":"); jb_s(&j,upd.result); jb(&j,",\"error\":"); jb_s(&j,upd.error); jb(&j,",\"version\":"); jb_s(&j,upd.version);
       jb(&j,",\"blocked\":"); jb_s(&j,upd.blocked); jb(&j,",\"pct\":%d,\"checked\":%s,\"ok\":%s,\"available\":%s,\"staged\":",upd.pct,upd.t_check?"true":"false",upd.ok?"true":"false",upd_avail()?"true":"false");
       jb_s(&j,upd_staged()?ota.pend:""); jb(&j,",\"reload\":%s,\"done\":\"%s\",\"summary\":",upd.reload?"true":"false",upd.done_op==UO_CHECK?"check":(upd.done_op==UO_INSTALL?"install":""));
-      jb_s(&j,us); jb(&j,",\"notes\":["); for(int k=0;k<4;k++){ if(k) jb(&j,","); jb_s(&j,upd.notes[k]); } jb(&j,"],\"helper\":%s}",upd_have()?"true":"false"); }
+      jb_s(&j,us); jb(&j,",\"notes\":["); for(int k=0;k<UPD_NOTES;k++){ if(k) jb(&j,","); jb_s(&j,upd.notes[k]); } jb(&j,"],\"helper\":%s}",upd_have()?"true":"false"); }
     jb(&j,",\"regs\":{"); for(unsigned k=0;k<sizeof SHOWN/sizeof SHOWN[0];k++) jb(&j,"%s\"%d\":%u",k?",":"",SHOWN[k],reg[SHOWN[k]]);
     jb(&j,"},\"regs_s\":{\"38\":%d,\"39\":%d}",s16(38),s16(39));
     /* v6.18 (addendum): the sound engine — events by name with their outcome; log = newest first "event:outcome" */
@@ -8783,6 +8903,7 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
         else if(!strcmp(name,"detail")){ int idx=param[0]?sim_param_idx(param):S_GRINDW; if(idx<0) ok=0; else { sim_set_row(idx); detail_open(idx,now); } }
         else if(!strcmp(name,"sys")){ sim_set_stock(); sys_open(js_int(kv,n,"x",X_BOOTUI)==X_SWITCH?X_SWITCH:X_BOOTUI,now); }
         else if(!strcmp(name,"updates")){ sim_set_page(PG_SYS); sec_open=-1; scroll[PG_SYS]=scroll_max(PG_SYS); sys_open(X_UPD,now); }   /* OTA phase 3 */
+        else if(!strcmp(name,"log")){ log_enter(X_UPD,0,now); }   /* v6.27: SYSTEM › UPDATES › CHANGELOG */
         else if(!strcmp(name,"clean")){ sim_set_page(PG_SYS); sec_open=-1; scroll[PG_SYS]=scroll_max(PG_SYS); clean_open(now); }          /* issue #25: SYSTEM > CLEANING */
         else ok=0;
         jb(&j,"{\"ok\":%s,\"page\":\"%s\"",ok?"true":"false",sim_page_key());
@@ -8857,6 +8978,8 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
             else if(view==V_SYS&&xsel==X_TAG&&card_grind()){ LT_R("roast_date",CX-132,BC_DY-5,264,44); LT_R("clear",CX-132,BC_BY-3,130,52); LT_R("done",CX+2,BC_BY-3,130,52); }
             else { if(view==V_DETAIL||xsel==X_BOOTUI){ LT_C("minus",84,184,42); LT_C("plus",396,184,42); } LT_R("cancel",100,284,136,64); LT_R("save",244,284,136,64); }
             if(view==V_SYS) LT_R("close",BACK_X0,BACK_Y0,BACK_W,BACK_H);
+            if(view==V_SYS&&xsel==X_UPD) LT_R("changelog",CX-LOGB_W/2,LOGB_Y-6,LOGB_W,LOGB_H+12);                    /* v6.27 */
+            if(view==V_SYS&&xsel==X_UPDI&&upd_nnotes()>4) LT_R("changelog",60,124,360,100);
         } else if(view==V_MAIN&&page==PG_HOME){
             int sk[2], sn=stop_btns(now,sk);                                   /* v6.13: STOP for grind/brew/water + latched steam */
             if(sn==1&&steam_hold_shown(now)){ Rect r=stop_hit(2,0); LT_R(STOP_KEY[sk[0]],r.x0,r.y0,r.x1-r.x0,r.y1-r.y0); r=stop_hit(2,1); LT_R("steam_hold",r.x0,r.y0,r.x1-r.x0,r.y1-r.y0); }   /* v6.20 */
@@ -11794,6 +11917,62 @@ static void st_ota3(const char*dir){
     memset(&ota,0,sizeof ota); ota.link0=-1; snprintf(ota.dir,sizeof ota.dir,"%s",OTA_DIR);
     strcpy(sysroot,ksr); bs.m_valid=0;
 }
+/* v6.27: SYSTEM › UPDATES › CHANGELOG — the built-in notes, the installed releases, the available one, scrolling, the way in and back */
+static void st_log(const char*dir){
+    printf("== selftest: CHANGELOG — SYSTEM › UPDATES › CHANGELOG (built-in notes of every release, installed ones marked, scrollable) ==\n");
+    char root[360],ksr[sizeof sysroot],run[16]; strcpy(ksr,sysroot); snprintf(run,sizeof run,"%s",&MERAKIPLUS_VERSION[1]);
+    snprintf(root,sizeof root,"%s/log_root",dir); snprintf(sysroot,sizeof sysroot,"%s",root);
+    mock_reset(root); mk_p(root,"/new_customer/merakiplus/rel");
+    int kv=view,kp=page,kl=ui_lang; memset(&upd,0,sizeof upd); ota.pend[0]=0; ota.name[0]=0;
+    sim_ready(sim_now); view=V_MAIN; page=PG_HOME; sel=-1; tr.type=0; xsel=-1;
+    /* the table: generated from CHANGELOG.md, this build's own release first */
+    { int ok=LOG_NREL>=2&&!strcmp(LOG_REL[0].ver,run)&&LOG_REL[0].n>=1&&LOG_REL[0].n<=LOG_MAXL&&LOG_MAXL==UPD_NOTES;
+      for(int i=0;i<LOG_NREL;i++){ if(i&&log_vkey(LOG_REL[i].ver)>=log_vkey(LOG_REL[i-1].ver)) ok=0; for(int k=0;k<LOG_REL[i].n;k++) if(strlen(LOG_REL[i].l[k])>36) ok=0; }
+      st_check("built in: the 'On the machine' notes of every release from CHANGELOG.md, newest first, this build's own on top, <= 12 lines of <= 36 characters",ok); }
+    /* nothing installed but this release: RUNNING NOW first, every earlier release without a mark */
+    log_scan(); log_build();
+    st_check("no rel/ directories (a computer install of an old layout): this release first with RUNNING NOW and its notes; the earlier ones unmarked",
+             lg.n==LOG_NREL&&!strcmp(lg.e[0].ver,run)&&lg.e[0].st==LS_RUN&&lg.e[0].n==LOG_REL[0].n&&lg.e[1].st==LS_NONE&&lg.e[1].n==LOG_REL[1].n);
+    /* rel/: this release, the one before, an old one without notes, a staging leftover */
+    { char d[480]; const char*R[]={"/new_customer/merakiplus/rel/%s-aaaaaaaa","/new_customer/merakiplus/rel/%s-bbbbbbbb","/new_customer/merakiplus/rel/6.25-cccccccc","/new_customer/merakiplus/rel/.stage-9.9-dddddddd"};
+      for(int k=0;k<4;k++){ char rel[96]; snprintf(rel,sizeof rel,R[k],k==0?run:LOG_REL[1].ver); snprintf(d,sizeof d,"%s",rel); mk_p(root,d); } }
+    log_scan(); log_build();
+    { int i25=-1; for(int k=0;k<lg.n;k++) if(!strcmp(lg.e[k].ver,"6.25")) i25=k;
+      st_check("installed releases are marked: RUNNING NOW (this one), INSTALLED (the one before), V6.25 INSTALLED with NO NOTES ON THIS MACHINE (older than the built-in notes); .stage-* is not a release",
+               lg.ninst==3&&lg.e[0].st==LS_RUN&&lg.e[1].st==LS_INST&&i25==lg.n-1&&lg.e[i25].st==LS_INST&&lg.e[i25].n==0&&log_vkey(lg.e[i25].ver)<log_vkey(lg.e[i25-1].ver)); }
+    /* a release CHECK NOW found: on top, AVAILABLE, all 12 of its signed lines */
+    snprintf(upd.result,sizeof upd.result,"available"); snprintf(upd.version,sizeof upd.version,"6.99"); upd.ok=1; upd.t_check=clk_utc();
+    for(int k=0;k<UPD_NOTES;k++) snprintf(upd.notes[k],sizeof upd.notes[k],"NOTE LINE %d OF THE NEW RELEASE",k+1);
+    log_build();
+    st_check("an available release comes first, AVAILABLE, with all 12 lines of its signed notes (the install view shows three and '+9 MORE · CHANGELOG')",
+             !strcmp(lg.e[0].ver,"6.99")&&lg.e[0].st==LS_AVAIL&&lg.e[0].n==12&&!strcmp(lg.e[0].l[11],"NOTE LINE 12 OF THE NEW RELEASE")&&lg.e[1].st==LS_RUN&&upd_nnotes()==12);
+    /* the way in: SYSTEM › UPDATES › CHANGELOG pill; back = the chevron, back to the UPDATES view */
+    nav_open(PG_SYS,sim_now); st_settle(); sys_open(X_UPD,sim_now); st_settle();
+    int hp=hit_test(CX,LOGB_Y+LOGB_H/2,sim_now)==T_LOG; tap(CX,LOGB_Y+LOGB_H/2); st_settle();
+    int in1=view==V_MAIN&&page==PG_LOG&&scroll[PG_LOG]==0&&scroll_max(PG_LOG)>0;
+    int g[]={240,330, 240,300, 240,140}; st_gest(g,3); st_settle(); int scr=scroll[PG_LOG]>100;
+    tap(CX,PG_TITLE_Y+6); st_settle(); int back1=view==V_SYS&&xsel==X_UPD&&page==PG_SYS;
+    st_check("UPDATES has a CHANGELOG pill under its buttons: it opens the page (scrollable: a drag moves it), the chevron goes back to the UPDATES view",hp&&in1&&scr&&back1);
+    /* from the install view: the notes are the link when there are more than four; back returns there */
+    sys_open(X_UPDI,sim_now); st_settle(); int hn=hit_test(CX,170,sim_now)==T_LOG; tap(CX,170); st_settle(); int in2=view==V_MAIN&&page==PG_LOG;
+    { int g2[]={150,200, 230,202, 300,205}; st_gest(g2,3); st_settle(); }  /* swipe right = back */
+    int back2=view==V_SYS&&xsel==X_UPDI&&page==PG_SYS;
+    for(int k=4;k<UPD_NOTES;k++) upd.notes[k][0]=0; static_dirty=1; sim_run(100); int h4=hit_test(CX,170,sim_now)!=T_LOG;
+    st_check("install view: with more than four lines the notes area opens the CHANGELOG and a swipe right goes back to the install view; with four it is not a link",hn&&in2&&back2&&h4);
+    sys_close(sim_now); st_settle();
+    /* the updater missing (UPDATES locked to one button): the CHANGELOG is still there */
+    { int ok=1; setenv("MERAKIPLUS_UPD_BIN","/nonexistent/merakiplus_upd",1); sys_open(X_UPD,sim_now); st_settle(); ok=sys_one()&&hit_test(CX,LOGB_Y+LOGB_H/2,sim_now)==T_LOG; unsetenv("MERAKIPLUS_UPD_BIN");
+      sys_close(sim_now); st_settle(); st_check("the CHANGELOG pill also works when UPDATES is locked (updater missing: BACK only)",ok); }
+    /* layout: EN + DA, every entry's lines fit the chord at their height; the pill fits */
+    { int ok=1;
+      for(int lgn=0;lgn<2;lgn++){ lang_set(lgn);
+        if(text_wf(TR(TX_LOG_B),F_XS)>LOGB_W-24||LOGB_W/2>chord_half(LOGB_Y,LOGB_H)-8) ok=0;
+        for(int k=0;k<lg.n;k++){ char hd[48]; log_head(hd,sizeof hd,&lg.e[k]); if(text_wf(hd,F_XS)>280){ ok=0; printf("     [%s] caption '%s' too wide\n",LANG_CODE[lgn],hd); }
+          for(int q=0;q<lg.e[k].n;q++) if(text_wf(lg.e[k].l[q],F_XS)>2*chord_half(LIST_VY0+30,16)-28){ ok=0; printf("     [%s] '%s' does not fit\n",LANG_CODE[lgn],lg.e[k].l[q]); } } }
+      lang_set(kl); st_check("EN + DA: the pill and its label, every caption ('V6.26 · 3 DEC 2026') and every built-in line fit near the top of the field",ok); }
+    memset(&upd,0,sizeof upd); view=kv; page=kp; xsel=-1; tr.type=0; toast.dur=0; static_dirty=1;
+    strcpy(sysroot,ksr); bs.m_valid=0;
+}
 /* ============================ v6.22: water dosing gate + MANUAL hot water (docs/water-dosing-compat.md) ============================ */
 static int st_rows_water(void){ Row r[ROW_MAX]; return rows_get(PG_WATER,r); }
 static void st_v622(void){
@@ -12955,6 +13134,7 @@ static int selftest(const char*cfgsrc){
 
     st_v621(dir);
     st_ota3(dir);                      /* OTA phase 3: SYSTEM › UPDATES */
+    st_log(dir);                       /* v6.27: SYSTEM › UPDATES › CHANGELOG */
     st_clean();                        /* issue #25: the back-flush cleaning cycle */
     st_cleanrem(dir);                  /* issue #25: the cleaning reminder */
     printf("== selftest: layout (all states, both languages: text within ring/circle/field) ==\n");
@@ -13524,6 +13704,17 @@ int main(int argc,char**argv){
     sim_reset(); clr.last=0; clr.since=clr_today()-34; page=PG_SYS; scroll[PG_SYS]=scroll_max(PG_SYS); sim_run(600); dump(out,"170_system_cleaning_due");
     sim_reset(); clr.last=clr.since=clr_today()-12; page=PG_SYS; clean_open(sim_now); sim_run(600); dump(out,"171_clean_prep_last_run");
     memset(&cln,0,sizeof cln); view=V_MAIN; xsel=-1; unlink(clr_path);
+    /* v6.27: SYSTEM › UPDATES › CHANGELOG (133 shows the UPDATES view with its CHANGELOG pill) */
+#define PV_UPD12() do{ memset(&upd,0,sizeof upd); ota.pend[0]=0; snprintf(upd.result,sizeof upd.result,"available"); snprintf(upd.version,sizeof upd.version,"6.28"); \
+        upd.ok=1; upd.t_check=clk_utc()-120; upd.t_poll=sim_now+100000000; static const char*const NL[UPD_NOTES]={"PRESETS ON HOME","SHOT JOURNAL ON THE MACHINE","MQTT FEED FOR HOME ASSISTANT","NEW PRE-INFUSION CURVE", \
+        "FASTER STEAM READY","DANISH TEXTS REVIEWED","SCALE DRIFT FIX","GRIND RULER: GEAR 40","QUIETER READY SOUND","NFC TAGS: FASTER FIRST TAP","CLEANING: WEEKLY OPTION","SMALL FIXES"}; \
+        for(int k_=0;k_<UPD_NOTES;k_++) snprintf(upd.notes[k_],64,"%s",NL[k_]); }while(0)
+    sim_reset(); memset(&upd,0,sizeof upd); log_enter(X_UPD,0,sim_now); sim_run(600); dump(out,"172_changelog");
+    sim_reset(); PV_UPD12(); log_enter(X_UPD,0,sim_now); sim_run(600); dump(out,"173_changelog_available");
+    sim_reset(); PV_UPD12(); log_enter(X_UPD,0,sim_now); scroll[PG_LOG]=scroll_max(PG_LOG); static_dirty=1; sim_run(600); dump(out,"174_changelog_bottom");
+    sim_reset(); PV_UPD12(); page=PG_SYS; sim_run(300); sys_open(X_UPDI,sim_now); sim_run(600); dump(out,"175_updates_install_more");
+    memset(&upd,0,sizeof upd); ota.pend[0]=0; view=V_MAIN; page=PG_HOME; xsel=-1;
+#undef PV_UPD12
     return 0;
 }
 #endif

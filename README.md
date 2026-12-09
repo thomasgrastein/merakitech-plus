@@ -160,6 +160,9 @@ available to go back to.
   lever. Four pump pulses, about 30 seconds; the lever back — or STOP on the screen — ends it at once. Meraki+
   remembers the day and shows *CLEANING IS DUE* on HOME a month later (*SYSTEM → SCHEDULE → CLEANING REMINDER* turns
   that off) ([details](docs/ui-guide.md), §28).
+- **Changelog on the machine (v6.27)** — *SYSTEM → UPDATES → CHANGELOG* is a scrollable list of what changed in each
+  release, newest first, built into the UI (nothing is downloaded). The release that runs and the other releases on the
+  machine are marked; a release CHECK NOW found is listed first with its signed notes ([details](docs/ui-guide.md), §25).
 - **DIAGNOSTICS** (advanced, behind SYSTEM — or one tap on HOME's error line) — connection, error codes
   E1–E3, version, controller firmware, boot slot, network status, raw counters.
 - **English and Danish** (switch under *SYSTEM → DISPLAY · SOUND → UI LANGUAGE*).

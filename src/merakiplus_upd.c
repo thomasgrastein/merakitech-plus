@@ -26,7 +26,7 @@
  * "fail <signature|format|older|asset|io> <reason>" (exit 3|4|5|6|7). Usage errors exit 2.
  * check / install print "ok <result> ..." or "fail <kind> <reason>" and keep the status file (key=value, replaced
  * atomically, in /tmp) up to date for the UI: op, state (running|ok|fail), phase, result, error, msg, version, seq,
- * current, name, blocked, pct, notes1..notes4. Exit codes as verify, plus 8 = network, 9 = busy / not possible now.
+ * current, name, blocked, pct, notes1..notes12. Exit codes as verify, plus 8 = network, 9 = busy / not possible now.
  *
  * Crypto: src/merakiplus_crypto.zig (Zig standard library) for Ed25519 + SHA-256; TLS: third_party/bearssl.
  * Build: ./build.sh (host build/merakiplus_upd_host, test build build/merakiplus_upd_test, device build/merakiplus_upd).
@@ -449,6 +449,7 @@ static int verify(int argc, char **argv)
 #define RUNLOCK_F  "/tmp/merakiplus_upd.lock"
 #define DISCOVERY  "https://github.com/" REPO "/releases/latest/download/"
 #define NOTES_MAX  8192
+#define NOTES_N    12                     /* notes1..notes12 in the status file (tools/release_notes.py DEVICE_MAX_LINES) */
 #define UA         "merakiplus-upd/2"
 #define CHECK_MS   90000LL                /* whole check (manifest + signature + notes, incl. redirects) */
 #define INSTALL_MS 900000LL               /* whole install (~0.6 MB over a slow Wi-Fi) */
@@ -468,20 +469,20 @@ static long long mono_ms(void)
 /* ---- the status file: key=value, replaced atomically (tmpfs), read by the UI ---- */
 static struct {
     const char *path, *op, *state, *phase, *result, *error, *blocked;
-    char msg[200], version[16], current[64], name[64], notes[4][64];
+    char msg[200], version[16], current[64], name[64], notes[NOTES_N][64];
     long long seq, done, total; int pct;
     long long t_last;
 } S;
 static void status_write(void)
 {
     if (!S.path) return;
-    char b[2048], tmp[620]; int n = 0;
+    char b[4096], tmp[620]; int n = 0;
 #define KV(k, v) n += snprintf(b + n, sizeof b - (size_t)n, "%s=%s\n", k, (v) ? (v) : "")
     KV("op", S.op); KV("state", S.state); KV("phase", S.phase); KV("result", S.result); KV("error", S.error); KV("msg", S.msg);
     KV("version", S.version); n += snprintf(b + n, sizeof b - (size_t)n, "seq=%lld\n", S.seq); KV("current", S.current);
     KV("name", S.name); KV("blocked", S.blocked);
     n += snprintf(b + n, sizeof b - (size_t)n, "pct=%d\ndone=%lld\ntotal=%lld\n", S.pct, S.done, S.total);
-    for (int i = 0; i < 4; i++) { char k[8]; snprintf(k, sizeof k, "notes%d", i + 1); KV(k, S.notes[i]); }
+    for (int i = 0; i < NOTES_N; i++) { char k[12]; snprintf(k, sizeof k, "notes%d", i + 1); KV(k, S.notes[i]); }
     n += snprintf(b + n, sizeof b - (size_t)n, "pid=%d\n", (int)getpid());
 #undef KV
     snprintf(tmp, sizeof tmp, "%s.tmp", S.path);
@@ -645,7 +646,7 @@ static int launcher_ok(const Manifest *m)
     }
     return 0;
 }
-/* notes.txt (optional asset, written by tools/release_notes.py --device): the first four bullet lines, upper case */
+/* notes.txt (optional asset, written by tools/release_notes.py --device): up to NOTES_N (12) bullet lines, upper case */
 static void fetch_notes(const Manifest *m, long long deadline)
 {
     int a = asset_entry(m, "notes.txt"); if (a < 0) return;
@@ -659,7 +660,7 @@ static void fetch_notes(const Manifest *m, long long deadline)
     mp_sha256_init(); mp_sha256_update(nb, b.n); mp_sha256_final(h); tohex(h, 32, got);
     if (strcmp(got, want)) return;                                          /* not the signed notes: show none */
     int k = 0;
-    for (char *l = nb; l && *l && k < 4; ) {
+    for (char *l = nb; l && *l && k < NOTES_N; ) {
         char *e = strchr(l, '\n'); if (e) *e = 0;
         char *s = l; while (*s == ' ' || *s == '-' || *s == '*') s++;
         if (*s) {

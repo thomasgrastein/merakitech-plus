@@ -78,7 +78,8 @@ class Run:
 def scenario(run):
     rig = run.rig
     srv = rig.srv
-    r26 = rig.release("6.26", 4, notes="Signed test release\n- **On-device update** test\n* third line\nfourth\nfifth\n")
+    r26 = rig.release("6.26", 4, notes="Signed test release\n- **On-device update** test\n* third line\nfourth\nfifth\n"
+                      + "".join(f"line {k}\n" for k in range(6, 15)))   # 14 lines: the first 12 are kept
     rig.release("6.25", 3)
     srv.cfg["latest"] = "6.26"
 
@@ -91,8 +92,9 @@ def scenario(run):
           and out.startswith("ok available"), f"{rc} {out} {s}")
     check("check: status file names the current release, no block, op=check", s.get("current") == "6.25-aaaaaaaa"
           and s.get("blocked") == "" and s.get("op") == "check" and s.get("error") == "", str(s))
-    check("check: the signed notes.txt -> first 4 lines, markdown stripped, upper case",
-          [s.get(f"notes{i}") for i in range(1, 5)] == ["SIGNED TEST RELEASE", "ON-DEVICE UPDATE TEST", "THIRD LINE", "FOURTH"], str(s))
+    check("check: the signed notes.txt -> first 12 lines, markdown stripped, upper case",
+          [s.get(f"notes{i}") for i in range(1, 6)] == ["SIGNED TEST RELEASE", "ON-DEVICE UPDATE TEST", "THIRD LINE", "FOURTH", "FIFTH"]
+          and [s.get(f"notes{i}") for i in range(6, 13)] == [f"LINE {k}" for k in range(6, 13)] and "notes13" not in s, str(s))
     check("check: nothing written on flash (only the status file in /tmp)", tree(root) == before)
     reqs = srv.requests()
     check("check: manifest + signature + notes via GitHub's redirect chain (latest -> tag -> asset host), no asset download",

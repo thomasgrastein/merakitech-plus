@@ -312,23 +312,24 @@ def run(work, arm):
             return rn.device_notes("## [9.9] — 2026-12-01\nsummary\n" + body)
         except rn.NotesError as e:
             return "ERR " + str(e)
-    check("valid: 1..4 plain bullets -> one line each", notes("### On the machine\n- Updates on the screen\n- Two\n### Added\n- x\n") == "Updates on the screen\nTwo\n")
+    check("valid: 1..12 plain bullets -> one line each", notes("### On the machine\n- Updates on the screen\n- Two\n### Added\n- x\n") == "Updates on the screen\nTwo\n")
     check("missing subsection -> refused", notes("### Added\n- x\n").startswith("ERR no '### On the machine'"))
-    check("more than 4 bullets -> refused", notes("### On the machine\n" + "- a\n" * 5).startswith("ERR"))
+    check("12 bullets -> accepted, more than 12 -> refused", notes("### On the machine\n" + "- a\n" * 12) == "a\n" * 12 and
+          notes("### On the machine\n" + "- a\n" * 13).startswith("ERR"))
     check("empty subsection -> refused", notes("### On the machine\n### Added\n- x\n").startswith("ERR"))
     check("a bullet over 36 characters -> refused", notes("### On the machine\n- " + "x" * 37 + "\n").startswith("ERR") and
           notes("### On the machine\n- " + "x" * 36 + "\n") == "x" * 36 + "\n")
     check("markdown / links / non-ASCII / prose lines -> refused",
           all(notes("### On the machine\n" + b + "\n").startswith("ERR") for b in ("- **bold**", "- [x](y)", "- Grøn", "plain line")))
     check("two '### On the machine' subsections in one release (two features' blocks moved in) -> refused, also when they "
-          "fit 4 lines together (no silent first-one-only)",
+          "fit 12 lines together (no silent first-one-only)",
           notes("### On the machine\n- A\n- B\n### Added\n- x\n### On the machine\n- C\n- D\n- E\n- F\n").startswith("ERR more than one") and
           notes("### On the machine\n- A\n### On the machine\n- B\n").startswith("ERR more than one") and
           notes("### On the machine\n- A\n- B\n- C\n- D\n### Added\n- x\n") == "A\nB\nC\nD\n")
     blocks = re.findall(r"^## Unreleased[^\n]*\n(.*?)(?=^## )", (ROOT / "CHANGELOG.md").read_text(), re.M | re.S)
     if len(blocks) >= 2:                               # today's CHANGELOG: the release PR must merge them into one subsection
         check(f"the {len(blocks)} current Unreleased blocks moved as-is into one release section -> refused (the release PR writes "
-              "one shared subsection of <= 4 lines)", notes("".join(blocks)).startswith("ERR more than one"), notes("".join(blocks)))
+              "one shared subsection of <= 12 lines)", notes("".join(blocks)).startswith("ERR more than one"), notes("".join(blocks)))
     r = subprocess.run([sys.executable, str(ROOT / "tools/release_notes.py"), "6.25", "--device"], capture_output=True, text=True)
     check("release_notes.py --device exits non-zero for a section without it (v6.25)", r.returncode != 0 and "On the machine" in r.stderr, r.stderr)
     check("sign_release.py refuses to sign a release after 6.25 without notes.txt, and verifies it against the CHANGELOG",

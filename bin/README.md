@@ -21,12 +21,13 @@
 
 ## Provenance of the ARM binaries
 
-**v6.27 (2026-12-09, boiler readiness, cleaning cycle, manual hot water net weight):** `merakiplus` (`cb236eb9…`),
-`merakiplus_sim_arm` and the two host SIM builds were rebuilt from the v6.27 source with the official zig 0.17.1 (cold cache).
-Since v6.26: boiler readiness and the stale-tare fix (PR #30, #34), the cleaning cycle (PR #33, issue #25; one new frame use,
-word 20 = 1 from *SYSTEM › CLEANING* only) and the manual hot water net weight (PR #27, #32). `merakiplus_boot`, `merakiplus_upd`,
-`merakiplus_nfc`, `merakiplus_snd`, `switcher`, `tinj_hold`, `keyinj`, `grab_shim.so` and `audio/` are byte-identical to v6.26.
-**Not yet verified on a machine.**
+**v6.27 (2026-12-09, boiler readiness, cleaning cycle, manual hot water net weight, changelog on the machine):** `merakiplus`
+(`bf26fe3a…`), `merakiplus_upd` (`8fa18c3f…`), `merakiplus_sim_arm` and the two host SIM builds were rebuilt from the v6.27 source
+with the official zig 0.17.1 (cold cache). Since v6.26: boiler readiness and the stale-tare fix (PR #30, #34), the cleaning cycle
+(PR #33, issue #25; one new frame use, word 20 = 1 from *SYSTEM › CLEANING* only), the manual hot water net weight (PR #27, #32)
+and *SYSTEM › UPDATES › CHANGELOG* with up to 12 notes lines per release (`merakiplus_upd`: `notes1`..`notes12`, a 4 KiB status
+buffer; nothing else in the updater changed). `merakiplus_boot`, `merakiplus_nfc`, `merakiplus_snd`, `switcher`, `tinj_hold`,
+`keyinj`, `grab_shim.so` and `audio/` are byte-identical to v6.26. **Not yet verified on a machine.**
 
 **v6.26 (2026-12-03, persistent results, CoffeeSense tags + the bean, SYSTEM › UPDATES):** `merakiplus` (`831621dc…`),
 `merakiplus_sim_arm` and the two host SIM builds were rebuilt from the v6.26 source with the official zig 0.17.1 (cold cache).
@@ -205,16 +206,16 @@ self-test and the simulator E2E suite.
 
 | File | md5 (this repo) | Built with |
 |---|---|---|
-| `merakiplus` (V6.27) | `cb236eb916955acf2f4f5e900270c749` | `./build.sh` → `build/merakiplus` |
-| `merakiplus_sim_arm` (V6.27) | `8913c150498b3849eb36aaeac5f0b206` | `./build.sh` → `build/merakiplus_sim_arm` |
+| `merakiplus` (V6.27) | `bf26fe3ad1d825e2eef375fd771ded13` | `./build.sh` → `build/merakiplus` |
+| `merakiplus_sim_arm` (V6.27) | `9f045bcfb0ca4545316304c2db33f5e2` | `./build.sh` → `build/merakiplus_sim_arm` |
 | `merakiplus_snd` (V6.18.1) | `a7659c176b8ef78385b0b612a69e81ca` | `./build.sh` → `build/merakiplus_snd` |
 | `switcher` | `e02a463c16278545c04b8e4022b8369f` | `./build.sh` → `build/switcher` |
 | `tinj_hold` | `e9806fb92e9b8a7e506a34639173c648` | `./build.sh` → `build/tinj_hold` |
 | `keyinj` | `a0cbd4bc2a670abe0e250ec34a193843` | `./build.sh` → `build/keyinj` |
-| `merakiplus_upd` (new in v6.26, OTA phase 3) | `36f3df7582877f3c2bc371d3222d128d` | `./build.sh` → `build/merakiplus_upd` |
+| `merakiplus_upd` (V6.27; new in v6.26, OTA phase 3) | `8fa18c3f6d7fa39bc2f08968d53d7350` | `./build.sh` → `build/merakiplus_upd` |
 | `merakiplus_nfc` (new in v6.26, CoffeeSense tags) | `e342db1e56c08eb22c3dbf2272ee7128` | `./build.sh` → `build/merakiplus_nfc` |
-| `merakiplus_sim-linux-x86_64` (V6.27) | `4a57ecdfeaca9d2af400c8ce2bdf5da6` | `zig cc -target x86_64-linux-musl -DMERAKIPLUS_SIM -O2 -static -s src/merakiplus.c -lm` |
-| `merakiplus_sim-macos-arm64` (V6.27) | `9182d52e0ebb3e88b00c065c183cba5b` | `zig cc -DMERAKIPLUS_SIM -O2 -s src/merakiplus.c -lm` (Mach-O builds are not bit-reproducible) |
+| `merakiplus_sim-linux-x86_64` (V6.27) | `8c7a374762859ec8d359618c5c95615d` | `zig cc -target x86_64-linux-musl -DMERAKIPLUS_SIM -O2 -static -s src/merakiplus.c -lm` |
+| `merakiplus_sim-macos-arm64` (V6.27) | `663422c56e7581bde1a2d3d83c8f5ab6` | `zig cc -DMERAKIPLUS_SIM -O2 -s src/merakiplus.c -lm` (Mach-O builds are not bit-reproducible) |
 
 The ARM builds above are reproducible: running `./build.sh` on the same sources with the **official**
 zig 0.17.1 release (the ziglang.org tarball CI installs) gives the same md5 on macOS and Linux,
