@@ -19,7 +19,8 @@ HOME ─ icon, tap ─► GRIND / BREW / WATER / STEAM   (live line · that feat
      ─ icon, hold ► starts the activity (650 ms)
      ─ gear ──────► SYSTEM ─ DISPLAY · SOUND · CLOCK · SCHEDULE · STOCK UI (sections, one open at a time)
      │                     ├ DIAGNOSTICS ─► DIAGNOSTICS
-     │                     └ UPDATES ─► CHECK NOW ─► the install view (v6.26, OTA phase 3, §25)
+     │                     ├ UPDATES ─► CHECK NOW ─► the install view (v6.26, OTA phase 3, §25)
+     │                     └ CLEANING ─► START ─► move the lever ─► the back-flush cycle (unreleased, §28)
      └ error / offline hint, tap ─► DIAGNOSTICS
 ```
 
@@ -111,7 +112,7 @@ is that page's live line, not a row) · MILK TEMP, STEAM LEVEL → **STEAM** · 
 SOUND, READY TONE, VOLUME → **SYSTEM › DISPLAY · SOUND** (v6.18: + the two sound rows; VOLUME moved here from STOCK
 UI because it now sets Meraki+'s sounds too) · TIME FORMAT, DAYLIGHT SAVING, TIME ZONE → **SYSTEM › CLOCK** ·
 PRE-HEAT, PRE-HEAT AT, REPEAT, AUTO OFF → **SYSTEM › SCHEDULE** · BOOT UI, SWITCH TO ORIGINAL NOW, STOCK LANG.,
-WATER SHORTCUT, CLEANING REMINDER, AUTO TIME, PAUSE TIME → **SYSTEM › STOCK UI** (what only the stock UI reads).
+WATER SHORTCUT, HIDE CLEAN GUIDE (before the cleaning cycle: CLEANING REMINDER), AUTO TIME, PAUSE TIME → **SYSTEM › STOCK UI** (what only the stock UI reads).
 
 ### 4.1 Espresso (spec tier 1) — the GRIND and BREW pages
 | Label | config field | Word | Write on SAVE | Min..max / step | Shown as | Status |
@@ -147,7 +148,8 @@ WATER SHORTCUT, CLEANING REMINDER, AUTO TIME, PAUSE TIME → **SYSTEM › STOCK 
 | STOCK LANG. (before v6.3: LANGUAGE) | `language` | 0..10 | 11 languages, Danish not among them (the names are shown in the UI language) | 2 | **PROVEN** — unlocked in v6.1; only controls the stock UI |
 | WATER SHORTCUT | `hotWaterShortcut` | 0..1 | OFF / ON | 2 | **PROVEN** |
 | DAYLIGHT SAVING | `sumtime` | 0..1 | OFF / ON | 2 | **PROVEN** |
-| CLEANING REMINDER | `clearTip` | 0..1 | OFF / ON | 2 | **PROVEN** |
+| HIDE CLEAN GUIDE (before the cleaning cycle: CLEANING REMINDER) | `clearTip` | 0..1 | OFF / ON | 2 | **PROVEN** — the stock cleaning tutorial's "don't show next time" box, not a reminder (§28) |
+| **CLEANING REMINDER** (unreleased, §28) | *(none — its own file `/new_customer/merakiplus/clean`, `remind=`)* | 0..1 | OFF / ON | — | merakiplus's own setting, under SCHEDULE: the monthly *CLEANING IS DUE* line on HOME |
 | TIME FORMAT | `timemode` | 0..1 | **0 = 12-HOUR / 1 = 24-HOUR** (corrected in v6.16) | 3 | **PROVEN** [`update_time` 0xD5944: `model[0x59]` is XORed with 1 at 0xD5970] |
 | AUTO TIME | `Automatically` | 0..1 | OFF / ON | 3 | **PROVEN** |
 | TIME ZONE | `timeZone` | — | `UTC+01:00` + place names (v6.16) | 3 | **LOCKED** (set in the stock UI) |
@@ -180,7 +182,8 @@ in the stock UI, and correct `max` in the two SF_EST rows.
 | `theme` | not exposed | the field does not exist in `config.json`, and `getTheme` has **0 callers** in `demo_v9` (`grep -c '<getTheme>' demo_v9.dis` = 1, only the definition) — a saved value would never be read. In addition, merakiplus never adds keys |
 | `presetStore` / NFC | deferred | §9 |
 | Wi-Fi (`ssid`, `password`, `wifionoff`), `init`, `patch`, version fields | not exposed | must not be touched / not user settings |
-| calibration (words 26/27), reboot (word 30), drain (28/29), back-flush (20), self-test (8) | not exposed **and** impossible to send | §7a |
+| calibration (words 26/27), reboot (word 30), drain (28/29), self-test (8) | not exposed **and** impossible to send | §7a |
+| back-flush (word 20) | *SYSTEM › CLEANING* (unreleased): the arm word only, with its own intent, only from that view; until then not exposed and impossible to send | §28 |
 
 ### 4.6 Range guard (three layers)
 1. **The stepper** clamps to the range and snaps to the step grid.
@@ -631,3 +634,70 @@ covers them. The sub-line still says what a hold will do (*HOLD · BREW 36.0 G*)
 
 The gauge is unchanged while something runs (pressure during a brew, weight / target during grind and water, milk temperature
 during steam) and on the persistent result.
+
+## 28. Cleaning cycle (unreleased, issue #25)
+
+*SYSTEM › CLEANING* (the last row of SYSTEM, below UPDATES; value *BACK-FLUSH*, the age of the last run, or *DUE*) runs the controller's own back-flush
+program — the one the stock UI reaches through its cleaning tutorial. Frames, the controller's behaviour and the evidence:
+[protocol.md §5.3](protocol.md). **Read from the stock display program and the controller firmware; not yet run from
+Meraki+ on a machine** ([safety.md §4](safety.md)).
+
+**What Meraki+ sends.** Two frames, both the stock UI's own: word 20 = 1 (arm; only from START / AGAIN in this view, intent
+`I_CLEAN`) and word 20 = 0 (disarm). Arming does not run the pump. The **extraction lever** (word 45) starts the program
+while word 20 is set; the controller then pulses the pump four times (3 s on, 3 s off), rests 8 s and clears word 20
+itself — 29 s in all. The lever going back ends it at any point.
+
+The view's title carries the cleaning icon (two sparkles, `IC_CLEAN`), in the accent colour.
+
+| State | Screen | Buttons |
+|---|---|---|
+| **Prepare** | the three steps, each with its number in a ring (*FIT THE BLIND BASKET* · *ADD 1 TSP OF DETERGENT* · *LOCK IN THE PORTAFILTER*), *THEN START AND MOVE THE LEVER*, *RUN IT TWICE · NO DETERGENT THE 2ND TIME* | BACK · **START** |
+| **Armed** | *MOVE THE LEVER*, under it a small track whose knob slides to the right (every 1.6 s) · *TO THE RIGHT · THE CYCLE STARTS* · *CANCELS BY ITSELF IN 15 S* (counting down; the ring drains) | **CANCEL** (one button) |
+| **Running** | the seconds left as the hero, under it four dots — one per pump pulse: filled when it has run, a halo while it pumps —, *PUMP ON · PULSE 2 OF 4* / *PAUSE BETWEEN PULSES* / *FINISHING*, *MOVE THE LEVER BACK TO STOP*; the ring fills over 29 s | **STOP** (one button, red) |
+| **Done** | *DONE* (green) over four green dots, *MOVE THE LEVER BACK* — then *EMPTY AND RINSE THE BLIND BASKET* —, *THEN ONCE MORE WITHOUT DETERGENT*, *BRUSH THE SHOWER SCREEN* | CLOSE · **AGAIN** |
+| **Stopped** | *STOPPED* over the dots of the pulses that ran (grey) · *THE CYCLE DID NOT FINISH* | CLOSE · **AGAIN** |
+
+**Rules.**
+
+- **START / AGAIN is refused, with nothing sent,** in read-only mode, without a link, while an error is shown (words 34–36),
+  while the machine sleeps, while anything runs or is about to start, and while the lever is already on (*MOVE THE LEVER
+  BACK FIRST*) — armed with the lever on, the pump would start at once.
+- **Disarm (word 20 = 0)** after 15 s without the lever (the stock UI's own timeout; *CANCELLED · LEVER NOT MOVED*), on
+  CANCEL, on STOP, when the view is left (chevron, swipe, any other way), when the arm is not confirmed within 3.5 s, when
+  a cycle outlasts 40 s, and — at most every 3 s — whenever the controller reports word 20 set while the view is not
+  showing a cycle (a leftover from the stock UI, or from a restart of Meraki+). At exit Meraki+ sends one best-effort disarm.
+- **While armed or running** every other start, SAVE, the switch to the stock UI, the power button and auto off are held
+  (*BUSY*), and the boot push waits. The controller itself holds brew, steam, hot water and the boiler refill.
+- **The pump pulses are not a brew.** The controller sets the brew's pump bits during a pulse; HOME, the chart, the result
+  and the STOP button ignore them while word 20 is set (and for 0.4 s after: the controller answers a poll before it runs
+  its cleaning routine, so one reply after a stop can carry word 20 = 0 with the pump bits still set).
+- **STOP is extra.** The stock running page has no stop button; the lever is the stop there. STOP writes the same word the
+  stock UI writes when it leaves its cleaning pages.
+
+**The reminder (Meraki+'s own; the stock UI has none).** Meraki+ keeps the day of the last cycle that ran to *DONE* in its
+own file `/new_customer/merakiplus/clean` (`remind=0|1`, `last=<day>`, `since=<day>`; days since 1970-01-01, local date;
+written atomically; never `config.json`, no frame). **30 days** after it — the stock tutorial's own advice is monthly —
+a cycle is *due*:
+
+- **HOME at rest** shows a pill in the hint field — the sparkle icon, *CLEANING IS DUE* and a chevron (a planned pre-heat
+  keeps its line under it; a blocked start's reason or an error hint goes first; with an active bean, whose pill is in
+  that place, it is a plain line under that pill). A tap opens the cleaning view straight from HOME; closing it returns to HOME.
+- **The CLEANING row's value** is the sparkle and *DUE* (amber); otherwise the age of the last run — *TODAY*, *YESTERDAY*, *12 DAYS AGO* —
+  or *BACK-FLUSH* while none is known. The prepare screen's second footer says *LAST RUN · 12 DAYS AGO* instead of
+  *RECOMMENDED EVERY MONTH*.
+- **Without a record** the count starts the first day Meraki+ runs with a set clock (`since`), so a fresh install is
+  reminded a month later, not at once. A cycle that was stopped, and one run from the stock UI, is not recorded.
+- **Without a set clock** nothing is due. A record dated after today (the clock was wrong when it was written) restarts
+  the count.
+- ***SYSTEM › SCHEDULE › CLEANING REMINDER*** (OFF / ON, default ON) turns the line and the *DUE* value off; the last run
+  is still recorded and shown.
+
+The stock UI's config flag `clearTip` is **not** a reminder: it is its cleaning tutorial's "don't show next time" box. Its row
+under STOCK UI is therefore now called *HIDE CLEAN GUIDE* (before: *CLEANING REMINDER*).
+
+**Not included:** a counter of shots since the last cleaning, and other intervals than a month.
+
+Self-test section *cleaning cycle* (policy, full cycle, AGAIN, arm timeout, lever back, STOP, chevron, view left, reply
+order, a stale arm, the refusals, no ACK, layout in both languages) and *cleaning reminder* (the file, 29 / 30 days, the
+HOME line and its tap, DONE records and STOPPED does not, the clock cases, OFF, layout); scenarios `backflush_clean`,
+`backflush_stop` and `backflush_reminder`; previews 163–171.

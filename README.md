@@ -155,6 +155,11 @@ available to go back to.
   or uses the display's own stock sounds. See [Sounds](#sounds).
 - **Boot selection in the UI** — *SYSTEM → STOCK UI → BOOT UI* selects whether the machine starts Meraki+ or the
   original UI.
+- **Cleaning cycle (unreleased, not yet verified on a machine)** — *SYSTEM → CLEANING* runs the controller's own
+  back-flush program, as the stock UI's cleaning tutorial does: fit the blind basket, tap START, move the extraction
+  lever. Four pump pulses, about 30 seconds; the lever back — or STOP on the screen — ends it at once. Meraki+
+  remembers the day and shows *CLEANING IS DUE* on HOME a month later (*SYSTEM → SCHEDULE → CLEANING REMINDER* turns
+  that off) ([details](docs/ui-guide.md), §28).
 - **DIAGNOSTICS** (advanced, behind SYSTEM — or one tap on HOME's error line) — connection, error codes
   E1–E3, version, controller firmware, boot slot, network status, raw counters.
 - **English and Danish** (switch under *SYSTEM → DISPLAY · SOUND → UI LANGUAGE*).

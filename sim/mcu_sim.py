@@ -178,6 +178,9 @@ class McuSim:
         # {"e_rate": units/s, "s_rate": units/s} (0.1 °C per second while heating toward 997 / 1300).
         self.heat = None
         self.wand_state = bool(self.regs[44] & 1)   # PE.2 switch (debounced)
+        # issue #25 (additive): the back-flush cleaning program (MCU 0x1AE0). None = not running;
+        # {"t0", "pump", "rest"} once the extraction lever (word 45) has started it while word 20 != 0.
+        self.clean = None
         self.steam_consumed = False   # steam has lowered the s water level → refill
         # float accumulators for slow temperatures/levels (int regs
         # would truncate otherwise); 68/70 accumulate since v6.6 (live refill)
@@ -753,6 +756,7 @@ class McuSim:
         self.steam_ch = self.pending_steam = self.steam_clear_at = None
         self.steam_post = None
         self.wand_state = bool(self.regs[44] & 1)
+        self.clean = None             # issue #25: RAM is gone — word 20 = 0, and word 45 stays 0 until the lever is moved again (boot latch)
         self.steam_consumed = False
         self.version_received = False
         self.next_ver = self.t + 0.05
@@ -775,6 +779,17 @@ class McuSim:
     def _tick_triggers(self):
         r = self.regs
         awake = r[0] == 1 and r[1] == 0
+        if r[20] != 0 and awake:
+            # issue #25: while word 20 != 0 (back-flush armed / running) brew-ctl (0x1EF2) and
+            # steam-ctl (0x2138) return before they look at their start words, and hot water
+            # (0x1BC6) cancels words 16/19. Start words written now stay in the register file —
+            # a latched word 22 would start a brew the moment word 20 clears (which is why
+            # merakiplus refuses every start while armed).
+            if r[16] or r[19]:
+                self.alog.log(self.t, "clean_blocked", what="hotwater", ord16=r[16], ord19=r[19])
+                r[16] = 0
+                r[19] = 0
+            return
         if self.pending:
             if self.t >= self.pending["at"]:
                 kind = self.pending["kind"]
@@ -830,6 +845,63 @@ class McuSim:
             else:
                 r[9] = 0                  # plain tare without a product flag
                 r[39] = 0
+
+    def _tick_clean(self):
+        """issue #25: the controller's back-flush cleaning program (MCU 0x1AE0), read from the
+        firmware — NOT measured on a machine (docs/protocol.md "Back-flush").
+
+        Runs only while word 20 != 0 AND the extraction lever is on (word 45 != 0). On the
+        controller's 1 Hz clock: seconds 0-20 carry bit 12 of work_sta with the pump on for
+        seconds 0-2 / 6-8 / 12-14 / 18-20 (work_sta |= 0x0206) and off in between; seconds
+        21-28 are a rest (bit 12 clear, word 20 still 1); at second 29 the controller writes
+        word 20 = 0 itself. The lever going back at any point clears word 20; word 20 = 0
+        from the display stops the pump within one cycle. Pump current / pressure during the
+        pulses are unknown and not modelled (the sensors keep their idle values).
+        Called after _tick_idle_sensors(), which has just rebuilt the idle work_sta."""
+        r = self.regs
+        c = self.clean
+        if r[20] == 0:
+            if c:
+                self._clean_end("word20=0")
+            return
+        if r[0] != 1 or r[1] != 0 or self.act or self.post or self.steam_ch:
+            return                        # armed during an activity / asleep: not modelled
+        if r[45] == 0:
+            if c:                         # lever back: abort (or the rest cut short)
+                r[20] = 0
+                self._clean_end("lever back")
+            return
+        if c is None:
+            self.clean = c = {"t0": self.t, "pump": None, "rest": False}
+            self.alog.log(self.t, "clean_start")
+            self.log("START back-flush (word20=1 + lever)")
+        sec = int(self.t - c["t0"] + 1e-9)
+        if sec >= 29:
+            r[20] = 0                     # the program's own end
+            self._clean_end("done")
+            return
+        base = r[33] & ~0x1206
+        if sec < 21:
+            pump = (sec // 3) % 2 == 0
+            r[33] = base | 0x1000 | (0x0206 if pump else 0)
+            if pump != c["pump"]:
+                c["pump"] = pump
+                self.alog.log(self.t, "clean_pump", on=pump, sec=sec, work_sta=hex(r[33]))
+        else:
+            r[33] = base
+            if not c["rest"]:
+                c["rest"] = True
+                c["pump"] = False
+                self.alog.log(self.t, "clean_rest", sec=sec)
+
+    def _clean_end(self, reason):
+        c = self.clean or {}
+        self.clean = None
+        self.regs[33] &= ~0x1206
+        self.alog.log(self.t, "clean_stop", reason=reason,
+                      elapsed=round(self.t - c.get("t0", self.t), 3),
+                      rest=bool(c.get("rest")), ord20=self.regs[20])
+        self.log(f"STOP back-flush ({reason})")
 
     def _sync_ft(self):
         """Sync float accumulators on external changes (inject/replay/
@@ -2057,11 +2129,25 @@ class McuSim:
             r[46] = 1 if on else 0
             self.alog.log(self.t, "wand", on=on, input_bits=r[44], ord46=r[46])
             if on:
-                if (self.steam_ch is None and r[0] == 1 and r[1] == 0
+                if (self.steam_ch is None and r[0] == 1 and r[1] == 0 and r[20] == 0
                         and r[63] == 100 and not (r[34] or r[35] or r[36])):
-                    self._start_steam(latch=0, src="wand")
+                    self._start_steam(latch=0, src="wand")   # issue #25: steam-ctl is held while word 20 != 0
             elif self.steam_ch is not None and not self.steam_ch["latch"]:
                 self._stop_steam("wand released")
+            return True
+        if typ in ("lever", "lever_on", "lever_off"):
+            # issue #25: the extraction lever (the "e" switch, PA.15). Word 45 is its debounced
+            # state as brew-ctl writes it (0x1ECE) — 0/1, NOT a flow meter (the REGISTERMAP
+            # correction). Only its role in the cleaning program is modelled: a lever moved while
+            # word 20 = 0 would start a manual brew on the machine; the sim logs it and does nothing.
+            on = (typ == "lever_on") or (typ == "lever" and bool(ev.get("on", True)))
+            if typ == "lever_off":
+                on = False
+            if on == bool(r[45]):
+                return True               # idempotent (no edge)
+            r[45] = 1 if on else 0
+            self.alog.log(self.t, "lever", on=on, armed=bool(r[20]),
+                          modelled=bool(r[20]) or not on)
             return True
         if typ == "power_key":
             # v6.14: simulated power button (PC.8 / k62091). value=1 down,
@@ -2181,6 +2267,7 @@ class McuSim:
                 self._tick_post(dt)
                 self._tick_steam_post(dt)
                 self._tick_idle_sensors(dt)
+                self._tick_clean()        # issue #25: after the idle work_sta is rebuilt
             self._tick_keepalive()
             self._tick_boot_push_check()
             if self.calm < 1.0 and not self.replay:

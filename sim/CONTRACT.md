@@ -584,3 +584,29 @@ additive; the contract above, `mcu_sim.py` and the runner are unchanged. Backgro
   bean has `roast_date` / `clear` / `done` (instead of `cancel` / `save`), the wheels `wheel_day` / `wheel_month` / `wheel_year` /
   `only_now` / `save_to_tag`, HOME `bean` / `bean_exit`. The card stays open while the dial (word 37) is outside the bean's range, so scenarios
   that expect it to close set word 37 = 12 first. `coffeesense_bean_grind` (46 s, 41 checks; the real helper) covers the whole path.
+
+## ADDENDUM (unreleased) — cleaning cycle and its reminder (state.clean, `lever` event, `page clean`, sim_log `event`)
+
+**Applies to:** the merakiplus SIM build, `sim/mcu_sim.py`, `sim/proto.py`, `sim/run_e2e.py` and three new scenarios.
+Everything is additive. Background: [docs/protocol.md §5.3](../docs/protocol.md), [docs/ui-guide.md §28](../docs/ui-guide.md).
+
+* **State JSON `clean`:** `state` (`idle | prep | arming | armed | run | rest | done | stopped`), `armed` (word 20 as
+  last read), `lever` (word 45), `pump` (the pump bits, while a cycle runs), `pulses` (0–4), counters `arms runs done
+  aborted disarms`. `shown.x` is `"clean"` for the view (with `title/hero/status/note/ok`); `shown.words` adds 20 and 45.
+* **`layout`:** SYSTEM row `clean`; in the view `cancel` + `save` (BACK / CLOSE + START / AGAIN), and a single centred
+  button while armed (`cancel`) or running (`stop`). **ctrl `page`:** `{"cmd":"page","name":"clean"}` opens the view.
+* **`mcu_sim.py`:** word 20 ≠ 0 holds the start triggers (words 16 / 19 are cleared, log `clean_blocked`) and the wand
+  flush. Events `{"type":"lever","on":true|false}` (also `lever_on` / `lever_off`) set word 45 and log `lever`. With
+  word 20 ≠ 0 and the lever on: seconds 0–2, 6–8, 12–14, 18–20 work_sta `0x1307`, between them `0x1101`, 21–28 `0x0101`
+  with word 20 still 1, at 29 word 20 = 0. Lever back, or word 20 = 0 from the display, ends it. Log kinds `clean_start`,
+  `clean_pump` (`on`, `n`), `clean_rest`, `clean_stop` (`reason`: `done | lever back | word20=0`). A status reply is
+  built before the cleaning step of the same tick, as on the controller. **This model is built from the static reading
+  of the controller firmware, not from a capture.**
+* **`proto.py`:** register names 20 = `clean_arm`, 45 = `lever_sw`.
+* **Runner:** sim_log assert `event` (`event`, optional `where`, `count` / `min` / `max`, `t0` / `t1`).
+* **The reminder:** state `clean` also has `remind` (0 / 1), `due` (bool), `age` (days since the last finished cycle, -1 =
+  not known), `last` and `since` (day numbers, 0 = none). Layout `clean_hint` = HOME's *CLEANING IS DUE* pill (only
+  while it is shown). ctrl `save` accepts `clean_reminder` (0 / 1; the own file, no frame, no config write).
+  `MERAKIPLUS_CLEANFILE` overrides the record file (default `<sandbox>/new_customer/merakiplus/clean`).
+* **Scenarios** (all `ui_only`): `backflush_clean` (53 s, 68 checks), `backflush_stop` (47 s, 45 checks),
+  `backflush_reminder` (50 s, 41 checks).
