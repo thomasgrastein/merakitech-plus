@@ -26,7 +26,9 @@
 Against the last development build below (`89f59e8d…`) the source differs only in the version string and comments. `merakiplus_upd`
 (`36f3df75…`) and `merakiplus_nfc` (`e342db1e…`) ship for the first time, unchanged from the development builds.
 `merakiplus_boot`, `merakiplus_snd`, `switcher`, `tinj_hold`, `keyinj`, `grab_shim.so` and `audio/` are byte-identical to v6.25.
-**Tested on a machine by the maintainer** (reported 2026-12-03; results per hardware plan item are not recorded here).
+**Tested on a machine by the maintainer** (reported 2026-12-03). On 2026-12-03 a Gen 1 machine updated itself from a development
+build to this release through SYSTEM › UPDATES (INSTALL NOW) and was still on v6.26 after a power cycle (docs/ota-plan.md,
+phase 3, "Hardware results").
 The four entries below record the development builds on the way from v6.25, with their status at the time.
 
 **v6.26 development — the bean: background, grind range, roast date (no version bump; built with the V6.25 string):** `merakiplus`
