@@ -75,6 +75,11 @@ frame, the same ready points as the stock UI. Built on v6.26. Not yet verified o
   temperatures, GROUP · BREW · STEAM (before: GROUP · STEAM · WEIGHT).
 - **No hold progress:** the ring that filled around a held icon and the fill of HOLD TO START / HOLD·STEAM are gone — the
   finger covers them. The sub-line still says what the hold will do; STOP appears when the start is accepted.
+### Fixed
+- **The scale face kept the last start's tare:** the controller tares the brew scale when a brew or hot water starts and keeps
+  that zero afterwards, so after hot water into a 40 g cup a 100 g object read 60 g at rest. A steady reading ≥ 2 g below zero
+  for 1.5 s at rest (nothing on the scale) now re-zeroes the scale face; the next brew / water start drops that zero again.
+  Display only: no tare is sent. Self-test check *stale tare* (fails without the fix: 60.0 g).
 ### Tests
 - UI self-test section *boiler readiness* (14 checks: the guard's ready points, nothing sent while heating, labels and rings,
   the sub-line, no gauge at rest, the clock face, the scale face, the rest stats, ring clearance, the heating bar in both

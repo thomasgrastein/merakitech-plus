@@ -6171,8 +6171,25 @@ static void sr_model(HomeM*m,ms_t now){
 #define SCALE_OFF_MS 1500
 static struct { int on; ms_t t_hi, t_lo; } scl={0,-1,-1};
 static void scale_reset(void){ scl.on=0; scl.t_hi=scl.t_lo=-1; }
+/* The controller tares the brew scale when a brew or hot water starts (water-dosing-compat §1.1) and keeps that zero afterwards: a
+ * 40 g cup at the start -> the empty scale reads -40 g at rest and a 100 g object 60 g. Nothing weighs less than nothing, so a steady
+ * reading >= 2 g below the zero at rest means the zero is stale: the scale face re-zeroes there. Display only — no tare is sent. The
+ * next brew / water start re-tares the controller, so the display zero goes back to 0 (and re-learns if that start did not tare). */
+#define SZ_BELOW10 20
+#define SZ_STEADY10 10
+#define SZ_MS 1500
+static struct { int zero10, ref10; ms_t t; } szero={0,0,-1};
+static void scale_zero_step(ms_t now,int p){
+    if(p==PH_PRE||p==PH_EXT||p==PH_WATER){ szero.zero10=0; szero.t=-1; return; }
+    if((p!=PH_READY&&p!=PH_HEAT)||!reg_seen[39]){ szero.t=-1; return; }
+    int w=s16(39);
+    if(w>szero.zero10-SZ_BELOW10){ szero.t=-1; return; }
+    if(szero.t<0||abs(w-szero.ref10)>SZ_STEADY10){ szero.ref10=w; szero.t=now; return; }
+    if(now-szero.t>=SZ_MS){ szero.zero10=w; szero.t=-1; }
+}
+static int scale_w(ms_t now){ return wdbi(w_disp(39,now)-szero.zero10); }   /* the rest face's weight, from the display zero */
 static int scale_shown(ms_t now){
-    int w=link_up(now)&&reg_seen[39]&&s16(39)>-50?w_disp(39,now):0;
+    int w=link_up(now)&&reg_seen[39]&&s16(39)-szero.zero10>-50?scale_w(now):0;
     if(w>=SCALE_ON10){ scl.t_lo=-1; if(scl.t_hi<0) scl.t_hi=now; if(!scl.on&&now-scl.t_hi>=SCALE_ON_MS) scl.on=1; }
     else { scl.t_hi=-1; if(w<SCALE_OFF10){ if(scl.t_lo<0) scl.t_lo=now; if(scl.on&&now-scl.t_lo>=SCALE_OFF_MS) scl.on=0; } else scl.t_lo=-1; }
     return scl.on;
@@ -6243,7 +6260,7 @@ static void home_model(ms_t now){
          * is shown twice and the face does not change layout when the boiler gets ready. Sleep / error / bean / offline keep the boiler. */
         if(ph==PH_OFFLINE){ snprintf(m->hero,sizeof m->hero,"--.-"); m->gf=0; }
         else if(ph==PH_READY||ph==PH_HEAT){
-            if(scale_shown(now)){ int w=w_disp(39,now); if(w>9999) w=9999; fmt_fix(m->hero,sizeof m->hero,w,1); m->scale=1; }   /* something on the scale: its weight */
+            if(scale_shown(now)){ int w=scale_w(now); if(w>9999) w=9999; fmt_fix(m->hero,sizeof m->hero,w,1); m->scale=1; }   /* something on the scale: its weight */
             else if(clk_now(&lt)){ fmt_hm(m->hero,sizeof m->hero,lt.tm_hour,lt.tm_min,0); m->clk=1; } else m->brand=1; }
         else { int bt=hero_v(ph<<8|40,reg[40],set,now);           /* v6.9: conditioned boiler temperature */
                fmt_t10(m->hero,sizeof m->hero,bt,1); m->gf=clampf((bt-200)/1000.f,0,1); m->gmark=clampf((set-200)/1000.f,0,1); }
@@ -6478,7 +6495,8 @@ static void ui_update(ms_t now){
     }
     if(phase_active(p)) act.last_ph=p;
     water_net_step(now,p);
-    sr_track(now,p);                                                 /* issue #15: the persistent result */
+    scale_zero_step(now,p);
+    sr_track(now,p);                                                /* issue #15: the persistent result */
     if(p==PH_WATER&&reg_seen[19]&&reg[19]!=0) wd.man=1;            /* v6.22: this water run is MANUAL (word 19) — sticky until the next activity */
     wd_step(now);
     int ph=p; if(p>=PH_HEAT&&!phase_active(p)&&now-act.t_done<8000) ph=PH_DONE;
@@ -9139,7 +9157,7 @@ static void sim_run(ms_t ms){
 }
 #define PV_CLK (days_civil(2026,11,18)*86400+15*3600+35*60+28)   /* v6.16: preview clock = 2026-11-18 15:35:28 UTC (16:35:28 in zone #48) */
 static void sim_reset(void){
-    clk_fake=PV_CLK; idle_t0=0; ao_warned=0; memset(&arm,0,sizeof arm); scale_reset();
+    clk_fake=PV_CLK; idle_t0=0; ao_warned=0; memset(&arm,0,sizeof arm); scale_reset(); szero.zero10=0; szero.t=-1;
     view=V_MAIN; page=PG_HOME; sel=-1; sec_open=-1; diag_from=PG_SYS; memset(scroll,0,sizeof scroll); memset(&tch,0,sizeof tch);
     toast.dur=0; rip.on=0; tr.type=0; memset(&sav,0,sizeof sav); memset(ov_prev,0,sizeof ov_prev);
     xsel=-1; x_from_switch=0; x_pending=0; bye_mode=0; run=1; bs.t=-100000; lang_set(pv_lang); memset(&cln,0,sizeof cln); clean_rx_ms=-100000; clr.remind=1; clr.last=clr.since=0; clr.t_chk=-100000;
@@ -12071,6 +12089,17 @@ static void st_result(void){
       reg[33]=0x0101; reg[19]=0; sim_run(6000); pv_mcu_ver("V4.0.6",NULL);
       st_check("MANUAL water on a controller > 5.1.2 (it tares itself): no idle offset — HOME shows the controller's own weight",off0);
     }
+    /* the controller's start tare outlives the run: 40 g cup at the start, so afterwards the empty scale reads -40 g and 100 g reads 60 g */
+    { sim_reset(); sim_run(600); reg[39]=400; sim_run(1000);
+      reg[33]=0x030B; reg[39]=0; for(int w=0;w<=300;w+=10){ reg[39]=(uint16_t)w; sim_run(100); }   /* tare at the start, 30 g water */
+      reg[33]=0x0101; sim_run(6000); sr_dismiss(sim_now);
+      reg[39]=(uint16_t)(int16_t)-400; sim_run(500); reg[39]=600; sim_run(300); int blip=szero.zero10==0;   /* a 0.5 s lift: no re-zero */
+      reg[39]=(uint16_t)(int16_t)-400; sim_run(2000); home_model(sim_now); int empty=szero.zero10==-400&&hm.clk&&!hm.scale;
+      reg[39]=600; sim_run(800); home_model(sim_now); int full=hm.scale&&!strcmp(hm.hero,"100.0");
+      printf("       stale tare: 100 g after a 40 g cup -> '%s'\n",hm.hero);
+      reg[39]=(uint16_t)(int16_t)-400; sim_run(300); reg[33]=0x030B; reg[39]=0; sim_run(300); int restart=szero.zero10==0;
+      st_check("after hot water into a 40 g cup the empty scale (-40 g, steady 1.5 s) re-zeroes the rest face: 100 g shows 100.0, not 60.0; a 0.5 s lift does not re-zero; the next start drops the display zero",
+               blip&&empty&&full&&restart); }
     /* (13) layout: chip + ✕, the stat trios, the line pills — both languages, 24 h and 12 h */
     ok=1; int ktm=SET[S_TIMEMODE].val;
     for(int lg=0;lg<NLANG;lg++) for(int tm=0;tm<2;tm++){ lang_set(lg); SET[S_TIMEMODE].val=tm;
