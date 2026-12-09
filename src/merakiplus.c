@@ -3405,7 +3405,10 @@ static Cond cf_p,cf_w,cf_m; static int cf_ph=-1, g_lsrc=39;
 static int g_prim=0;
 static struct { int resets,reanchors; ms_t t0; } gr={0,0,-100000};
 /* Some controllers report gross weight during manual water. Use a recent idle cup reading
- * as the display origin unless the controller already zeroed the scale or does so at start. */
+ * as the display origin unless the controller already zeroed the scale or does so at start.
+ * Only on controllers that are not known to tare: > 5.1.2 tares the brew scale on every water
+ * start (docs/water-dosing-compat.md, start edge 0x1C50..0x1C62), so no offset there — the
+ * same version gate as AUTO water (wd_ver_dosing). */
 #define WATER_IDLE_MAX_MS 500
 #define WATER_TARE_MIN10 20
 #define WATER_TARE_NEAR10 150
@@ -3428,7 +3431,7 @@ static void water_net_step(ms_t now,int phase){
     }
     if(!water_net.man&&reg_seen[19]&&reg[19]&&!reg[16]){
         water_net.man=1;
-        if(water_net.idle_at>=0&&now>=water_net.idle_at&&now-water_net.idle_at<=WATER_IDLE_MAX_MS&&
+        if(!wd_ver_dosing()&&water_net.idle_at>=0&&now>=water_net.idle_at&&now-water_net.idle_at<=WATER_IDLE_MAX_MS&&
            reg_seen[39]&&abs(water_net.idle10)>=WATER_TARE_MIN10&&!water_near_tare(weight10,water_net.idle10))
             water_net.offset10=water_net.idle10;
     }
@@ -11578,6 +11581,12 @@ static void st_result(void){
           reg[39]=0; sim_run(300); home_model(sim_now);
           st_check(names[tare],live&&raw&&result&&!strcmp(hm.hero,"100.0"));
       }
+      /* > 5.1.2 tares itself: never an offset, even if the first sample still looks gross (here a 4.0 g residue) */
+      sim_reset(); pv_mcu_ver("V5.1.4",NULL); reg[39]=40; sim_run(600);
+      reg[19]=1; sim_run(100); reg[33]=0x030B; reg[39]=30; sim_run(300); home_model(sim_now);
+      int off0=water_net.man&&water_net.offset10==0&&!strcmp(hm.hero,"3.0");
+      reg[33]=0x0101; reg[19]=0; sim_run(6000); pv_mcu_ver("V4.0.6",NULL);
+      st_check("MANUAL water on a controller > 5.1.2 (it tares itself): no idle offset — HOME shows the controller's own weight",off0);
     }
     /* (13) layout: chip + ✕, the stat trios, the line pills — both languages, 24 h and 12 h */
     ok=1; int ktm=SET[S_TIMEMODE].val;
