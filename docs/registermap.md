@@ -83,7 +83,7 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | 11 | **brew set_temp** (0.1 °C) | setup | debug `0x9942` "extract: set_temp=%d" (read as a signed word); init `0x998C`=920; boiler_heat `0x3502` reads it 9× | high |
 | 12 | *(reserved recipe field)* | internal | no individual MCU access; in the write band | low |
 | 13 | **brew recipe param** (pre-infusion/time; 0.1) | setup | init `0x999A`=60; brew ctl `0x1E9C` reads; NFC recipe `0x1E6E/0x1E7E` writes 440/340 | med |
-| 22 | **brew recipe param** (time/quantity) | setup | brew ctl `0x1E9C` RW (`0x1EF2` reads word20-related); NFC `0x1E10` writes | med |
+| 22 | **brew recipe param** (time/quantity) | setup | brew ctl `0x1E9C` RW (`0x1EF2`: returns while word 20 ≠ 0, the cleaning lock-out); NFC `0x1E10` writes | med |
 | 23 | **brew auto_weight** (0.1 g) | setup | debug `0x993C` "auto_weight=%d" (byte offset `0x2e`); init `0x9998`=360; brew ctl reads | high |
 
 ### 2.4 Steam & milk (14, 15, 18, 24, 25)
@@ -101,7 +101,7 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | 16 | **hot water auto** (flag) | setup | debug `0x9950` "hot: auto=%d" (byte offset `0x20`); hot water ctl `0x1B8C` RW; NFC writes 370/320 | high |
 | 17 | **hot water weight** (0.1 g) | setup | debug `0x994E` "weight=%d" (byte offset `0x22`); init `0x99A8`=360; hot water ctl reads | high |
 | 19 | **hot water sw** (start/stop) | setup/trigger | debug `0x994C` "sw=%d" (byte offset `0x26`); hot water ctl `0x1B8C` RW | high |
-| 20 | **water target / target quantity** (add_water) | setup | add_water `0x22AC` reads it cmp 0; brew/steam/hot water all read it; flow meter control | high |
+| 20 | **cleaning armed** (back-flush; 1 = armed, 0 = off) | setup/trigger | cleaning routine `0x1AE0` reads it and clears it itself at the end / on lever back; while ≠ 0 the brew ctl (`0x1EF2`), steam ctl (`0x2138`), hot water (`0x1BC6`) and add_water (`0x22AC`) return. *Corrected (issue #25): this is not a water target.* [protocol.md §5.3](protocol.md) | high (static) |
 | 21 | *(reserved recipe field)* | internal | no individual MCU access; in the write band | low |
 
 ### 2.6 Calibration & system (26..32)
@@ -130,7 +130,7 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | 42 | **e head temp** (0.1 °C) | sensor | ADC temp `0xA3AC` stores it→word42 (from word 128); error detector `0xA588` >110 °C→E1 | high |
 | 43 | **self_inspection sta** (state bits) | sensor/internal | debug `0x484` "self:...sta=%x" (byte offset `0x56`); self-insp `0x2494` writes it 21× (state machine 0→1→3→7→0xF…) | high |
 | 44 | **input bits** (e,s,power,c1,c2; see §2.9) | sensor | status `0x299C` stores it = 5 GPIO bits (`0x2970..0x299A`) | high |
-| 45 | **flow meter brew** (pulse counter) | sensor | brew ctl `0x1E9C` writes; drain reads; add_water flow meter | med |
+| 45 | **extraction lever** (debounced "e" switch, 0/1) | sensor | brew ctl writes it at `0x1ECE` from the debounced PA.15 input (four equal samples, ignored at power-up until released once); the cleaning routine `0x1AE0` reads it as its start/stop. *Corrected (issue #25): this is not a flow meter; every capture so far shows 0 because the lever was never used.* | high (static) |
 | 46 | **flow meter steam** (pulse counter) | sensor | steam ctl `0x2134` stores it = flow meter PE.2 (`0x17D0`) | med |
 | 47 | **s boiler temp** (0.1 °C) | sensor | ADC temp `0xA3AA` stores it→word47 (from word 130=s_boilert); error detector >160 °C→E3 | high |
 | 48 | **milk temp** (0.1 °C) | sensor | ADC temp `0xA39A` stores it→word48 (from word 131=milk); error detector range check→E2 bit4 | high |
@@ -212,6 +212,13 @@ Known bit assignments from the control tasks: bit6=grind active (`0x5006`), bit8
 | 3 | PE.7 (`0x4000491C`) | c2 |
 | 4 | PC.15 (`0x400048BC`) | c1 |
 | — | PD.5 (`0x400048D4`) | bean (not in word 44; read separately as a flow meter/grinder sensor) |
+
+> **Back-flush corrections (issue #25; static analysis, not yet measured on a machine):** word 44 bit 1 is the raw **extraction
+> lever**; its debounced state is **word 45** (0/1, written by the brew controller at `0x1ECE`) — word 45 is not a flow meter.
+> **Word 20** is the **cleaning arm word**, not a water target: with word 20 ≠ 0 and the lever on, the cleaning routine `0x1AE0`
+> holds work_sta bit 12 for 21 s and pulses the pump bits (`0x0206`) 3 s on / 3 s off, rests 8 s and then clears word 20 itself;
+> while word 20 ≠ 0 brew, steam, hot water and the boiler refill are held. The full description and the two display frames are in
+> [protocol.md §5.3](protocol.md).
 
 ---
 

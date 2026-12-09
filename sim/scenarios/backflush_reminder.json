@@ -1,0 +1,302 @@
+{
+  "name": "backflush_reminder",
+  "description": "issue #25: the cleaning reminder. The record file says the count started 31 days ago and no cycle has run: HOME shows the CLEANING IS DUE pill (clean.due). A tap on it opens SYSTEM > CLEANING from HOME (nothing sent); START + the lever run the controller's whole program; at DONE the day is recorded (last = since = today, age 0) and nothing is due any more — also back on HOME. SCHEDULE > CLEANING REMINDER = OFF is saved in the same file (no frame). Throughout: no start word, the phase stays READY",
+  "duration_s": 50,
+  "ui_only": true,
+  "ui_env": {
+    "MERAKIPLUS_SIM_CLOCK": "2026-11-18T15:35:00Z"
+  },
+  "sandbox_files": {
+    "new_customer/merakiplus/clean": "remind=1\nlast=0\nsince=20744\n"
+  },
+  "events": [
+    {
+      "t": 3,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "home-cleaning-due"
+    },
+    {
+      "t": 4,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "clean_hint",
+      "ms": 90
+    },
+    {
+      "t": 5.5,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "clean-prep-from-home"
+    },
+    {
+      "t": 6,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "save",
+      "ms": 90
+    },
+    {
+      "t": 8,
+      "target": "sim",
+      "event": {
+        "type": "lever_on"
+      }
+    },
+    {
+      "t": 39,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "clean-done"
+    },
+    {
+      "t": 40,
+      "target": "sim",
+      "event": {
+        "type": "lever_off"
+      }
+    },
+    {
+      "t": 42,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "cancel",
+      "ms": 90
+    },
+    {
+      "t": 44,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "home-no-reminder"
+    },
+    {
+      "t": 45,
+      "target": "ui",
+      "cmd": "save",
+      "param": "clean_reminder",
+      "value": 0
+    },
+    {
+      "t": 47,
+      "target": "ui",
+      "cmd": "page",
+      "name": "home"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "page",
+      "t": 3,
+      "window": 0.8,
+      "value": "home"
+    },
+    {
+      "kind": "state",
+      "path": "clean.due",
+      "t": 3,
+      "window": 0.8,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "clean.remind",
+      "t": 3,
+      "window": 0.8,
+      "equals": 1
+    },
+    {
+      "kind": "state",
+      "path": "clean.last",
+      "t": 3,
+      "window": 0.8,
+      "equals": 0
+    },
+    {
+      "kind": "state",
+      "path": "clean.since",
+      "t": 3,
+      "window": 0.8,
+      "equals": 20744
+    },
+    {
+      "kind": "state",
+      "path": "clean.age",
+      "t": 3,
+      "window": 0.8,
+      "equals": -1
+    },
+    {
+      "kind": "phase",
+      "t": 3,
+      "window": 0.8,
+      "value": "READY"
+    },
+    {
+      "kind": "state",
+      "path": "shown.x",
+      "t": 5.5,
+      "window": 0.8,
+      "equals": "clean"
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 5.5,
+      "window": 0.8,
+      "equals": "prep"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_write_word",
+      "word": 20,
+      "t0": 0,
+      "t1": 5.9
+    },
+    {
+      "kind": "sim_log",
+      "assert": "write_words",
+      "sub": 20,
+      "words": [
+        1
+      ],
+      "t0": 6,
+      "t1": 7
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 7.5,
+      "window": 0.4,
+      "equals": "armed"
+    },
+    {
+      "kind": "state",
+      "path": "clean.due",
+      "t": 7.5,
+      "window": 0.4,
+      "equals": true
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "clean_start",
+      "t0": 8,
+      "t1": 8.5,
+      "count": 1
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 20,
+      "window": 0.8,
+      "equals": "run"
+    },
+    {
+      "kind": "state",
+      "path": "clean.due",
+      "t": 20,
+      "window": 0.8,
+      "equals": true
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "clean_stop",
+      "where": {
+        "reason": "done"
+      },
+      "t0": 36,
+      "t1": 38,
+      "count": 1
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 39,
+      "window": 0.8,
+      "equals": "done"
+    },
+    {
+      "kind": "state",
+      "path": "clean.due",
+      "t": 39,
+      "window": 0.8,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "clean.last",
+      "t": 39,
+      "window": 0.8,
+      "equals": 20775
+    },
+    {
+      "kind": "state",
+      "path": "clean.since",
+      "t": 39,
+      "window": 0.8,
+      "equals": 20775
+    },
+    {
+      "kind": "state",
+      "path": "clean.age",
+      "t": 39,
+      "window": 0.8,
+      "equals": 0
+    },
+    {
+      "kind": "page",
+      "t": 44,
+      "window": 0.8,
+      "value": "home"
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 44,
+      "window": 0.8,
+      "equals": "idle"
+    },
+    {
+      "kind": "state",
+      "path": "clean.due",
+      "t": 44,
+      "window": 0.8,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "clean.remind",
+      "t": 46.5,
+      "window": 0.4,
+      "equals": 0
+    },
+    {
+      "kind": "state",
+      "path": "clean.last",
+      "t": 48,
+      "window": 0.8,
+      "equals": 20775
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_write_word",
+      "word": 20,
+      "t0": 7.1,
+      "t1": 50
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_write_word",
+      "word": 22,
+      "t0": 0,
+      "t1": 50
+    },
+    {
+      "kind": "phase_hold",
+      "t0": 1.5,
+      "t1": 50,
+      "value": "READY"
+    }
+  ]
+}

@@ -151,6 +151,9 @@ For an interactive browser view of the simulator, see [PLAY.md](PLAY.md).
 | `boot_flag_toggle` | 10 s | `/customer/new` touch/rm in the sandbox, no MCU writes |
 | `runtime_switch` | 10 s | "SWITCH TO ORIGINAL NOW" (dry run): bye view → back, flag unchanged |
 | `gesture_switcher` | 12 s | **the REAL `switcher_host`** in file mode: trigger gesture → trigger; incomplete gesture → none; the UI ignores the gesture |
+| `backflush_clean` | 53 s | **cleaning cycle (merakiplus-only, issue #25):** *SYSTEM › CLEANING* → START arms (cmd6 sub 20 = 1) and the pump stays off; the `lever` event starts the controller's program (bit 12 for 21 s, four 3 s pump pulses, 8 s rest, the controller clears word 20); the UI sends nothing meanwhile, the phase stays READY, no start word. Then: AGAIN with the lever on is refused, lever back → AGAIN arms, CANCEL and the chevron disarm (68 checks) |
+| `backflush_stop` | 47 s | **cleaning cycle, the early ends (merakiplus-only):** STOP mid-pulse (word 20 = 0, one frame, the pump off at once), the lever back mid-cycle (the controller aborts; the UI sends nothing), armed and the lever never moved (disarm after 15 s) (45 checks) |
+| `backflush_reminder` | 50 s | **cleaning reminder (merakiplus-only):** a record file that says the count started 31 days ago (`sandbox_files`, `MERAKIPLUS_SIM_CLOCK`) → HOME shows the due pill; a tap on it (`clean_hint`) opens the view from HOME; a whole cycle → the day is recorded (`clean.last`, age 0), nothing due; CLEANING REMINDER = OFF is saved without a frame (41 checks) |
 | `settings_save_matrix` | 67 s | **min/max/step/original per parity_spec parameter** (188 checks): word-for-word MCU writes, byte packing 112/113, config persistence, config-only without writes, locked fields rejected. Service triggers (backflush/drain/calibration/reboot/self-test) and fields without limits (timezone/preset/versions/Wi-Fi strings) are deliberately left out — they are not UI settings (PARITY §2.3/§5). |
 | `replay_v3` | 42 s | the v3 grind+brew trace served as the truth (8× speed) |
 | `replay_v2` | 20 s | the v2 hot water trace (2 dispenses, 8×) |
@@ -180,6 +183,7 @@ Scenarios are JSON files in `sim/scenarios/` (they can be written by hand or gen
     {"t": 3.0, "target": "sim", "event": {"type": "wand", "on": true}},
     {"t": 3.0, "target": "sim", "event": {"type": "wand_down"}},
     {"t": 6.0, "target": "sim", "event": {"type": "wand_up"}},
+    {"t": 6.0, "target": "sim", "event": {"type": "lever", "on": true}},
     {"t": 3.0, "target": "sim", "cmd": "ack_profile", "profile": "no_ack"},
     {"t": 4.0, "target": "runner", "op": "snapshot", "label": "my_picture"},
     {"t": 5.0, "target": "runner", "op": "config_set", "field": "brewTemper", "value": 870, "reload": true},
@@ -216,7 +220,9 @@ Scenarios are JSON files in `sim/scenarios/` (they can be written by hand or gen
 **sim_log asserts:** `boot_push`, `version`, `keepalive_ok`, `no_reboot`, `no_calib`,
 `no_band_rejects`, `range_max`, `range_min`, `write_words`, `ack_words` (v6.13: ACK echo sub+words),
 `no_write_word`, `no_writes_between`, `activity_start`, `activity_stop`, `sleep_write_seen`,
-`awake_write_seen`, `acks_dropped_min`, `writes_min`.
+`awake_write_seen`, `acks_dropped_min`, `writes_min`, `event` (any assertion-log entry by its kind: `event`,
+optional `where` = fields that must match, `count` or `min` / `max`, `t0` / `t1` — e.g. `clean_start`, `clean_pump`,
+`clean_rest`, `clean_stop`, `clean_blocked`, `lever`).
 **Universal checks** (always run unless disabled): circle check on all snapshots, SIM contract (state
 fields + fb size), no reboot/calibration trigger writes, no band violations, 0 range violations,
 keep-awake ≤ 30 s, boot push + version handshake, exit 0, 0 cmd6 errors.

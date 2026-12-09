@@ -31,13 +31,14 @@ before it reaches the serial link; a rejected write is not sent and is counted u
 | Start hot water by weight | Only when the controller reports a firmware version above 5.1.2 ([water-dosing-compat.md](water-dosing-compat.md)). |
 | Write settings | Only inside the stock UI's range for that setting. |
 | Switch the machine on and off | Off only from the power button or the optional auto off. |
+| Arm the back-flush cleaning cycle | Only from the START / AGAIN button of *SYSTEM → CLEANING* — the same single word the stock UI writes on its "pull the lever" step. Arming does not run the pump: the **extraction lever** starts the controller's own 29-second program, and moving it back stops it ([protocol.md §5.3](protocol.md)). Meraki+ disarms again after 15 seconds without the lever, when you leave the view, and whenever the controller reports the cycle armed while that view is not showing it. |
 | Hand the controller a wake time (pre-heat) | The same alarm frame the stock UI sends ([time-scheduling.md](time-scheduling.md)). |
 
 **It never sends**, and the write check rejects them even if a future bug tried:
 
 - weight calibration (words 26 and 27, which write the controller's flash) and controller reboot
   (word 30) — these are also excluded at compile time;
-- drain, back-flush, the controller's self-test and the sleep/drain word;
+- drain, the controller's self-test and the sleep/drain word;
 - anything outside the two bands the stock UI writes (words 0–31 and 112–114).
 
 Meraki+ also contains no code for updating the controller's firmware.
@@ -50,6 +51,7 @@ Meraki+ also contains no code for updating the controller's firmware.
 | **Planned pre-heat** | Hands the next wake time to the controller when the machine is switched off. | The same, and also while the machine is on. Meraki+ keeps its own schedule. | The machine heats **unattended** at the set time. Only plan a pre-heat for a time when you would be comfortable switching the machine on without being there. |
 | **Manual hot water** | Runs until stopped; no time limit. | The same (*WATER MODE = MANUAL*, and always on a controller that cannot weigh). | Water runs until you tap **STOP WATER**. Stay at the machine. |
 | **Steam during a brew** | Possible (start steam from HOME while a shot runs). | A **HOLD·STEAM** button on the brew screen. | The controller runs both and stops each by itself; checked on the reference machine ([concurrent-brew-steam.md](concurrent-brew-steam.md)). |
+| **Back-flush cleaning** | A tutorial, then "pull the lever"; the running page has no stop button, and nothing is checked before arming. | *SYSTEM → CLEANING*: the same arm word and the same 15-second wait for the lever. In addition a **STOP** button while it runs, and START is refused while an error is shown, while anything else runs or is about to start, and while the lever is already on. While armed or running, every other start, SAVE, the power button and auto off are held. | The pump runs against the blind basket in four 3-second pulses. Stay at the machine; moving the lever back, or STOP, ends it at once. **This cycle has not yet been run from Meraki+ on a machine** — see §4. |
 
 The pressure figure Meraki+ shows (≈BAR) is an estimate, not a measurement
 ([calibration.md](calibration.md)). Do not use it to judge whether anything is safe. It reads about
@@ -63,6 +65,10 @@ The pressure figure Meraki+ shows (≈BAR) is an estimate, not a measurement
   v6.23 installed and running healthy). Detailed hardware verification is still Gen 1 only — Gen 2's controller
   firmware version and whether its register map differs from Gen 1 are not known.
 - **Not tested:** other controller firmware versions, 100–120 V machines.
+- **Back-flush cleaning (*SYSTEM → CLEANING*): not yet run on a machine.** What the arm word and the lever do was read from the
+  stock display program and the controller firmware (V5.1.4), and the view is tested against a simulator built from that reading.
+  No capture of a real cleaning cycle exists yet. Until one does, treat the first run as a test: stay at the machine, and use the
+  lever (or pull the plug) if anything is not as described.
 - **Releases are not always checked on a machine before they are published.** Every release passes the
   automated tests (the UI self-test and the simulator). Whether a given build has also run on the reference machine is
   stated per version in [bin/README.md](../bin/README.md) and [CHANGELOG.md](../CHANGELOG.md) — read it

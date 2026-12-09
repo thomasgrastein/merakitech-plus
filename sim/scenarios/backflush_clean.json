@@ -1,0 +1,568 @@
+{
+  "name": "backflush_clean",
+  "description": "issue #25: SYSTEM > CLEANING, the whole back-flush cycle. START arms (cmd6 sub20 len1 = 1, the stock UI's \"pull the lever\" frame) and the pump does NOT run; the extraction lever (word 45) starts the controller's own program: bit 12 for 21 s with four 3 s pump pulses (0x1307 / 0x1101), 8 s of rest, then the controller clears word 20 itself. Throughout, the UI sends nothing, the phase stays READY (the pulses are not a brew) and no start word is written. Afterwards: AGAIN with the lever still on is refused (no frame); lever back -> AGAIN arms; CANCEL disarms (word 20 = 0); armed again, the chevron leaves the view and disarms",
+  "duration_s": 53,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "page",
+      "name": "clean"
+    },
+    {
+      "t": 3,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "clean-prep"
+    },
+    {
+      "t": 4,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "save",
+      "ms": 90
+    },
+    {
+      "t": 5.5,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "clean-armed"
+    },
+    {
+      "t": 7,
+      "target": "sim",
+      "event": {
+        "type": "lever_on"
+      }
+    },
+    {
+      "t": 9,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "clean-pump-on"
+    },
+    {
+      "t": 11.5,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "clean-pause"
+    },
+    {
+      "t": 31,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "clean-rest"
+    },
+    {
+      "t": 38,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "clean-done-lever-on"
+    },
+    {
+      "t": 39,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "save",
+      "ms": 90
+    },
+    {
+      "t": 41,
+      "target": "sim",
+      "event": {
+        "type": "lever_off"
+      }
+    },
+    {
+      "t": 42,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "clean-done"
+    },
+    {
+      "t": 43,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "save",
+      "ms": 90
+    },
+    {
+      "t": 45,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "cancel",
+      "ms": 90
+    },
+    {
+      "t": 47,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "save",
+      "ms": 90
+    },
+    {
+      "t": 49,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "close",
+      "ms": 90
+    },
+    {
+      "t": 51,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "system-after"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "page",
+      "t": 3,
+      "window": 0.8,
+      "value": "sys"
+    },
+    {
+      "kind": "state",
+      "path": "shown.x",
+      "t": 3,
+      "window": 0.8,
+      "equals": "clean"
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 3,
+      "window": 0.8,
+      "equals": "prep"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_write_word",
+      "word": 20,
+      "t0": 0,
+      "t1": 3.9
+    },
+    {
+      "kind": "sim_log",
+      "assert": "write_words",
+      "sub": 20,
+      "words": [
+        1
+      ],
+      "t0": 4,
+      "t1": 5
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 5.5,
+      "window": 0.8,
+      "equals": "armed"
+    },
+    {
+      "kind": "state",
+      "path": "clean.armed",
+      "t": 5.5,
+      "window": 0.8,
+      "equals": true
+    },
+    {
+      "kind": "word",
+      "word": 20,
+      "t": 5.5,
+      "window": 0.8,
+      "value": 1
+    },
+    {
+      "kind": "word",
+      "word": 33,
+      "t": 6,
+      "window": 0.6,
+      "value": "0x0101",
+      "mask": "0x1206"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "clean_start",
+      "t0": 0,
+      "t1": 6.9,
+      "count": 0
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "clean_start",
+      "t0": 7,
+      "t1": 7.5,
+      "count": 1
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 8,
+      "window": 0.8,
+      "equals": "run"
+    },
+    {
+      "kind": "state",
+      "path": "clean.lever",
+      "t": 8,
+      "window": 0.8,
+      "equals": true
+    },
+    {
+      "kind": "word",
+      "word": 45,
+      "t": 8,
+      "window": 0.8,
+      "value": 1
+    },
+    {
+      "kind": "work_sta_seen",
+      "t0": 7,
+      "t1": 10,
+      "value": "0x1307",
+      "mask": "0x2C00"
+    },
+    {
+      "kind": "work_sta_seen",
+      "t0": 10,
+      "t1": 13,
+      "value": "0x1101",
+      "mask": "0x2C00"
+    },
+    {
+      "kind": "state",
+      "path": "clean.pump",
+      "t": 8.5,
+      "window": 0.4,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "clean.pump",
+      "t": 11.5,
+      "window": 0.4,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "clean.pulses",
+      "t": 8.5,
+      "window": 0.4,
+      "equals": 1
+    },
+    {
+      "kind": "state",
+      "path": "clean.pulses",
+      "t": 15,
+      "window": 0.4,
+      "equals": 2
+    },
+    {
+      "kind": "state",
+      "path": "clean.pulses",
+      "t": 21,
+      "window": 0.4,
+      "equals": 3
+    },
+    {
+      "kind": "state",
+      "path": "clean.pulses",
+      "t": 27,
+      "window": 0.4,
+      "equals": 4
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "clean_pump",
+      "t0": 7,
+      "t1": 28.5,
+      "where": {
+        "on": true
+      },
+      "count": 4
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "clean_rest",
+      "t0": 27.8,
+      "t1": 28.4,
+      "count": 1
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 31,
+      "window": 0.8,
+      "equals": "rest"
+    },
+    {
+      "kind": "word",
+      "word": 20,
+      "t": 31,
+      "window": 0.8,
+      "value": 1
+    },
+    {
+      "kind": "word",
+      "word": 33,
+      "t": 31,
+      "window": 0.8,
+      "value": "0x0101",
+      "mask": "0x1206"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "clean_stop",
+      "t0": 35.8,
+      "t1": 36.4,
+      "where": {
+        "reason": "done"
+      },
+      "count": 1
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 37.5,
+      "window": 0.8,
+      "equals": "done"
+    },
+    {
+      "kind": "state",
+      "path": "clean.done",
+      "t": 37.5,
+      "window": 0.8,
+      "equals": 1
+    },
+    {
+      "kind": "state",
+      "path": "clean.aborted",
+      "t": 37.5,
+      "window": 0.8,
+      "equals": 0
+    },
+    {
+      "kind": "word",
+      "word": 20,
+      "t": 37.5,
+      "window": 0.8,
+      "value": 0
+    },
+    {
+      "kind": "phase_hold",
+      "t0": 4,
+      "t1": 38,
+      "value": "READY",
+      "min_ratio": 0.99
+    },
+    {
+      "kind": "state",
+      "path": "phase_main",
+      "t0": 4,
+      "t1": 38,
+      "equals": "READY",
+      "mode": "all"
+    },
+    {
+      "kind": "state",
+      "path": "stop.btns",
+      "t0": 4,
+      "t1": 38,
+      "equals": [],
+      "mode": "all"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_writes_between",
+      "t0": 5,
+      "t1": 38.9
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 40,
+      "window": 0.8,
+      "equals": "done"
+    },
+    {
+      "kind": "state",
+      "path": "toast.id",
+      "t": 39.6,
+      "window": 0.6,
+      "equals": "TX_CL_G_LEVER"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "write",
+      "t0": 0,
+      "t1": 42.9,
+      "where": {
+        "sub": 20,
+        "words": [
+          1
+        ]
+      },
+      "count": 1
+    },
+    {
+      "kind": "state",
+      "path": "clean.lever",
+      "t": 42,
+      "window": 0.8,
+      "equals": false
+    },
+    {
+      "kind": "sim_log",
+      "assert": "write_words",
+      "sub": 20,
+      "words": [
+        1
+      ],
+      "t0": 43,
+      "t1": 44
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 44.5,
+      "window": 0.4,
+      "equals": "armed"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "write_words",
+      "sub": 20,
+      "words": [
+        0
+      ],
+      "t0": 45,
+      "t1": 46
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 46.5,
+      "window": 0.4,
+      "equals": "prep"
+    },
+    {
+      "kind": "word",
+      "word": 20,
+      "t": 46.5,
+      "window": 0.4,
+      "value": 0
+    },
+    {
+      "kind": "sim_log",
+      "assert": "write_words",
+      "sub": 20,
+      "words": [
+        1
+      ],
+      "t0": 47,
+      "t1": 48
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 48.5,
+      "window": 0.4,
+      "equals": "armed"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "write_words",
+      "sub": 20,
+      "words": [
+        0
+      ],
+      "t0": 49,
+      "t1": 50
+    },
+    {
+      "kind": "page",
+      "t": 51,
+      "window": 0.8,
+      "value": "settings"
+    },
+    {
+      "kind": "state",
+      "path": "clean.state",
+      "t": 51,
+      "window": 0.8,
+      "equals": "idle"
+    },
+    {
+      "kind": "word",
+      "word": 20,
+      "t": 51,
+      "window": 0.8,
+      "value": 0
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "write",
+      "t0": 0,
+      "t1": 53,
+      "where": {
+        "sub": 20,
+        "words": [
+          1
+        ]
+      },
+      "count": 3
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "write",
+      "t0": 0,
+      "t1": 53,
+      "where": {
+        "sub": 20,
+        "words": [
+          0
+        ]
+      },
+      "count": 2
+    },
+    {
+      "kind": "sim_log",
+      "assert": "event",
+      "event": "clean_start",
+      "t0": 0,
+      "t1": 53,
+      "count": 1
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_write_word",
+      "word": 22,
+      "t0": 0,
+      "t1": 53
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_write_word",
+      "word": 9,
+      "t0": 0,
+      "t1": 53
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_write_word",
+      "word": 24,
+      "t0": 0,
+      "t1": 53
+    }
+  ]
+}

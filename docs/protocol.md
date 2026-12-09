@@ -211,7 +211,7 @@ Supported by display call sites + MCU defaults + `config.json`. Values are typic
 | 113 | **brew/product switch** | — | — | the NFC recipe copies hi→lo; cmd6 sub113 |
 | 114 | **head_set_temp** (brew head setpoint, 0.1 °C) | 50 | — | debug `0x993E`; init `0x9990`; the `head_heat` PID reads it 7× |
 
-**Other write call sites (display):** sub 3 (len1/4), sub 4 (len1/3/21/22 = brew recipe/NFC profile), sub 5 (len18), sub 6, sub 8, sub 9 (len1/11 = hot water), sub 16/19 (hot water start/stop), sub 18 (len14 = steam), sub 20 (page_select), sub 21 (grindability), sub 23/25 (goto brew/steam), sub 24 (len8), sub 26–31. These are control/recipe fields; the exact per-word semantics require deeper UI analysis, but they all lie within the write band 0..31. *(Live verification [HOTWATER.md]: Hot Water start = **one cmd 6 write `sub 9, len 11`** (words 9..19) with word9=1 (start trigger), word16=1, word17=400 (40.0 g target), word19=0. ACK after ~22–25 ms. **No stop write** — the MCU stops autonomously at the target weight; the "sub 16/19 start/stop" guess is not seen in practice.)* *(Steam correction 2026-11-17 [SESSION.md]: **steam start = cmd6 sub24 len8 with word24=1**, manual stop = word24=0; the MCU auto-stops at word48 ≥ word25 and clears work_sta **bits 5+14 (0x4020)** — not bits 1+3 as guessed. "sub 18 len14 = steam" was wrong: sub18 len14 is a mirror sync.)*
+**Other write call sites (display):** sub 3 (len1/4), sub 4 (len1/3/21/22 = brew recipe/NFC profile), sub 5 (len18), sub 6, sub 8, sub 9 (len1/11 = hot water), sub 16/19 (hot water start/stop), sub 18 (len14 = steam), sub 20 (page_select: the back-flush arm word, §5.3), sub 21 (grindability), sub 23/25 (goto brew/steam), sub 24 (len8), sub 26–31. These are control/recipe fields; the exact per-word semantics require deeper UI analysis, but they all lie within the write band 0..31. *(Live verification [HOTWATER.md]: Hot Water start = **one cmd 6 write `sub 9, len 11`** (words 9..19) with word9=1 (start trigger), word16=1, word17=400 (40.0 g target), word19=0. ACK after ~22–25 ms. **No stop write** — the MCU stops autonomously at the target weight; the "sub 16/19 start/stop" guess is not seen in practice.)* *(Steam correction 2026-11-17 [SESSION.md]: **steam start = cmd6 sub24 len8 with word24=1**, manual stop = word24=0; the MCU auto-stops at word48 ≥ word25 and clears work_sta **bits 5+14 (0x4020)** — not bits 1+3 as guessed. "sub 18 len14 = steam" was wrong: sub18 len14 is a mirror sync.)*
 
 ### 5.2 Status broadcast (MCU → display)
 
@@ -221,6 +221,55 @@ The MCU sends an unsolicited **cmd 0x83, SUB=32, LEN=80** (words 32..111) — a 
 * The display reads the error words and shows the error UI (`uartRxProcess` → `GetE1tate(1)/(32)`).
 
 The display also polls the whole register file itself with cmd 3 queries: `(sub0,len56)`, `(sub33,len7)`, `(sub56,len56)` — together words 0..111.
+
+### 5.3 Back-flush (the cleaning cycle): word 20 and the extraction lever
+
+*Added with issue #25. Evidence: static analysis of both binaries (stock display build 1.1.1-69, controller V5.1.4, Gen 1). **Not yet
+measured on a machine** — no capture so far contains word 20 ≠ 0 or word 45 ≠ 0.*
+
+The cleaning cycle is **not started by the display**. The display only *arms* it; the physical extraction lever starts it, and the
+controller runs and ends it by itself.
+
+| Frame | Bytes | Sent by the stock UI | Meaning |
+|---|---|---|---|
+| cmd 6, sub 20, len 1, word 20 = **1** | `AA 55 06 14 01 01 00 C0 AF` | `page_clear`, entering its "Pull the lever to start back-flushing" step (`page_select(3)`, call at `0xFFF28`: mirror word 20 = 1, `usart_send(6,20,1)`) | **arm** the cleaning program |
+| cmd 6, sub 20, len 1, word 20 = **0** | `AA 55 06 14 01 00 00 C1 3F` | the same page: the other steps of `page_select` (1, 2, 4), its exit button (`onClick` `0xFE060`, call at `0xFE218`) and its own timeout — more than 75 ticks of the 200 ms page timer (≈ 15 s) on the "pull the lever" step without a start (`0x100074`) | **disarm / stop** |
+
+**The controller's side** (cleaning routine `0x1AE0`, called from the 10 ms status cycle after the grind controller and before the
+brew controller):
+
+* It reads word 20, word 45 and a seconds counter (RAM `0x2000003E`, incremented from the 1 Hz RTC tick).
+* **Word 45 is the debounced extraction lever** (the "e" switch, PA.15; four equal samples), written by the brew controller at
+  `0x1ECE`. It is not a flow meter. A lever that is already on at power-up is ignored until it has been released once.
+* Nothing happens while word 20 ≠ 0 and the lever is off — word 20 simply stays 1 until the display writes 0.
+* With word 20 ≠ 0 **and** the lever on, the program runs on the seconds counter:
+
+  | Second | work_sta (word 33) | |
+  |---|---|---|
+  | 0–2, 6–8, 12–14, 18–20 | bit 12 set, pump bits set (`|= 0x0206`): `0x1307` | pump on |
+  | 3–5, 9–11, 15–17 | bit 12 set, pump bits cleared (`&= 0xFDF1`): `0x1101` | pump off |
+  | 21–28 | bit 12 cleared: `0x0101` | rest; word 20 is still 1 |
+  | 29 | — | **the controller writes word 20 = 0 itself** |
+
+* **Lever back** while bit 12 is set: the controller writes word 20 = 0 and clears bit 12; the brew controller's idle path clears the
+  pump bits in the same cycle. Lever back during the rest: word 20 = 0.
+* **Word 20 = 0 from the display** while it runs: the pump is off within one cycle (the brew controller's idle path clears bits 2 + 12
+  and bits 1 + 9). Because the controller answers queries *before* the cleaning routine runs in the same cycle, the first status
+  reply after such a stop can still carry the pump bits together with word 20 = 0.
+* **While word 20 ≠ 0** the brew controller (`0x1EF2`), the steam controller (`0x2138`), hot water (`0x1BC6`, which also clears words
+  16/19) and the boiler refill (`0x22AC`) return without acting. The brew controller keeps following the lever, so a lever that is
+  still on when the cycle ends does not start a brew. A start word written while armed stays in the register file, though — a
+  latched word 22 = 1 would start a brew when word 20 clears.
+* The cleaning routine checks **no error word and no temperature**.
+
+**The stock run page** (`page_clear_run`, pushed when the display sees bit 12): a progress bar that advances one step per 200 ms tick
+to 99 while bit 12 is set, 100 % and "Completed" when bit 12 clears, then "Pull the lever back." until word 20 reads 0. It has no stop
+button — the lever is the stop. (When it sees bit 12 the stock page also rewrites word 14, the steam gear, with its unchanged mirror
+value; that write has no effect and Meraki+ does not send it.)
+
+**Meraki+** (*SYSTEM › CLEANING*) sends exactly the two frames in the table: word 20 = 1 only from the START / AGAIN button of that
+view (frame-policy intent `I_CLEAN`), word 20 = 0 for CANCEL, STOP, the 15 s timeout, leaving the view, and whenever word 20 reads
+≠ 0 while that view has nothing armed. See [safety.md §2](safety.md) and [ui-guide.md](ui-guide.md).
 
 ---
 

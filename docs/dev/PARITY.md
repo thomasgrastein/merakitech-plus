@@ -167,7 +167,7 @@ Confidence: **H**=high (unambiguous code + live), **M**=medium (code, not live-v
 These exist in the original UI as service/factory pages and are included in the write atlas (§3.8) and `parity_spec.json` (tier 3, `persist:"mcu"`). **They are dangerous or service-only and should not be exposed in merakiplus v1:**
 | Control | Page | word(s) | write | Hazard |
 |---|---|---|---|---|
-| Back-flush clean (~30 s) | page_clear / clear_run | 20 | (20,1) | cleaning cycle |
+| Back-flush clean (~30 s) | page_clear / clear_run | 20 | (20,1) | cleaning cycle — **exposed since the cleaning-cycle change (issue #25) as *SYSTEM › CLEANING*:** (20,1) only arms, the extraction lever (word 45) starts it; see [protocol.md §5.3](../protocol.md) |
 | Drain Mode / Drain Valve | page_drain_value | 28, 29 | (28,1)+(29,1) | draining |
 | Grind scale calibration | page_test_scale | 26 | (26,1) | writes MCU flash (grind_k) |
 | Extract scale calibration | page_test_scale | 27 | (27,1) | writes MCU flash (extract_k) |
@@ -319,7 +319,7 @@ Call: page_time_zone [0xeb570 len2], switch_ctr [0x103bc8 len2], tip_dec [0x1333
 | 17,1 | 17 | **hot water weight** | page_water_weight [0xfbf88] | 0.1 g |
 | 18,1 | 18 | steam switch (pulse/manual) | home [0x109970] | 0/1 |
 | 19,1 | 19 | **hot water manual sw** | set_manual_hot_water_switch [0x1051b0], hotWaterStartStop [0x114720] | 0/1 |
-| 20,1 | 20 | **water_target / back-flush clean** | page_clear [0xfe218/0xfff28/0x100074] | 0/1 |
+| 20,1 | 20 | **back-flush arm** (not a water target: 1 = armed at 0xfff28, 0 = disarmed at 0xfe218 and by the 15 s timeout at 0x100074) | page_clear [0xfe218/0xfff28/0x100074] | 0/1 |
 | 21,1 | 21 | grindability / error clear | page_error [0xf80d8], hidGrindeability [0x1187f0], home [0x10a810] | 1 |
 | 23,1 | 23 | **brew weight** | page_brew_temper [0x12bee8], goto_brew_page [0x11a564] | 0.1 g |
 | 25,1 | 25 | **steam/milk target** | page_brew_temper [0x12c07c], goto_steam_page [0x11e2f0] | 0.1 °C |
