@@ -82,8 +82,8 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | 10 | *(reserved recipe field)* | internal | **no individual MCU access** found (neither read nor write); in the display write band. Part of the recipe block sub4/sub5 | low |
 | 11 | **brew set_temp** (0.1 °C) | setup | debug `0x9942` "extract: set_temp=%d" (read as a signed word); init `0x998C`=920; boiler_heat `0x3502` reads it 9× | high |
 | 12 | *(reserved recipe field)* | internal | no individual MCU access; in the write band | low |
-| 13 | **brew recipe param** (pre-infusion/time; 0.1) | setup | init `0x999A`=60; brew ctl `0x1E9C` reads; NFC recipe `0x1E6E/0x1E7E` writes 440/340 | med |
-| 22 | **brew recipe param** (time/quantity) | setup | brew ctl `0x1E9C` RW (`0x1EF2`: returns while word 20 ≠ 0, the cleaning lock-out); NFC `0x1E10` writes | med |
+| 13 | **brew time limit** (s) | setup | init `0x999A`=60; brew ctl `0x1FD4`: the brew stops once its timer reaches word 13 + word 113 lo (the pre-inf. time). Not written by the MCU: the 440/340 stores at `0x1E6E/0x1E7E` go to RAM `0x20000042`, not word 13 (PARITY §4) | med |
+| 22 | **brew recipe param** (time/quantity) | setup | brew ctl `0x1E9C` RW (`0x1EF2`: returns while word 20 ≠ 0, the cleaning lock-out) | med |
 | 23 | **brew auto_weight** (0.1 g) | setup | debug `0x993C` "auto_weight=%d" (byte offset `0x2e`); init `0x9998`=360; brew ctl reads | high |
 
 ### 2.4 Steam & milk (14, 15, 18, 24, 25)
@@ -199,7 +199,7 @@ Known bit assignments from the control tasks: bit6=grind active (`0x5006`), bit8
 
 > **Live correction 2026-11-16 (`HOTWATER.md`):** during actual hot water dispensing **bits 1+3+9 (`0x20A`)** are set — *not* bit4+9. **Bit 4 was never set** in any frame (6305 frames, two complete events). "bit0=OTA" and "bit8=grinder running" are furthermore **always set at idle** → the static labels are rejected as runtime semantics. `0x20A` is exactly the mask UART3 cmd 7 clears (see §4) → **cmd 7 is presumably hot water** (upgraded from low confidence); cmd 8's "bits 4,9 = hot water" association is therefore also uncertain.
 
-> **Parity spec corrections 2026-11-17 (`PARITY.md`):** (a) **word 40** is also the "hot water temperature" shown in the original UI — a **read-only sensor**; no temperature setting for water exists. (b) **Words 112/113 are byte-packed:** 112=(preInfSwitch<<8)|pressure, 113=(preInfTime<<8)|breakTime, 114=headTemper (whole °C, MCU ×10). (c) **breakTime quirk:** the recipe function `0x1E10` only handles pressure 3/4, overwrites word13 and replaces breakTime with preInfTime → a separate breakTime has no effect in a standard brew. (d) **Safety:** trigger words **26/27/30 = 0** in normal blocks; **word30=1 reboots the MCU** (`0x2A06`). (e) brewMode is vestigial; sleepMode/sleepModeSetting have no UI editor. (f) boot push: sub1 len30 + sub112 len3 at app startup.
+> **Parity spec corrections 2026-11-17 (`PARITY.md`):** (a) **word 40** is also the "hot water temperature" shown in the original UI — a **read-only sensor**; no temperature setting for water exists. (b) **Words 112/113 are byte-packed:** 112=(preInfSwitch<<8)|pressure, 113=(preInfTime<<8)|breakTime, 114=headTemper (whole °C, MCU ×10). (c) **breakTime quirk:** the recipe function `0x1E10` only handles pressure 3/4 and replaces breakTime with preInfTime → a separate breakTime has no effect in a standard brew. (d) **Safety:** trigger words **26/27/30 = 0** in normal blocks; **word30=1 reboots the MCU** (`0x2A06`). (e) brewMode is vestigial; sleepMode/sleepModeSetting have no UI editor. (f) boot push: sub1 len30 + sub112 len3 at app startup.
 
 > **STEAMLIVE corrections 2026-11-17 (`STEAMLIVE.md`, proven live):** **Two steam paths with latch gating:** (1) UI start = cmd6 sub24 len8 word24=1 → the MCU latches and **auto-stops at word48 ≥ word25** (clears bits 5+14 + resets word24 itself; no stop write); (2) **physical wand/flush** = the PE.2 switch → word44 bit0=1 + word46 (flow meter steam) counts → the MCU sets `work_sta |= 0x4020` **WITHOUT word24=1** and does **NOT auto-stop**, even above 650 (momentary; stops when the wand is released). A flush sends **no UART frames**. Concurrent phases: brew+steam = work_sta **0x5327** (bits 1+2+9+12 ∪ 5+14); brew weight/flow undisturbed. Milk ramp 1.40 °C/s; overshoot +3.9 °C (~11 s of thermal inertia after the stop).
 
@@ -241,7 +241,7 @@ else:
 * **Side effects:** the write does **not** drive the actuator directly. It only sets target/trigger words in the register file. The control tasks react asynchronously:
   * *Target values* (temperature, weight, gear): read continuously by the PID/control tasks.
   * *Trigger words* (consumed + reset): words 6/3 (grind tare), word 9 (brew tare), words 26/27 (calibration), word 30 (reboot).
-  * *Recipe blocks* (sub 4 len 21/22, sub 5 len 18): stored; the NFC/product profile `0x1E10` can overwrite them.
+  * *Recipe blocks* (sub 4 len 21/22, sub 5 len 18): stored. (The recipe function `0x1E10` writes only word 113 lo; its other stores go to RAM — PARITY §4.)
 
 ---
 
@@ -377,7 +377,7 @@ Full extract: `artifacts/mcu_analysis/strings.json` (230 strings) and `strings_a
 
 1. **UART3 protocol (§1, §10):** protocol.md stated "`@C`/`@R`/`@W` ASCII parser @ ~0x2BC". **Wrong.** UART3 runs a binary `AA BB CMD LEN payload CRC16` (parser `0x43CC`, payload words big-endian). "@C/@R/@W" were Thumb instruction bytes mistaken for ASCII. "presumably a weight/scale module" is partly confirmed: it is a scale/control module with grind/brew/steam/hot water control + calibration + identity.
 2. **Words 112..114 (§5.1):** protocol.md stated "OTA control". **Wrong.** They are **head temperature/product setpoints** (word 114=`head_set_temp` read by head_heat, word 112=`pro_sw`, word 113=brew switch). The cmd 6 special case `sub+len∈{113,114,115}` is the **extended write band** for these, not OTA. OTA runs exclusively via `CC DD` (§5).
-3. **Words 14/25 (§5.1):** protocol.md guessed "pre-infusion pressure" (word 14) and "steam target" (word 25). The MCU's own debug output (`0x9920`) calls word 14 **"steam gear"** and word 25 **"milk_set_temp"**. Word 14 is, however, multiplexed (the NFC recipe `0x1E10` writes temperature-like values).
+3. **Words 14/25 (§5.1):** protocol.md guessed "pre-infusion pressure" (word 14) and "steam target" (word 25). The MCU's own debug output (`0x9920`) calls word 14 **"steam gear"** and word 25 **"milk_set_temp"**. (An earlier note called word 14 multiplexed because `0x1E10` seemed to write temperature-like values to it; those stores go to RAM, not word 14 — PARITY §4.)
 4. **Register file size:** 129 protocol words (0..128), but the MCU uses **internal words 128..131** as a temperature array (word 128=e_head, 129=e_boiler, 130=s_boiler, 131=milk) — beyond the 129.
 
 ---
