@@ -7,6 +7,7 @@ All notable changes to Meraki+. Details (with evidence, frames and test figures)
 **Every button that needs a boiler shows whether that boiler is ready, and waits for it.** Display and guard only: no new
 frame, the same ready points as the stock UI. Built on v6.26. Not yet verified on a machine. Details: [docs/ui-guide.md](docs/ui-guide.md) §27.
 ### On the machine
+- Brewing: shot time is the big number
 - Boiler buttons fill as they heat
 - Starts wait for their boiler
 - At rest: big clock, three temps
@@ -33,11 +34,19 @@ frame, the same ready points as the stock UI. Built on v6.26. Not yet verified o
   temperatures, GROUP · BREW · STEAM (before: GROUP · STEAM · WEIGHT).
 - **No hold progress:** the ring that filled around a held icon and the fill of HOLD TO START / HOLD·STEAM are gone — the
   finger covers them. The sub-line still says what the hold will do; STOP appears when the start is accepted.
+- **Brewing shows the shot time as the hero** ([#37](https://github.com/thomasgrastein/merakitech-plus/issues/37)): during
+  pre-infusion and extraction the big number is the time since the brew start (*TIME* / *TID*, in S). The weight stops the
+  shot by itself (*STOPS AT 36.0 G* stays as the sub-line), so it moves to the first stat field: WEIGHT · ≈BAR · FLOW (with
+  steam on top: WEIGHT · ≈BAR · MILK). The gauge, the inner weight/target ring and the chart are unchanged. When the shot
+  ends, the yield is the hero again (DONE and the shot result). Grind and hot water keep the weight as the hero.
 ### Tests
 - UI self-test section *boiler readiness* (14 checks: the guard's ready points, nothing sent while heating, labels and rings,
   the sub-line, no gauge at rest, the clock face, the scale face, the rest stats, ring clearance, the heating bar in both
   languages); scenario `boiler_heating_blocks_start`;
   `idle` checks the rings instead of the rest gauge; previews 155–162.
+- Issue #37: two new self-test checks (time hero + WEIGHT stat during pre-infusion and extraction, not during grind / water;
+  the yield is back at DONE / on the result); the concurrent-steam, dead band and signed-tare checks read the brew weight
+  from the WEIGHT stat field.
 
 ## [Unreleased]
 

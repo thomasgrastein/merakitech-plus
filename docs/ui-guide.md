@@ -56,10 +56,10 @@ always the largest:
 | READY / HEATING UP | **the clock** (unreleased; 12 h: + *A.M.*/*P.M.*), label = the date (*WED 18 NOV* / *ONS 18. NOV*), sub-line *BREWS AT 87.0°* (HEATING UP: *HEATING TO 99.5° · BREWS AT 87.0°*); the small clock at the top steps aside. Clock not set: the wordmark. **Something on the scale** (≥ 2.0 g for 0.4 s): the weight, label *ON THE SCALE* | **none** (§27) | group (42), brew boiler (40), steam (47) — unreleased; before: group, steam, weight (39) |
 | ASLEEP / ERROR | brew boiler temp (word 40), label *BREW BOILER*, sub-line = the state / error | **none** (unreleased: the gauge is shown only while something runs; at rest the icons' readiness rings carry the boiler state, §27) | group (42), brew boiler (40), steam (47) — unreleased; before: group, steam, weight (39) |
 | GRINDING | dose weight (word 38) | weight / target, marker = target | time, current (58), grinder step (37) |
-| PRE-INFUSION / EXTRACTION | weight in the cup (word 39), label *IN THE CUP*, sub-line *STOPS AT 36.0 G* (v6.17: the target is stated once) | **raw pressure** (word 51, 0–1600) + inner ring = weight/target | time, ≈bar, flow (52) |
+| PRE-INFUSION / EXTRACTION | **the shot time** since the brew start (pre-infusion included), label *TIME* / *TID*, sub-line *STOPS AT 36.0 G* (v6.17: the target is stated once). Unreleased (issue #37): the weight stops the shot by itself, the time is what tells you to grind finer or coarser; up to v6.26 the hero was the weight in the cup (word 39) under *IN THE CUP* | **raw pressure** (word 51, 0–1600) + inner ring = weight/target | **weight** (39, conditioned + dead band), ≈bar, flow (52) — up to v6.26: time, ≈bar, flow |
 | HOT WATER | weight (39) | weight / target | time, flow, boiler |
 | STEAM | milk temp (word 48) | 20–80 °C, marker = target | time, boiler (word 47), level |
-| DONE (8 s) — a short wand purge | final value | as for the activity | "DONE IN x S" |
+| DONE (8 s) — a short wand purge | final value (a brew: the yield again — or straight to its result, §24) | as for the activity | "DONE IN x S" |
 | **SHOT RESULT** (after a brew; persistent, §24) | the yield, frozen (label *IN THE CUP*), chip *DONE · 16:34* + ✕ | yield / target, marker = target | dose, ≈bar (held), brew temp — or *STEAM / WATER x S* in the third field |
 | **GRIND RESULT** (persistent, §24) | the dose on the grind scale (word 38), frozen (label *DOSE*) | weight / target, marker = target | time, target, grind size |
 | **WATER RESULT** (persistent, §24) | the dispensed weight, frozen (label *IN THE CUP*) | weight / target (manual: no marker) | time, target (or *MAN.*), boiler |
@@ -613,8 +613,8 @@ so the face keeps its layout when the boiler gets ready. Asleep, error, missing 
 **Something on the scale.** At rest the face follows the brew scale (word 39, conditioned + dead band): ≥ 2.0 g for 0.4 s → the hero
 is the weight under *ON THE SCALE* (*PÅ VÆGTEN*), with no clock on the screen; < 1.0 g for 1.5 s → back to the clock. A
 short bump does not switch. A shot's result still has priority; dismissing it with the cup on the scale shows the cup's weight.
-The stats under it are the three temperatures at rest: GROUP · BREW (brew boiler) · STEAM — WEIGHT is gone (the weight is the
-hero during a brew, grind and hot water).
+The stats under it are the three temperatures at rest: GROUP · BREW (brew boiler) · STEAM — WEIGHT is gone at rest (the weight is the
+hero during a grind and hot water, and the first stat field during a brew).
 
 **No chart at rest.** The chart field between the sub-line and the stats is empty at rest: no dashed baseline and no ticks for
 the controller's maintenance pulses. It still carries an error / offline / config hint or the planned pre-heat, and the chart
