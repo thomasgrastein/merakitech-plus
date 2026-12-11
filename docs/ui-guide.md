@@ -54,7 +54,7 @@ always the largest:
 
 | Phase | Hero | Gauge | Stats |
 |---|---|---|---|
-| READY / HEATING UP | **the clock** (v6.27; 12 h: + *A.M.*/*P.M.*), label = the date (*WED 18 NOV* / *ONS 18. NOV*), sub-line *BREWS AT 87.0°* (HEATING UP: *HEATING TO 99.5° · BREWS AT 87.0°*); the small clock at the top steps aside. Clock not set: the wordmark. **Something on the scale** (≥ 2.0 g for 0.4 s): the weight, label *ON THE SCALE* | **none** (§27) | group (42), brew boiler (40), steam (47) — v6.27; before: group, steam, weight (39) |
+| READY / HEATING UP | **the clock** (v6.27; 12 h: + *A.M.*/*P.M.*), label = the date (*WED 18 NOV* / *ONS 18. NOV*), sub-line *BREWS AT 92.0°* (HEATING UP: *HEATING TO 99.5° · BREWS AT 92.0°*); the small clock at the top steps aside. Clock not set: the wordmark. **Something on the scale** (≥ 2.0 g for 0.4 s): the weight, label *ON THE SCALE* | **none** (§27) | group (42), brew boiler (40), steam (47) — v6.27; before: group, steam, weight (39) |
 | ASLEEP / ERROR | brew boiler temp (word 40), label *BREW BOILER*, sub-line = the state / error | **none** (v6.27: the gauge is shown only while something runs; at rest the icons' readiness rings carry the boiler state, §27) | group (42), brew boiler (40), steam (47) — v6.27; before: group, steam, weight (39) |
 | GRINDING | dose weight (word 38) | weight / target, marker = target | time, current (58), grinder step (37) |
 | PRE-INFUSION / EXTRACTION | weight in the cup (word 39), label *IN THE CUP*, sub-line *STOPS AT 36.0 G* (v6.17: the target is stated once) | **raw pressure** (word 51, 0–1600) + inner ring = weight/target | time, ≈bar, flow (52) |
@@ -120,12 +120,21 @@ WATER SHORTCUT, HIDE CLEAN GUIDE (before the cleaning cycle: CLEANING REMINDER),
 | GRIND DOSE | `autoGrindWeight` | 4 | sub4 len1 | 10..309 / 1 | 1.0–30.9 g | **PROVEN** [0xf4984] |
 | GRIND MODE | `grindMode` | 2 | sub2 len1 | 1..2 | 1 WEIGHT / 2 TIME | **PROVEN** [0x122180] |
 | BREW WEIGHT | `autobrewWeight` | 23 | sub23 len1 | 100..990 / 10 | 10–99 g | **PROVEN** [0x12be5c] |
-| BREW TEMP | `brewTemper` | 11 | sub11 len1 | 850..960 / 10 | 85.0–96.0 °C | **PROVEN** [0x12bcfc] |
+| BREW TEMP | `brewTemper` | 11 | sub11 len1 | 800..910 / 10 | 85.0–96.0 °C (**stored value + 5.0 °C**, see below) | **PROVEN** [0x12bcfc], [0x12c404] |
 | PRE-INFUSION | `preInfusionSwitch` | 112 high byte | sub112 len2 | 0..1 | OFF / ON | **PROVEN** [0x103858] |
 | PRE-INF. TIME | `preInfusionTime` | 113 high byte | sub113 len1 | 5..15 / 1 (ceiling 60) | 5–15 s | **ESTIMATE** (max) |
 | PRE-INF. PRESSURE | `preInfusionPressure` | 112 low byte | sub112 len2 | 3..4 / 1 | 3–4 bar | **PROVEN** (MCU 0x1E10 only knows 3 and 4) |
 | PAUSE TIME | `breakTime` | 113 low byte | — (no editor) | — | 5 s | **LOCKED** (no effect, §4.5) |
 | GROUP HEAD | `headTemper` | 114 | sub114 len1 | 30..80 / 10 (ceiling 100) | 30–80 °C | **ESTIMATE** (max) |
+
+**BREW TEMP is shown 5.0 °C above the stored value, like the stock UI (from the release after v6.27).** The stock
+brew-temperature page stores what its roller shows minus 5.0 °C and shows the stored value plus 5.0 °C; its roller is
+85–96 °C, so `brewTemper` / word 11 is 800..910 and the stock default 870 reads 92 °C. Meraki+ does the same wherever the
+set temperature is shown (the BREW TEMP row and editor, *BREWS AT …*, the shot result, the bean card); measured
+temperatures (boiler, group) are shown as the controller reports them. Up to v6.27 Meraki+ showed the stored value
+unchanged and accepted 850..960: the same setting read 5 °C lower than on the stock UI, a stock setting below 90 °C was
+reported as *CONFIG OUT OF SPEC*, and 92.0–96.0 in Meraki+ sent 920..960, which the stock brew-temperature page cannot set. A value above
+910 saved by such a version is now *OUT OF SPEC*: open BREW TEMP and pick a new value (96.0 is the highest).
 
 ### 4.2 Steam and hot water (spec tier 1) — the STEAM and WATER pages
 | Label | config field | Word | Write on SAVE | Min..max / step | Shown as | Status |
@@ -560,8 +569,8 @@ Meraki+ can write is a roast date, when you tap SAVE (below). Details and the ke
 [nfc-plan.md](nfc-plan.md) §5, §6, §13 and §14.
 
 * **Tap a tag** (machine idle): dose, brew temperature and yield are set like the original UI sets them, and the
-  **bean card** opens — name, roaster, origin, flavours, the recipe (*18.8 G → 36 G · 93° (SET 88.0°)* — a tag's temperature
-  is 5 °C above the BREW TEMP value it sets, exactly as on stock), the grinder ruler with the bean's range, the roast date,
+  **bean card** opens — name, roaster, origin, flavours, the recipe (*18.8 G → 36 G · 93°* — the tag's temperature is the
+  number BREW TEMP then shows, as on stock; up to v6.27 the card added *(SET 88.0°)*), the grinder ruler with the bean's range, the roast date,
   **CLEAR** (leave the bean) and **DONE**. It closes by itself 8 s after the dial is in range; while the dial is outside the
   range it stays open. A tag without a grind number has the plain card (with elevation · process · type · roast). A value the
   BREW / GRIND editor could not set is **skipped, not clamped** (*TEMP 85° · OUT OF RANGE, NOT SET*).
@@ -604,7 +613,7 @@ Each start that needs a boiler waits for it — the owner's call; the stock UI o
 | Button | Boiler | Ready when (stock parity) |
 |---|---|---|
 | GRIND | none | always |
-| BREW, WATER | brew boiler (word 40) | word 40 ≥ BREW TEMP (word 11) − 2.0 °C — the same test that turns the chip from *HEATING UP* to *READY* |
+| BREW, WATER | brew boiler (word 40) | word 40 ≥ word 11 − 2.0 °C (word 11 = the BREW TEMP value − 5.0 °C, §4.1) — the same test that turns the chip from *HEATING UP* to *READY* |
 | STEAM | steam boiler (word 47) | the controller's steam heat stage word 63 = 100 (steam boiler ≥ steam target − 10 °C; target by STEAM LEVEL 120/125/130/135 °C) |
 
 **HOME at rest.** The gauge is gone: no arc, no marker. Each icon has a ring on its edge (r 23–26 px — 7 px clear of the
@@ -615,10 +624,11 @@ Heating: an amber arc clockwise from 12 o'clock, (boiler − 20 °C) / (ready po
 each boiler temperature is shown once, in the stats. The hint line *HOLD = START · TAP = SETTINGS* is gone; the chart field still shows an
 error, offline or config reason.
 
-**Why the boiler reads ~99.5 °C at BREW TEMP 87.0 °C.** The controller heats the brew boiler to word 11 + 12.5 °C (the offset it
-picks for the build string Meraki+ reports, [water-dosing-compat.md §1.5](water-dosing-compat.md)): the water loses about that much
-on its way to the group. The sub-line says it: *HEATING TO 99.5° · BREWS AT 87.0°* while heating, *BREWS AT 87.0°* once ready.
-The machine is ready at 85.0 °C, like stock — it keeps heating after that.
+**Why the boiler reads ~99.5 °C at BREW TEMP 92.0 °C.** BREW TEMP 92.0 is word 11 = 870 (§4.1), and the controller heats the
+brew boiler to word 11 + 12.5 °C (the offset it picks for the build string Meraki+ reports,
+[water-dosing-compat.md §1.5](water-dosing-compat.md)): the water cools on its way to the group. The sub-line says it:
+*HEATING TO 99.5° · BREWS AT 92.0°* while heating, *BREWS AT 92.0°* once ready. The machine is ready when the boiler passes
+85.0 °C (word 11 − 2.0 °C), like stock — it keeps heating after that.
 
 **READY and HEATING UP = a standby face.** The hero is the clock with the date above it (the small clock at the top steps aside;
 12-hour format adds *A.M.*/*P.M.*); without a set clock the wordmark. The chip and sub-line carry the state, the rings the progress,

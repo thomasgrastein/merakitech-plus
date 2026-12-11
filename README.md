@@ -13,9 +13,13 @@
 
 **Meraki+** is an open-source replacement UI for the round 480×480 touch display of the
 **MerakiTech Gen 1** espresso machine, and confirmed running on **Gen 2** too (community report — see
-[Requirements](#requirements)). It
+[Compatibility](#compatibility)). It
 runs in the display's *slot B* using the manufacturer's own A/B mechanism, so the original software
 in *slot A* is never touched, and you can always go back to it with a single command: `./revert.sh`.
+
+**Confirmed working on:** Gen 1 and Gen 2 · 230 V and 120 V machines · stock display builds `1.1.1-69` and
+`1.1.1-70` · controller firmware `V5.1.4` and `V4.0.6`. Which machine was checked with which versions, by whom, and
+what is not confirmed yet: [Compatibility](#compatibility).
 
 ---
 
@@ -89,6 +93,7 @@ By downloading, installing or using Meraki+ you confirm that you have read and a
 
 - [What is Meraki+?](#what-is-meraki)
 - [Features](#features)
+- [Compatibility](#compatibility)
 - [Requirements](#requirements)
 - [Quick install](#quick-install)
 - [Usage](#usage)
@@ -120,7 +125,7 @@ available to go back to.
   numbers, hold-to-start (650 ms) on GRIND / BREW / WATER / STEAM, so nothing starts by accident.
 - **Boiler readiness** — a ring around BREW, WATER and STEAM fills as their boiler heats; a start waits
   until that boiler is ready (the same ready point as the stock UI), and the screen says what the
-  coffee gets (*BREWS AT 87.0°*) while the boiler itself runs ~12.5 °C hotter.
+  coffee gets (*BREWS AT 92.0°*, the same number as the stock UI) while the boiler itself runs hotter.
 - **Settings parity with the stock UI** — brew temperature, pre-infusion, auto weight, steam, hot
   water, brightness, sound, language, time and more (24 config rows on 3 pages, plus Meraki+'s own UI language, pre-heat and auto-off rows), with the same limits
   as stock, saved in the stock format (so the stock UI reads them afterwards) and with a backup
@@ -169,12 +174,56 @@ available to go back to.
 - **Simulator + E2E tests** — the whole UI can run without a machine against a simulated controller
   (`sim/`), and CI runs the tests on every change.
 
+## Compatibility
+
+Three things decide whether Meraki+ works on your machine: the **machine generation**, the **stock display build**
+(the manufacturer's display software, e.g. `1.1.1-69`) and the **controller (MCU) firmware** (e.g. `V5.1.4`).
+Meraki+ replaces neither of the last two: it runs next to the stock display software and talks to the controller.
+
+### Confirmed working
+
+| Machine | Stock display build | Controller firmware | Confirmed by | What was checked |
+|---|---|---|---|---|
+| **Gen 1**, 230 V (display module Sanbon SAT62091M, Linux 4.9) | `1.1.1-69` | `V5.1.4` (`MEM03_V514_260923`) | Maintainer — the reference machine | Everything. Meraki+ is developed and hardware-verified on this machine; every frame it sends was reverse-engineered from and verified against these two versions. |
+| **Gen 1** | `1.1.1-69` | `V4.0.6` | Community report ([PR #27](https://github.com/thomasgrastein/merakitech-plus/pull/27)) | Installs and runs (a v6.26 development build); manual hot water with the weight display. Hot water by weight is not available on this controller (see below). |
+| **Gen 2** | not reported | not reported | Community report ([issue #1](https://github.com/thomasgrastein/merakitech-plus/issues/1)) | v6.23 installs and runs healthy. The register map, controller firmware and error bits have not been verified on Gen 2, so some messages may differ. |
+| **120 V** US machine (generation not reported) | **`1.1.1-70`** | `V5.1.4` | Community report (an owner on Reddit, December 2026; full results to follow) | v6.26: install, grind, brew, steam and revert all work. One problem: a brew temperature that the stock UI shows as 88 °C was reported as *CONFIG OUT OF SPEC* and blocked every start until it was raised to 85.0 in Meraki+ (see the note below). |
+
+Only the first row is a full hardware verification. A community report means that one owner installed Meraki+ and it
+runs; it does not mean that every function was tested.
+
+**Stock display build `1.1.1-70`** (offered by the manufacturer since December 2026): besides the report above, a
+file-by-file comparison with `1.1.1-69` (2026-12-10) found no change in anything Meraki+ relies on — see
+[issue #26](https://github.com/thomasgrastein/merakitech-plus/issues/26). A manufacturer update can remove Meraki+
+from the start-up path; run `./install.sh` again afterwards ([Security and OTA](#security-and-ota)).
+
+**Brew temperature note (up to v6.27):** if the brew temperature in the stock UI is set below 90 °C, Meraki+ reports
+*CONFIG OUT OF SPEC* and blocks starts until you set *BREW TEMP* to 85.0 or higher in Meraki+. This happens on every
+stock display build, not only `1.1.1-70`: these versions show the stored value, where the stock UI shows it 5 °C higher.
+The release after v6.27 shows and accepts brew temperatures exactly like the stock UI ([CHANGELOG](CHANGELOG.md)).
+
+### Not confirmed yet
+
+| | Status |
+|---|---|
+| Other stock display builds (older than `1.1.1-69`) | Not tested. |
+| Controller firmware other than `V5.1.4` and `V4.0.6` | Not tested. Hot water by weight is used only when the controller reports a version **> 5.1.2** (the stock UI's own rule); older or unreadable versions get manual hot water. |
+| 100–120 V machines beyond the one report above | The ≈BAR pressure estimate is anchored on a 230 V machine and reads about 25 % high on 120 V ([docs/mains-voltage.md](docs/mains-voltage.md)); nobody has compared it on a 120 V machine yet. |
+
+### Tell us what you run
+
+If Meraki+ runs on a combination that is not in the table — or does not — please open an issue with:
+
+- the machine (Gen 1 or Gen 2, and its mains voltage),
+- the Meraki+ version (*DIAGNOSTICS → VERSION*),
+- the controller firmware (*DIAGNOSTICS → CONTROLLER → FIRMWARE*),
+- the stock display build (the stock UI shows it in its settings, for example `1.1.1-70`).
+
 ## Requirements
 
 | | |
 |---|---|
-| **Machine** | MerakiTech **Gen 1** or **Gen 2** with the round touch display (on Gen 1: display module Sanbon SAT62091M, Linux 4.9). Developed and hardware-verified on one Gen 1. **Gen 2: confirmed running** — a Gen 2 owner installed v6.23 and it runs healthy (community report, [issue #1](https://github.com/thomasgrastein/merakitech-plus/issues/1)); detailed hardware verification (register map, controller firmware, error bits) is still Gen 1 only. On every machine the installer checks a fingerprint and stops without changing anything if the display does not look as expected. Please report your results in an issue. |
-| **Designed and tested against** | Controller (MCU) firmware **V5.1.4** (`MEM03_V514_260923`) and the stock display app build **1.1.1-69** — the versions on the reference machine. Every frame Meraki+ sends was reverse-engineered from and verified against these two. Other controller versions: hot water by weight is used only when the controller reports a version **> 5.1.2** (the stock UI's own rule); older or unreadable versions get manual hot water. Nothing else has been tested on other firmware — please report your *DIAGNOSTICS → CONTROLLER* version in an issue. |
+| **Machine** | MerakiTech **Gen 1** or **Gen 2** with the round touch display. Which machines and firmware versions Meraki+ is confirmed on: [Compatibility](#compatibility). On every machine the installer checks a fingerprint and stops without changing anything if the display does not look as expected. |
 | **Network** | The machine on your Wi-Fi (set up in the stock app/UI), and your computer on the **same local network**. |
 | **Computer** | macOS or Linux (Windows: use WSL) with `bash`, `python3` ≥ 3.8 and `git`. Nothing else. |
 | **The machine's IP address** | Find it in your router's list of devices, or let the installer find it with `--scan`. |
@@ -472,7 +521,7 @@ Yes — confirmed running. A Gen 2 owner installed v6.23 and reported it running
 register map match Gen 1 in every detail has not been checked, so some messages may differ (for example the
 water-tank error bits, still awaiting Gen 2 values in issue #1). The installer still checks the display's fingerprint
 on every machine — run `--dry-run` first; it stops without changes if the display is not recognized. Please share your
-result (and your *DIAGNOSTICS → CONTROLLER* version) in an issue.
+result (and your *DIAGNOSTICS → CONTROLLER* version) in an issue — what to include: [Compatibility](#compatibility).
 </details>
 
 ## How it works

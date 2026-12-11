@@ -80,7 +80,7 @@ such a controller (§3.3) — Meraki+ must not either.
 The controller's cmd 9 handler (`0x9E12..0x9E9C`) stores the display's version string and derives a number
 from characters 6–7 (`"1.1.1-69"` → 69) and from the serial block (words 96/98). It picks a brew-boiler
 offset of 2.5 / 7.5 / 12.5 °C (`[0x200000B6]` = 25/75/125; build > 63 and hardware number > 25 → 12.5 °C),
-which `boiler_heat` adds to word 11 (`0x3604`). This fits the live data: brew temperature 87.0 °C, e-boiler
+which `boiler_heat` adds to word 11 (`0x3604`). This fits the live data: word 11 = 870 (the stock UI shows 92 °C), e-boiler
 ~100 °C. Meraki+ answers 0x89 with `"1.1.1-69"` and so gets the same offset as the stock UI — **it must keep
 answering exactly the stock build string.**
 

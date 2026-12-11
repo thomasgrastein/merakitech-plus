@@ -55,14 +55,14 @@ What it changes:
 * **More fields:** grind mode, pre-infusion, hot water.
 * **Editing does not throw the preset away.** An edit becomes a *tweak* that you can save into the preset or discard (§4.3).
 
-> **Brew temperature offset (open question Q-P1).** Stock stores and shows preset/NFC brew temperatures as
-> **word 11 + 5.0 °C**: preset capture adds 50, apply and the NFC path subtract 50. Meraki+ shows `brewTemper` / word 11
-> unchanged, which is the documented mapping (docs/dev/UI_v6.md §4). Meraki+ presets and the tag recipe store the
-> **raw config value**, the same unit as the `SET` row. Importing a stock preset (§6) or applying a CoffeeSense tag
-> ([nfc-plan.md §5.4](nfc-plan.md#54-validate-and-normalize)) subtracts 50. The parity table lists stock's own
-> brew-temperature page as showing the raw value (870 = 87.0 °C), which would mean a tag that says 92 shows as 87.0 on
-> both UIs; one tap test under stock is still wanted to confirm it (nfc-plan §12, R3). If stock's page turns out to add
-> 5.0 °C, the BREW row's label/hint is a separate fix and does not belong to the preset or tag work.
+> **Brew temperature offset (Q-P1, answered 2026-12-11).** Stock stores and shows brew temperatures as
+> **word 11 + 5.0 °C** everywhere: preset capture adds 50, apply and the NFC path subtract 50, and its own
+> brew-temperature page does the same (it stores roller × 10 − 50 and shows word 11 + 50;
+> [dev/PARITY.md](dev/PARITY.md), setting 4). From the release after v6.27 Meraki+ shows `brewTemper` / word 11 the same
+> way, so a tag that says 92 reads 92.0 on both UIs. Meraki+ presets and the tag recipe still store the **raw config
+> value**, the same unit as the `SET` row. Importing a stock preset (§6) or applying a CoffeeSense tag
+> ([nfc-plan.md §5.4](nfc-plan.md#54-validate-and-normalize)) subtracts 50. Up to v6.27 Meraki+ showed the raw value
+> (870 = 87.0 °C) and accepted 850..960.
 
 ## 3. Data model
 
@@ -81,7 +81,7 @@ on load. It is not clamped.
 | GRIND | `g` | grind-dial recommendation | **none (advisory)** | 0..40 | "GRINDER 12" in the apply toast |
 | GRIND | `gm` | `grindMode` (S_GRINDMODE) | 2 | 1..2 | WEIGHT / TIME |
 | GRIND | `d` | `autoGrindWeight` (S_GRINDW) | 4 | 10..309 / 1 | 18.0 G |
-| BREW | `bt` | `brewTemper` (S_BREWT) | 11 | 850..960 / 10 | 93.0 ° |
+| BREW | `bt` | `brewTemper` (S_BREWT) | 11 | 800..910 / 10 (shown + 5.0 °C) | 93.0 ° (= 880) |
 | BREW | `bw` | `autobrewWeight` (S_BREWW) | 23 | 100..990 / 10 | 36 G |
 | BREW | `ps` | `preInfusionSwitch` (S_PISW) | 112 hi | 0..1 | |
 | BREW | `pt` | `preInfusionTime` (S_PITIME) | 113 hi | 5..15 (estimated limit, as SET) | |
@@ -457,9 +457,9 @@ Circle-clip check as usual.
 
 ## 11. Open questions
 
-* **Q-P1** Brew temp +5.0 °C (§2 box). Does stock's main brew page show word 11 + 5? The parity table says it shows the raw
-  value; a tap test under stock should confirm it (nfc-plan §12, R3). It affects only labels: the arithmetic for import and
-  for tags (subtract 50) is proven from the code.
+* **Q-P1 — answered 2026-12-11.** Brew temp +5.0 °C (§2 box): yes, stock's main brew page shows word 11 + 5.0 °C and stores
+  what it shows − 5.0 °C (the parity table was wrong; [dev/PARITY.md](dev/PARITY.md), setting 4). An owner's machine agrees
+  (config 830, stock shows 88 °C). Meraki+ follows from the release after v6.27: BREW TEMP is 800..910 stored, shown + 5.0 °C.
 * **Q-P2** Naming: is a character roller acceptable on the 480 px round screen, or are names only set via import, tag and the
   installer tool (`tools/merakiplus.py presets edit`, a later option)?
 * **Q-P3** Should a preset optionally include `headTemper`? It is excluded for now (machine setting).

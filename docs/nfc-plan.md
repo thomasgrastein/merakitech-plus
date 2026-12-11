@@ -119,11 +119,12 @@ with `gs`, `bt`, `bw` as integers, `pw` as a one-decimal number and the other 13
 [stock-coffeesense-nfc.md](stock-coffeesense-nfc.md#verification-and-open-questions) for the shape and types; the file
 itself is not reproduced here.
 
-> **The 5 °C offset.** A tag's `bt` is not the value of the BREW TEMP setting. Stock sends `bt × 10 − 50` to word 11 and
-> stores the same number as `brewTemper`; a tag that says 92 therefore sets what the stock brew-temperature page — and
-> Meraki+'s BREW TEMP row — show as 87.0 °C (page unit: [PARITY](dev/PARITY.md), setting 4). Stock presets carry the same
-> +5.0 °C on their side. Meraki+ copies the arithmetic exactly (§5.4) and shows both numbers on the bean card (§5.6).
-> One on-device observation is still wanted to close [presets-spec Q-P1](presets-spec.md#11-open-questions) (§12, R3).
+> **The 5 °C offset.** A tag's `bt` is not the stored value of the BREW TEMP setting. Stock sends `bt × 10 − 50` to word 11
+> and stores the same number as `brewTemper`; its brew-temperature page shows word 11 + 5.0 °C, so a tag that says 92 reads
+> 92 °C there ([PARITY](dev/PARITY.md), setting 4, corrected 2026-12-11). Stock presets carry the same +5.0 °C. Meraki+
+> copies the arithmetic exactly (§5.4) and, from the release after v6.27, shows BREW TEMP the same way — the bean card
+> needs one number only (§5.6). Up to v6.27 Meraki+ showed word 11 unchanged (87.0 for that tag) and the card showed both
+> numbers. [presets-spec Q-P1](presets-spec.md#11-open-questions) is answered.
 
 ### 2.4 Stock UI flow on tap
 
@@ -259,7 +260,7 @@ The helper normalizes; the UI validates against its settings table again before 
 | Tag field | Normalization (stock arithmetic) | Meraki+ setting | Controller word | Accepted when |
 |---|---|---|---|---|
 | `pw` | tenths of a gram: integer part and first decimal, further digits cut | `d` = `autoGrindWeight` | 4 | 10..309 |
-| `bt` | integer part, then **× 10 − 50** | `bt` = `brewTemper` | 11 | 850..960 on step 10 (tag values 90..101) |
+| `bt` | integer part, then **× 10 − 50** | `bt` = `brewTemper` | 11 | 800..910 on step 10 (tag values 85..96, the stock roller's range; up to v6.27: 850..960 = tag values 90..101) |
 | `bw` | integer part, then × 10 | `bw` = `autobrewWeight` | 23 | 100..990 on step 10 (tag values 10..99) |
 | `gs` | integer part | none — advisory `GRINDER n` | — | 0..100 for display; copied to a preset's `g` only when 0..40 |
 
@@ -334,7 +335,7 @@ A sheet in the Meraki+ style (it is a re-design, not a copy of the stock page):
      COCOA · CHERRY                      f1..f3
      1200 M · WASHED · SINGLE ORIGIN     el, pr, ct
      ROAST ●●●○○○○  MEDIUM-LIGHT         rl
-     18.0 G → 36 G · 92°  (SET 87.0°)    pw, bw, bt and the BREW TEMP value it maps to
+     18.0 G → 36 G · 92°                 pw, bw, bt (the number BREW TEMP then shows)
      GRINDER 12                          gs
      CLEAR TAG RECIPE     SAVE AS PRESET (phase 2)
 ```
@@ -344,8 +345,8 @@ A sheet in the Meraki+ style (it is a re-design, not a copy of the stock page):
   cut with an ellipsis at its pixel budget for the round screen. Non-Latin scripts cannot be shown (limitation, §12 R8).
 * **Labels** for `pr`, `rl` and `ct` are Meraki+'s own EN/DA strings for the codes in the
   [reference mapping](stock-coffeesense-nfc.md#json-fields-and-encoding); an unknown code shows nothing.
-* **Temperature.** The card shows the tag's number and, in brackets, the BREW TEMP value it results in, because the two
-  differ by 5 °C (§2.3). The bracket disappears if Q-P1 ends with Meraki+ changing how it labels brew temperature.
+* **Temperature.** The card shows the tag's number, which is also what BREW TEMP shows once the tag is applied (§2.3).
+  Up to v6.27 the card added the BREW TEMP value in brackets (*(SET 87.0°)*), because Meraki+ then showed word 11 unchanged.
 * **Background (phase 1d).** `bgn` → `/customer/imgs/nfc/<bgn>.png`, read at runtime from the **stock image directory on
   the machine** and never shipped by this project. It needs a small PNG decoder in the UI (none exists today): bounded
   size, non-interlaced 8-bit only, a dark scrim under the text. Missing file, unsupported PNG or decoder error → the plain
@@ -369,7 +370,6 @@ New strings (EN / DA, draft; the usual selftest classes apply):
 | TX_TAG_UNSUPPORTED | UNSUPPORTED TAG | TAG UNDERSTØTTES IKKE |
 | TX_TAG_NOKEY | CANNOT READ COFFEESENSE TAGS — SEE DIAGNOSTICS | KAN IKKE LÆSE COFFEESENSE-TAGS — SE DIAGNOSE |
 | TX_TAG_RANGE | %s — OUT OF RANGE, NOT SET | %s — UDEN FOR OMRÅDE, IKKE SAT |
-| TX_TAG_SETNOTE | (SET %s) | (SAT %s) |
 | TX_TAG_CLEAR | CLEAR TAG RECIPE | RYD TAG-OPSKRIFT |
 | TX_TAG_MODE | NFC TAGS | NFC-TAGS |
 | TX_TAG_MODE_TAP / _ASK / _OFF | APPLY ON TAP / ASK FIRST / OFF | ANVEND VED TAP / SPØRG FØRST / FRA |
@@ -698,8 +698,8 @@ from a generator export); Meraki+ running with stock stopped or on a slot B boot
 |---|---|---|
 | R1 | **Key lookup on other firmware builds.** Verified on two builds (§6.1). A build without symbols, or with a different key, breaks the default source | Phase 0 records the build on each tester's machine. Fallbacks §6.3. The structure check fails closed |
 | R2 | **Does the same key cover roaster and third-party tags?** Generator-written tags work on stock, so they must use the stock key — but this is inference until V3 | §9.3 V3 with tags from several sources |
-| R3 | **The 5 °C offset (Q-P1).** The arithmetic is proven; what the user *sees* on stock after a tap is taken from the parity table, not from a tap test | §9.3 V2: tap a tag with a known `bt` under stock and read the stock brew-temperature page |
-| R4 | **Range parity.** Stock applies any value; Meraki+ skips values outside the editor range. Generators allow `bt` 85–100, and 85–89 maps below the BREW TEMP minimum | Collect the values on real tags (V2). If real tags need it, decide separately whether the BREW TEMP range itself is too narrow — a tag never widens it |
+| R3 | **The 5 °C offset (Q-P1) — closed 2026-12-11.** The stock brew-temperature page shows word 11 + 5.0 °C (code, stock 1.1.1-69 and 1.1.1-70; an owner's machine agrees), so a tag's `bt` is the number the page shows. Meraki+ shows it the same way from the release after v6.27 | — |
+| R4 | **Range parity.** Stock applies any value; Meraki+ skips values outside the editor range. Generators allow `bt` 85–100. With BREW TEMP at the stock roller's range (85–96 shown, from the release after v6.27) 85–96 is applied and 97–100 is skipped; stock's NFC path would send those (word 11 = 920..950), its settings page cannot. Up to v6.27 it was 90–101 applied, 85–89 skipped | Collect the values on real tags (V2). If real tags need it, decide separately whether the BREW TEMP range itself is too narrow — a tag never widens it |
 | R5 | **`gs` scale.** Generators allow 0–100; stock presets use 0–40 for the same display slot; stock applies no clamp on the NFC path. What stock shows for `gs` > 40, and whether 0 means "no recommendation", is unknown | Tap test under stock with `gs` 0, 40, 41, 100. Until then: show 0..100 as given, copy to a preset only when 0..40 (presets-spec Q-P4) |
 | R6 | **Background PNGs per firmware.** The reference lists 47 codes; which files exist on a given machine, their size and PNG type are unknown | Phase 0 listing (names, sizes, IHDR). Fallback is the plain card |
 | R7 | **Stock labels** for `pr`/`rl`/`ct`, and the meaning of process code 6 (generators call it "Wet-Panting") | V2 observation; Meraki+ uses its own labels and shows nothing for a code it cannot name |

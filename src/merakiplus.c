@@ -1909,7 +1909,6 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_TAG_NONE, K0, "NO TAG RECIPE", "INGEN TAG-OPSKRIFT") \
  X(TX_TAG_HOLD, KNOTE, "HOLD A COFFEESENSE TAG TO THE READER", "HOLD ET COFFEESENSE-TAG TIL LÆSEREN") \
  X(TX_TAG_RECIPE, KST, "%s → %s · %s", "%s → %s · %s") \
- X(TX_TAG_RECIPE_SET, KST, "%s → %s · %s (SET %s)", "%s → %s · %s (SAT %s)") \
  X(TX_TAG_GRINDER, KNOTE, "GRINDER %d", "KVÆRN %d") \
  X(TX_TAG_NOGRIND, KNOTE, "NO GRINDER SETTING", "INGEN KVÆRN-INDSTILLING") \
  X(TX_TAG_RANGE, KNOTE, "%s · OUT OF RANGE, NOT SET", "%s · UDEN FOR OMRÅDE, IKKE SAT") \
@@ -2504,7 +2503,11 @@ static Setting SET[NSET]={
  [S_GRINDW]   ={"autoGrindWeight",    TX_SL_GRINDW,    TX_U_G,   0,1,   10, 309,  1, 1,K_NUM, 0,         M_W4,  0,                      180, 309,TX_SN_GRINDW,0},
  [S_GRINDMODE]={"grindMode",          TX_SL_GRINDMODE, TX_NONE,  0,1,    1,   2,  1, 0,K_ENUM,OPT_GRINDM,M_W2,  0,                        1,   2,TX_SN_GRINDMODE,0},
  [S_BREWW]    ={"autobrewWeight",     TX_SL_BREWW,     TX_U_G,   1,1,  100, 990, 10,-1,K_NUM, 0,         M_W23, 0,                      360, 990,TX_SN_BREWW,0},
- [S_BREWT]    ={"brewTemper",         TX_SL_BREWT,     TX_U_C,   1,1,  850, 960, 10, 1,K_NUM, 0,         M_W11, SF_TEMP10,              870, 960,TX_SN_BREWT,0},
+ /* BREW TEMP: the stock UI shows word 11 + 5.0 °C and stores what the owner picks - 5.0 °C (page_brew_temper: onClick stores
+  * roller x 10 - 50, onEnter shows word 11 + 50; the same in stock 1.1.1-69 and 1.1.1-70). Its roller is 85..96 °C, so the stored
+  * range is 800..910 and the stock default 870 reads 92 °C. min/max/def are stored (word 11) units; BREW_SHOW_OFS10 is added
+  * wherever the set temperature is SHOWN. Up to v6.27 this row was 850..960 shown without the offset. */
+ [S_BREWT]    ={"brewTemper",         TX_SL_BREWT,     TX_U_C,   1,1,  800, 910, 10, 1,K_NUM, 0,         M_W11, SF_TEMP10,              870, 910,TX_SN_BREWT,0},
  [S_PISW]     ={"preInfusionSwitch",  TX_SL_PISW,      TX_NONE,  1,1,    0,   1,  1, 0,K_ENUM,OPT_OFFON, M_W112,0,                        0,   1,TX_SN_PISW,0},
  [S_PITIME]   ={"preInfusionTime",    TX_SL_PITIME,    TX_U_S,   1,1,    5,  15,  1, 0,K_NUM, 0,         M_W113,SF_EST,                  15,  60,TX_SN_PITIME,TX_SH_EST},
  [S_PIPRESS]  ={"preInfusionPressure",TX_SL_PIPRESS,   TX_U_BAR, 1,1,    3,   4,  1, 0,K_NUM, 0,         M_W112,0,                        4,   4,TX_SN_PIPRESS,0},
@@ -4574,6 +4577,7 @@ static void fmt_fix(char*b,size_t n,int v,int dec){
     else if(dec==-1) snprintf(b,n,"%d",(v+(v<0?-5:5))/10);
     else snprintf(b,n,"%d",v);
 }
+#define BREW_SHOW_OFS10 50      /* the brew SET temperature is shown as word 11 + 5.0 °C, like the stock UI (see SET[S_BREWT]); sensors are not */
 static void fmt_t10(char*b,size_t n,int v10,int dec){   /* temperature in 0.1 °C -> text in the selected unit */
     if(!use_c()) v10=v10*9/5+320;
     fmt_fix(b,n,v10,dec?1:-1);
@@ -4585,7 +4589,7 @@ static void set_fmt(int i,int v,char*b,size_t n){
     if(s->kind==K_ENUM){ if(v>=s->min&&v<=s->max) snprintf(b,n,"%s",TR(s->opts[v-s->min])); else snprintf(b,n,"(%d)",v); return; }
     if(s->flags&SF_HHMM){ fmt_hm(b,n,v/60,v%60,1); return; }                               /* v6.16 */
     if(i==S_TZ&&v>=0&&v<TZ_N){ snprintf(b,n,"%s",TZT[v].utc); return; }                 /* v6.16: the stock label "UTC+01:00" */
-    if(s->flags&SF_TEMP10){ fmt_t10(b,n,v,1); return; }
+    if(s->flags&SF_TEMP10){ fmt_t10(b,n,v+(i==S_BREWT?BREW_SHOW_OFS10:0),1); return; }
     if(s->flags&SF_TEMP1){ fmt_t10(b,n,v*10,0); return; }
     fmt_fix(b,n,v,s->dec);
 }
@@ -4609,7 +4613,7 @@ static int steam_brew_ok(ms_t now){
  * ready (the owner's call; the stock UI only reports it). "Ready" is the stock UI's:
  *   brew  : word 40 >= brew set temp (word 11) - 2.0 °C — the same test as phase_raw's HEATING UP, so the chip, the icon ring and the guard
  *           agree. The controller keeps heating past it, to word 11 + BREW_BOIL_OFS10 (water-dosing-compat.md §1.5), so the boiler reads
- *           ~99.5 °C at 87.0 °C: the water cools that much on its way to the group.
+ *           ~99.5 °C at word 11 = 870 (shown as 92.0 °C, BREW_SHOW_OFS10): the water cools on its way to the group.
  *   steam : the controller's own heat stage, word 63 = 100 (s boiler >= steam target - 10 °C, the target by steam gear 120/125/130/135 °C;
  *           audio.md §1.5) — the stock UI's "pre-heat complete" test. Without word 63 yet: word 47 against the same threshold.
  * The ring under each icon fills from RDY_BASE10 to the ready threshold (display only). */
@@ -6005,15 +6009,14 @@ static void tag_meta(char*o,size_t n,const NfcCard*c){             /* 1200 M · 
     o[0]=0; size_t l=0;
     for(int k=0;k<4;k++){ if(!p[k]) continue; int w=snprintf(o+l,n-l,"%s%s",l?" \xC2\xB7 ":"",p[k]); if(w<0||(size_t)w>=n-l) break; l+=(size_t)w; }
 }
-/* recipe line: "18.0 G → 36 G · 92° (SET 87.0°)"; a field the tag does not carry is "–" */
+/* recipe line: "18.0 G → 36 G · 92°"; a field the tag does not carry is "–". The tag's temperature is the number the BREW TEMP row shows
+ * (both are word 11 + 5.0 °C, like the stock UI), so there is no second "(SET …)" number as up to v6.27. */
 static void tag_recipe(char*o,size_t n,const NfcCard*c){
-    char d[16]="-", y[16]="-", t[16]="-", s[16]="";
+    char d[16]="-", y[16]="-", t[16]="-";
     if(c->pw>=0) snprintf(d,sizeof d,"%d.%d %s",c->pw/10,c->pw%10,TR(TX_U_G));
     if(c->bw>=0) snprintf(y,sizeof y,"%d %s",c->bw,TR(TX_U_G));
     if(c->bt>=0) snprintf(t,sizeof t,"%d\xC2\xB0",c->bt);
-    int bv=tag_cfgval(c,1);
-    if(tag_ok(c,1)){ snprintf(s,sizeof s,"%d.%d\xC2\xB0",bv/10,bv%10); snprintf(o,n,TR(TX_TAG_RECIPE_SET),d,y,t,s); }
-    else snprintf(o,n,TR(TX_TAG_RECIPE),d,y,t);
+    snprintf(o,n,TR(TX_TAG_RECIPE),d,y,t);
 }
 /* the note line: the first field that was skipped (amber), else the grinder recommendation. Returns the colour. */
 static uint32_t tag_note(char*o,size_t n,const NfcCard*c){
@@ -6168,7 +6171,7 @@ static void sr_model(HomeM*m,ms_t now){
         fmt_fix(a,sizeof a,sres.dose10,1); snprintf(m->svv[0],16,"%s %s",a,TR(TX_U_G));
         if(cd.raw) snprintf(m->svv[1],16,"%d",(int)lroundf(sres.pk));
         else { float pb=p_bar(sres.pk); if(pb<0) snprintf(m->svv[1],16,"%s",TR(TX_ST_PULSE)); else snprintf(m->svv[1],16,"%.1f",pb); }
-        fmt_t10(a,sizeof a,sres.brewt10,1); snprintf(m->svv[2],16,"%s°",a);
+        fmt_t10(a,sizeof a,sres.brewt10+BREW_SHOW_OFS10,1); snprintf(m->svv[2],16,"%s°",a);   /* brewt10 = word 11 as captured */
     } else if(wg){                                                     /* grind / hot water: the weight as the hero, TIME · TARGET · SIZE|BOILER */
         snprintf(m->label,sizeof m->label,"%s",TR(k==SRK_GRIND?TX_H_DOSE:TX_H_CUP));
         fmt_fix(m->hero,sizeof m->hero,sres.yield10,1); m->unit=TR(TX_U_G);
@@ -6293,7 +6296,7 @@ static void home_model(ms_t now){
             else if(clk_now(&lt)){ fmt_hm(m->hero,sizeof m->hero,lt.tm_hour,lt.tm_min,0); m->clk=1; } else m->brand=1; }
         else { int bt=hero_v(ph<<8|40,reg[40],set,now);           /* v6.9: conditioned boiler temperature */
                fmt_t10(m->hero,sizeof m->hero,bt,1); m->gf=clampf((bt-200)/1000.f,0,1); m->gmark=clampf((set-200)/1000.f,0,1); }
-        m->unit=m->scale?TR(TX_U_G):(m->clk?(SET[S_TIMEMODE].val?"":TR(lt.tm_hour>=12?TX_PM:TX_AM)):(m->brand?"":t_unit())); fmt_t10(a,sizeof a,set,1);
+        m->unit=m->scale?TR(TX_U_G):(m->clk?(SET[S_TIMEMODE].val?"":TR(lt.tm_hour>=12?TX_PM:TX_AM)):(m->brand?"":t_unit())); fmt_t10(a,sizeof a,set+BREW_SHOW_OFS10,1);
         if(m->clk) snprintf(m->label,sizeof m->label,TR(TX_H_DATE),TR(WD_TX[lt.tm_wday%7]),lt.tm_mday,TR(TX_MO_JAN+clampi(lt.tm_mon,0,11)));
         else if(m->brand) m->label[0]=0;
         else if(m->scale) snprintf(m->label,sizeof m->label,"%s",TR(TX_H_SCALE));
@@ -9617,7 +9620,7 @@ static int st_fixture(const char*path,int brew_temp,int with_brew){
     return put_bytes(path,b,n);
 }
 /* independent vectors (computed outside the program, own CRC): stock's boot push for the fixture config */
-#define BPV_A "aa 55 06 01 1e 00 00 02 00 00 00 ac 00 3c 00 00 00 00 00 00 00 00 00 00 00 a2 03 00 00 3c 00 02 00 3c 00 00 00 dc 05 00 00 00 00 00 00 00 00 00 00 a4 01 00 00 58 02 00 00 00 00 00 00 00 00 00 00 88 89"
+#define BPV_A "aa 55 06 01 1e 00 00 02 00 00 00 ac 00 3c 00 00 00 00 00 00 00 00 00 00 00 84 03 00 00 3c 00 02 00 3c 00 00 00 dc 05 00 00 00 00 00 00 00 00 00 00 a4 01 00 00 58 02 00 00 00 00 00 00 00 00 00 00 e1 8b"
 #define BPV_B "aa 55 06 70 03 03 00 00 09 3c 00 e8 da"        /* v6.7: word 113 lo byte = 0 (stock's captured boot push); CRC computed outside the program */
 /* ... and for artifacts/config.json (870 / 185 / 1 / 3 / 400 / 360 / 650) */
 #define BPV_A_REAL "aa 55 06 01 1e 00 00 01 00 00 00 b9 00 3c 00 00 00 00 00 00 00 00 00 00 00 66 03 00 00 3c 00 03 00 3c 00 00 00 90 01 00 00 00 00 00 00 00 00 00 00 68 01 00 00 8a 02 00 00 00 00 00 00 00 00 00 00 62 3e"
@@ -9631,10 +9634,10 @@ static void st_bootpush_device(const char*cfgsrc){
     st_bp_reset(); boot_push_start(1); st_status(0x0101,T); boot_push_step(T); wq_step(T);
     st_check("artifacts/config.json: sub1 len30 on the wire = independent vector (… 66 03 … b9 00 … 62 3e), 67 bytes",bp.state==BP_A&&hexeq(last_tx,last_tx_len,BPV_A_REAL)&&txq_len==67);
     /* --- fixture --- */
-    int fxok=st_fixture(fx,930,1); snprintf(cfg_path,sizeof cfg_path,"%s",fx); settings_load();
+    int fxok=st_fixture(fx,900,1); snprintf(cfg_path,sizeof cfg_path,"%s",fx); settings_load();
     { uint16_t a[30],p[3]; boot_push_words(a,p);
-      static const uint16_t ea[30]={0,2,0,172,60,0,0,0,0,0,930,0,60,2,60,0,1500,0,0,0,0,0,420,0,600,0,0,0,0,0};
-      st_check("fixture config loaded; words 1..30 = 0,2,0,172,60,…,930,0,60,2,60,0,1500,…,420,0,600,0…; words 112..114 = 0003 0900 60 (v6.7: the breakTime byte is 0 in the boot push)",
+      static const uint16_t ea[30]={0,2,0,172,60,0,0,0,0,0,900,0,60,2,60,0,1500,0,0,0,0,0,420,0,600,0,0,0,0,0};
+      st_check("fixture config loaded; words 1..30 = 0,2,0,172,60,…,900,0,60,2,60,0,1500,…,420,0,600,0…; words 112..114 = 0003 0900 60 (v6.7: the breakTime byte is 0 in the boot push)",
                fxok&&cfg_ok&&boot_push_cfg_ok()&&!memcmp(a,ea,sizeof ea)&&p[0]==0x0003&&p[1]==0x0900&&p[2]==60); }
     /* --- the guard waits until work_sta is known --- */
     st_bp_reset(); boot_push_start(1); boot_push_step(T);
@@ -9655,8 +9658,8 @@ static void st_bootpush_device(const char*cfgsrc){
     st_ack_last(T+60); boot_push_step(T+61);
     st_check("ACK (0x86 w/ echo) -> sub112 len3 = independent vector (… 03 00 00 09 3c 00 e8 da) -> ACK -> done: OK / OK, 0 retransmits, 0 failures, 0 blocks",
              a1&&b1&&bp.state==BP_DONE&&bp.rb==BPR_OK&&bp.runs==1&&wq.n==0&&wq.n_ok==2&&wq.n_retx==0&&wq.n_fail==0&&wq.n_block==0&&txq_len==15+67+13);
-    st_check("controller mirror after ACK = config: word 11 = 930, word 4 = 172, word 2 = 2, word 14 = 2, word 17 = 1500, word 23 = 420, word 25 = 600, words 112..114 = 0003 0900 60",
-             reg[11]==930&&reg[4]==172&&reg[2]==2&&reg[14]==2&&reg[17]==1500&&reg[23]==420&&reg[25]==600&&reg[112]==0x0003&&reg[113]==0x0900&&reg[114]==60&&reg[5]==60&&reg[30]==0);
+    st_check("controller mirror after ACK = config: word 11 = 900, word 4 = 172, word 2 = 2, word 14 = 2, word 17 = 1500, word 23 = 420, word 25 = 600, words 112..114 = 0003 0900 60",
+             reg[11]==900&&reg[4]==172&&reg[2]==2&&reg[14]==2&&reg[17]==1500&&reg[23]==420&&reg[25]==600&&reg[112]==0x0003&&reg[113]==0x0900&&reg[114]==60&&reg[5]==60&&reg[30]==0);
     { ms_t t=T+70; for(int k=0;k<5000;k++){ t+=2; rx_feed(NULL,0,t); wq_step(t); boot_push_step(t); }
       st_check("the boot push is sent ONCE: 10 s later nothing new has been sent",bp.state==BP_DONE&&bp.runs==1&&txq_len==15+67+13&&wq.n==0); }
     { uint32_t c0,c1; const char*s0=bp_text(0,&c0),*s1=bp_text(1,&c1);
@@ -9695,14 +9698,14 @@ static void st_bootpush_device(const char*cfgsrc){
     boot_push_step(T); wq_step(T); blk&=hexeq(last_tx,last_tx_len,BPV_B); st_ack_last(T+25); boot_push_step(T+26);
     st_check("fixture w/ brewTemper=1200: sub1 len30 REJECTED by the frame policy (BLOK +1, 0 bytes), sub112 len3 sent and ACKed",blk&&bp.state==BP_DONE&&bp.rb==BPR_OK);
     { uint32_t c0; st_check("DIAGNOSE: BOOT-PUSH 1-30 = AFVIST / REJECTED (amber)",bp_text(0,&c0)==TR(TX_DV_BP_BLOCKED)&&c0==C_WARN); }
-    SET[S_BREWT].val=930; boot_push_resave();                                             /* the user has corrected the value with a SAVE */
+    SET[S_BREWT].val=900; boot_push_resave();                                             /* the user has corrected the value with a SAVE */
     { int rs=bp.state==BP_WAIT_A&&!bp.guard; boot_push_step(T+100); wq_step(T+100); rs&=hexeq(last_tx,last_tx_len,BPV_A); st_ack_last(T+125); boot_push_step(T+126);
       boot_push_step(T+126); wq_step(T+126); st_ack_last(T+150); boot_push_step(T+151);
       st_check("after a SAVE that brings config into spec: the push is repeated — sub1 len30 (now = the vector) + sub112 len3, both ACKed",rs&&bp.state==BP_DONE&&bp.ra==BPR_OK&&bp.rb==BPR_OK&&bp.runs==2&&wq.n_block==1);
       boot_push_resave(); st_check("a completed push (OK / OK) is NOT repeated by a later SAVE",bp.state==BP_DONE&&bp.runs==2); }
     st_fixture(fx,0,0); settings_load(); st_bp_reset(); boot_push_start(1); st_status(0x0101,T); boot_push_step(T);
     st_check("fixture without brewTemper: NO CONFIG — nothing is sent (no guessed value to the controller)",bp.state==BP_DONE&&bp.ra==BPR_NOCFG&&bp.rb==BPR_NOCFG&&wq.n==0&&txq_len==0);
-    st_fixture(fx,930,1); settings_load(); st_bp_reset(); ro_mode=1; boot_push_start(1); st_status(0x0101,T); boot_push_step(T); int ro=wq.n==0&&txq_len==0&&bp.ra==BPR_NONE; ro_mode=0;
+    st_fixture(fx,900,1); settings_load(); st_bp_reset(); ro_mode=1; boot_push_start(1); st_status(0x0101,T); boot_push_step(T); int ro=wq.n==0&&txq_len==0&&bp.ra==BPR_NONE; ro_mode=0;
     st_bp_reset(); bp_on=0; boot_push_resave(); st_status(0x0101,T); boot_push_step(T); int off=bp.state==BP_OFF&&wq.n==0&&txq_len==0; uint32_t c0; off&=(bp_text(0,&c0)==TR(TX_DV_BP_OFF));
     st_check("MERAKIPLUS_READONLY: nothing is sent; MERAKIPLUS_NOBOOTPUSH (not started): nothing is sent, DIAGNOSE shows FRA / OFF",ro&&off);
     /* --- clean up: restore the real config --- */
@@ -10666,13 +10669,13 @@ static void st_v611(void){
       st_check("the gear on HOME opens SYSTEM (no frame); v6.17: there are no invisible edge zones any more (a tap at the left / right edge does nothing)",a&&e1&&c); }
     /* ---- (6) empty-state hint + subline ---- */
     sim_reset(); sim_run(1500); home_model(sim_now);
-    { int a=!hm.hint1[0]&&hm.hint2==NULL&&!cst.active; char t[40]; fmt_t10(t,sizeof t,870,1); snprintf(b,sizeof b,TR(TX_H_SET_TO),t);
+    { int a=!hm.hint1[0]&&hm.hint2==NULL&&!cst.active; char t[40]; fmt_t10(t,sizeof t,870+BREW_SHOW_OFS10,1); snprintf(b,sizeof b,TR(TX_H_SET_TO),t);
       int s1=!strcmp(hm.sub,b)&&sub_font(&hm)==F_S;
       reg[35]=1; sim_run(400); home_model(sim_now); int e=act.ph==PH_ERROR&&strstr(hm.hint1,"E2")&&!strstr(hm.sub,"E2")&&!strcmp(hm.sub,TR(TX_ER_E2_BREW)); reg[35]=0;
       sim_link=0; sim_run(3000); home_model(sim_now); int o=act.ph==PH_OFFLINE&&!strcmp(hm.hint1,TR(TX_C_DIAGREF))&&!strcmp(hm.sub,TR(TX_H_NORESP)); sim_link=1; sim_run(400);
       reg[1]=1; sim_run(400); home_model(sim_now); int z=act.ph==PH_SLEEP&&!hm.hint1[0]&&!strcmp(hm.sub,TR(TX_H_WAKING)); reg[1]=0; sim_run(400);
       printf("       ready: (no hint) · subline '%s' (F_S %d) · error '%s' / '%s' · offline '%s' / '%s'\n",b,s1,TR(TX_ER_E2_BREW),TR(TX_C_ERRCODE),TR(TX_H_NORESP),TR(TX_C_DIAGREF));
-      st_check("HOME idle: the chart field is EMPTY when a start is possible (the icons' readiness rings say it; v6.17-v6.25: 'HOLD = START · TAP = SETTINGS'); the subline is 'BREWS AT 87.0°' in F_S",a&&s1);
+      st_check("HOME idle: the chart field is EMPTY when a start is possible (the icons' readiness rings say it; v6.17-v6.25: 'HOLD = START · TAP = SETTINGS'); the subline is 'BREWS AT 92.0°' (word 11 = 870, shown + 5.0 °C like the stock UI) in F_S",a&&s1&&!strcmp(t,use_c()?"92.0":"197.6"));
       st_check("error: the subline is plain language (no E code); the code is shown dimmed in the chart field with a reference to DIAGNOSE · offline: 'NO CONNECTION TO THE MACHINE' + DIAGNOSE reference · asleep: 'WAKING UP…'",e&&o&&z); }
     { sim_reset(); reg[33]=0x1307; sim_run(1500); home_model(sim_now); int a=cst.active;
       st_check("the hint is shown only in the empty chart (during a brew the curve is drawn as before)",a&&act.ph==PH_EXT); }
@@ -10729,8 +10732,8 @@ static void st_ready(void){
       int pr=fabsf(boiler_prog(0)-(612-RDY_BASE10)/(float)(reg[11]-BREW_RDY_BELOW10-RDY_BASE10))<0.01f&&fabsf(boiler_prog(1)-(884-RDY_BASE10)/(float)(steam_rdy10()-RDY_BASE10))<0.01f;
       printf("       heating: hero '%s' · labels '%s' '%s' '%s' · rings %.2f / %.2f\n",hm.hero,hm.alab[ACT_BREW],hm.alab[ACT_WATER],hm.alab[ACT_STEAM],boiler_prog(0),boiler_prog(1));
       st_check("HOME while heating: the clock stays the hero, the brew boiler temperature is ONE stat (BREW) and nowhere else (the icons keep their targets, dimmed); the ring = (temp - 20 °C) / (ready point - 20 °C); no hold hint",lab&&pr); }
-    fmt_t10(t1,sizeof t1,reg[11]+BREW_BOIL_OFS10,1); fmt_t10(t2,sizeof t2,reg[11],1); snprintf(b,sizeof b,TR(TX_H_HEATING_TO),t1,t2);
-    st_check("HEATING UP: the sub-line says where the boiler is heading (word 11 + 12.5 °C) and what the coffee gets ('HEATING TO 99.5° · BREWS AT 87.0°')",!strcmp(hm.sub,b));
+    fmt_t10(t1,sizeof t1,reg[11]+BREW_BOIL_OFS10,1); fmt_t10(t2,sizeof t2,reg[11]+BREW_SHOW_OFS10,1); snprintf(b,sizeof b,TR(TX_H_HEATING_TO),t1,t2);
+    st_check("HEATING UP: the sub-line says where the boiler is heading (word 11 + 12.5 °C) and the set temperature as the stock UI shows it, word 11 + 5.0 °C ('HEATING TO 99.5° · BREWS AT 92.0°')",!strcmp(hm.sub,b));
     { st_home(); sim_run(600); home_model(sim_now); struct tm lt; clk_now(&lt); char c[24]; fmt_hm(c,sizeof c,lt.tm_hour,lt.tm_min,0);
       snprintf(b,sizeof b,TR(TX_H_DATE),TR(WD_TX[lt.tm_wday]),lt.tm_mday,TR(TX_MO_JAN+lt.tm_mon));
       int rc=hm.clk&&!hm.brand&&!strcmp(hm.hero,c)&&!strcmp(hm.label,b)&&!st_has(hm.unit,"C");
@@ -12135,7 +12138,7 @@ static void st_result(void){
     st_check("after the old 8 s DONE (phase READY) HOME still shows the RESULT: chip 'DONE · 16:35', hero = the yield, 'DONE IN 28.x S · 1:2.0', the ring = yield vs. target",
              act.ph==PH_READY&&sres.vis&&hm.res&&!strcmp(hm.hero,"36.6")&&hm.unit==TR(TX_U_G)&&st_has(hm.chip,"16:35")&&st_has(hm.sub,"1:2.0")&&st_has(hm.sub,"28.")&&
              fabsf(hm.gf-clampf(366/(float)sv(S_BREWW)/1.15f,0,1))<1e-4f&&fabsf(hm.gmark-1/1.15f)<1e-4f&&!hm.pvis);
-    { float pb=p_bar(pk); snprintf(a,sizeof a,"%.1f",pb); fmt_t10(b,sizeof b,reg_seen[11]?reg[11]:sv(S_BREWT),1); char t2[24]; snprintf(t2,sizeof t2,"%s°",b);
+    { float pb=p_bar(pk); snprintf(a,sizeof a,"%.1f",pb); fmt_t10(b,sizeof b,(reg_seen[11]?reg[11]:sv(S_BREWT))+BREW_SHOW_OFS10,1); char t2[24]; snprintf(t2,sizeof t2,"%s°",b);   /* shown like the set temperature: word 11 + 5.0 °C */
       reg[51]=60; reg[52]=0; reg[39]=12; sim_run(400); home_model(sim_now);       /* the idle machine: ~0.7 bar, flow 0, cup gone */
       float live=p_bar((float)reg[51]); char lv[16]; snprintf(lv,sizeof lv,"%.1f",live);
       st_check("stats = the SHOT's (DOSE · ≈BAR · BREW TEMP): ≈BAR is the highest pressure held 2 s in the brew (not the start spike, not the live 0.7); later cup lift / live values change nothing",
@@ -12427,9 +12430,9 @@ static void st_nfc(const char*dir){
              !strcmp(wire,"4:188 11:880")&&sv(S_GRINDW)==188&&sv(S_BREWT)==880&&sv(S_BREWW)==360&&reg[4]==188&&reg[11]==880);
     st_check("NFC: the tag recipe is a layer in merakiplus's own presets file ([tag] src/d/bt/bw + the card's c.* lines); config.json is NOT written (md5 + write counter unchanged)",
              pf&&tagl.on&&tagl.base[0]==g0&&tagl.base[1]==t0&&tagl.base[2]==y0&&!strcmp(m0,m1)&&cfg_writes==cw0);
-    { SysT t; sys_text(&t); char rx[80]; snprintf(rx,sizeof rx,TR(TX_TAG_RECIPE_SET),"18.8 G","36 G","93\xC2\xB0","88.0\xC2\xB0"); 
-      st_check("NFC: the bean card opens (EXAMPLE ROASTER · recipe 18.8 G → 36 G · 93° (SET 88.0°) · IN RANGE with the dial at 12) with CLEAR | DONE and the roast date button, no toast over the card",
-               view==V_SYS&&xsel==X_TAG&&tcv.mode==CV_APPLIED&&!strcmp(t.sub,"EXAMPLE ROASTER")&&!strcmp(t.status,rx)&&!strcmp(t.hero,TR(TX_GR_OK))&&!strcmp(t.ok,TR(TX_GR_DONE))&&!strcmp(t.cancel,TR(TX_TAG_B_CLEAR))&&!toast.dur&&!tagl.card.rd&&hit_test(CX,BC_DY+17,sim_now)==T_DATE&&hit_test(CX-66,BC_BY+20,sim_now)==T_ALT&&hit_test(CX+66,BC_BY+20,sim_now)==T_SAVE); }
+    { SysT t; sys_text(&t); char rx[80]; snprintf(rx,sizeof rx,TR(TX_TAG_RECIPE),"18.8 G","36 G","93\xC2\xB0"); char bv[24]; set_fmt(S_BREWT,sv(S_BREWT),bv,sizeof bv);
+      st_check("NFC: the bean card opens (EXAMPLE ROASTER · recipe 18.8 G → 36 G · 93°, the number the BREW TEMP row then shows (93.0, word 11 = 880) · IN RANGE with the dial at 12) with CLEAR | DONE and the roast date button, no toast over the card",
+               view==V_SYS&&xsel==X_TAG&&tcv.mode==CV_APPLIED&&!strcmp(t.sub,"EXAMPLE ROASTER")&&!strcmp(t.status,rx)&&(!use_c()||!strcmp(bv,"93.0"))&&sv(S_BREWT)==880&&!strcmp(t.hero,TR(TX_GR_OK))&&!strcmp(t.ok,TR(TX_GR_DONE))&&!strcmp(t.cancel,TR(TX_TAG_B_CLEAR))&&!toast.dur&&!tagl.card.rd&&hit_test(CX,BC_DY+17,sim_now)==T_DATE&&hit_test(CX-66,BC_BY+20,sim_now)==T_ALT&&hit_test(CX+66,BC_BY+20,sim_now)==T_SAVE); }
     { uint16_t a[30],p[3]; boot_push_words(a,p); memset(&wq,0,sizeof wq); wq.sim_ack=1; act_push(ACT_GRIND); int gd=wq.n==1&&wq.q[0].w[1]==188; wq.n=0; act_push(ACT_BREW);
       int bt=0; for(int i=0;i<wq.n;i++) if(wq.q[i].sub==5&&wq.q[i].w[6]==880) bt=1; wq.n=0;
       st_check("NFC: everything that pushes uses the tag's values — the GRIND start frame (dose 188), the BREW start frame (word 11 = 880) and the boot push",gd&&bt&&a[3]==188&&a[10]==880&&a[22]==360); }
@@ -12454,10 +12457,10 @@ static void st_nfc(const char*dir){
       st_check("NFC: after a UI restart (stored [tag] layer restored, fresh helper) the FIRST tap of that tag shows the bean card (no \"rest\" = a real arrival; the controller already has the values -> no frame); a second tap shows it again; config.json untouched",
                rl&&c1&&c2&&!strcmp(m0,m1)&&cfg_writes==cw0); }
     na=nfc.n_apply;
-    /* (6) out of range: tag 85 °C -> 800 < 850 (BREW TEMP min) is SKIPPED (not clamped); dose + yield apply */
-    st_nfc_wait(0); nfc.t_pid=-100000; txq_len=0; st_csl(ln,sizeof ln,"0badc0de",150,85,40,-1,"Low Temp"); nfc_line(ln,sim_now); sim_run(800); st_nfc_wire(wire,sizeof wire);
-    { SysT t; sys_text(&t); char nx[80],f[24]; snprintf(f,sizeof f,"%s 85\xC2\xB0",TR(TX_TAG_F_TEMP)); snprintf(nx,sizeof nx,TR(TX_TAG_RANGE),f);
-      st_check("NFC: a value outside the editor's range is skipped, not clamped (85 °C -> 800 < 850): only sub4=150 and sub23=400; BREW TEMP keeps the previous value; the card says TEMP 85° · OUT OF RANGE, NOT SET (amber)",
+    /* (6) out of range: tag 84 °C -> 790 < 800 (BREW TEMP min, the stock roller starts at 85 °C) is SKIPPED (not clamped); dose + yield apply */
+    st_nfc_wait(0); nfc.t_pid=-100000; txq_len=0; st_csl(ln,sizeof ln,"0badc0de",150,84,40,-1,"Low Temp"); nfc_line(ln,sim_now); sim_run(800); st_nfc_wire(wire,sizeof wire);
+    { SysT t; sys_text(&t); char nx[80],f[24]; snprintf(f,sizeof f,"%s 84\xC2\xB0",TR(TX_TAG_F_TEMP)); snprintf(nx,sizeof nx,TR(TX_TAG_RANGE),f);
+      st_check("NFC: a value outside the editor's range is skipped, not clamped (84 °C -> 790 < 800): only sub4=150 and sub23=400; BREW TEMP keeps the previous value; the card says TEMP 84° · OUT OF RANGE, NOT SET (amber)",
                !strcmp(wire,"4:150 23:400")&&sv(S_BREWT)==880&&sv(S_GRINDW)==150&&sv(S_BREWW)==400&&!strcmp(t.note,nx)&&t.c_note==C_WARN&&tagl.base[1]==t0&&tagl.base[0]==g0); }
     /* (7) nothing usable at all -> card only (no APPLY/CLEAR), toast, no frame */
     sys_close(sim_now); tr.type=0; txq_len=0; st_csl(ln,sizeof ln,"deadbeef",310,102,100,101,"Too Much"); nfc_line(ln,sim_now); sim_run(400); st_nfc_wire(wire,sizeof wire);
@@ -12751,7 +12754,7 @@ static int selftest(const char*cfgsrc){
     st_check("REJECTED: stock's sub2 len2 with word3=1 (grind mode + start)",rej(2,(uint16_t[2]){1,1},2,0,WJ_TRIG));
     st_check("REJECTED: service words — word1=1 (sleep/drain), word0=0 (power off) WITHOUT power-off intent (v6.14: WJ_TRIG), word8=1 (self-test)",rej(1,W1(1),1,0,WJ_RANGE)&&rej(0,W1(0),1,0,WJ_TRIG)&&rej(8,W1(1),1,0,WJ_RANGE));
     st_check("REJECTED: service words — word28/29=1 (drain), word21=1; word19=1 (manual water) WITHOUT the manual-water intent (v6.22: WJ_TRIG); word20=1 (back-flush) WITHOUT the cleaning intent (issue #25: WJ_TRIG) and word20=2 even with it",rej(20,W1(1),1,0,WJ_TRIG)&&rej(20,W1(2),1,I_CLEAN,WJ_RANGE)&&rej(28,W1(1),1,0,WJ_RANGE)&&rej(29,W1(1),1,0,WJ_RANGE)&&rej(19,W1(1),1,0,WJ_TRIG)&&rej(21,W1(1),1,0,WJ_RANGE));
-    st_check("REJECTED: values out of spec — temp 1200/840, group 110, milk 710, dose 310/9",rej(11,W1(1200),1,0,WJ_RANGE)&&rej(11,W1(840),1,0,WJ_RANGE)&&rej(114,W1(110),1,0,WJ_RANGE)&&rej(25,W1(710),1,0,WJ_RANGE)&&rej(4,W1(310),1,0,WJ_RANGE)&&rej(4,W1(9),1,0,WJ_RANGE));
+    st_check("REJECTED: values out of spec — temp 1200/920/790 (the stock roller ends at 96 °C = 910 and starts at 85 °C = 800), group 110, milk 710, dose 310/9",rej(11,W1(1200),1,0,WJ_RANGE)&&rej(11,W1(920),1,0,WJ_RANGE)&&rej(11,W1(790),1,0,WJ_RANGE)&&rej(114,W1(110),1,0,WJ_RANGE)&&rej(25,W1(710),1,0,WJ_RANGE)&&rej(4,W1(310),1,0,WJ_RANGE)&&rej(4,W1(9),1,0,WJ_RANGE));
     st_check("REJECTED: values out of spec — water 250/5100, brew weight 95/1000, level 0/5, mode 0/3",rej(17,W1(250),1,0,WJ_RANGE)&&rej(17,W1(5100),1,0,WJ_RANGE)&&rej(23,W1(95),1,0,WJ_RANGE)&&rej(23,W1(1000),1,0,WJ_RANGE)&&rej(14,W1(0),1,0,WJ_RANGE)&&rej(14,W1(5),1,0,WJ_RANGE)&&rej(2,W1(0),1,0,WJ_RANGE)&&rej(2,W1(3),1,0,WJ_RANGE));
     st_check("REJECTED: word112 with pressure 5 / switch byte 2; word113 with time 4; recipe word 13 != 60",rej(112,(uint16_t[2]){0x0105,0x0605},2,0,WJ_RANGE)&&rej(112,(uint16_t[2]){0x0204,0x0605},2,0,WJ_RANGE)&&rej(113,W1(0x0405),1,0,WJ_RANGE)&&rej(13,W1(340),1,0,WJ_RANGE));
     st_check("rejected frames are counted (DIAGNOSE 'BLK') and nothing is queued",wq.n_block>nb0+30&&wq.n==0);
@@ -12839,7 +12842,7 @@ static int selftest(const char*cfgsrc){
     { int ok=1; for(int i=0;i<NSET;i++){ Setting*s=&SET[i]; if(set_oor(s)){ printf("     %s=%d outside %d..%d\n",s->key,s->val,s->lo,s->hi); ok=0; } if(!(s->flags&SF_SENSOR)&&!s->loaded){ printf("     %s missing from config\n",s->key); ok=0; } }
       st_check("all config values are loaded and within the spec limits",ok); }
     { int ok=1; view=V_DETAIL;
-      sel=S_BREWT; edit_val=960; edit_step(1,1); ok&=edit_val==960; edit_val=850; edit_step(-1,1); ok&=edit_val==850; edit_val=856; edit_step(-1,1); ok&=edit_val==850; edit_val=856; edit_step(1,1); ok&=edit_val==860;
+      sel=S_BREWT; edit_val=910; edit_step(1,1); ok&=edit_val==910; edit_val=800; edit_step(-1,1); ok&=edit_val==800; edit_val=856; edit_step(-1,1); ok&=edit_val==840; edit_val=856; edit_step(1,1); ok&=edit_val==860;
       sel=S_HOTW; edit_val=400; edit_step(1,1); ok&=edit_val==500; edit_step(1,5); ok&=edit_val==1000; edit_val=5000; edit_step(1,5); ok&=edit_val==5000; edit_val=300; edit_step(-1,5); ok&=edit_val==300;
       sel=S_GRINDW; edit_val=309; edit_step(1,1); ok&=edit_val==309; edit_val=10; edit_step(-1,1); ok&=edit_val==10; edit_val=185; edit_step(1,1); ok&=edit_val==186;
       sel=S_BREWW; edit_val=360; edit_step(1,1); ok&=edit_val==370; edit_val=990; edit_step(1,1); ok&=edit_val==990;
@@ -12915,17 +12918,27 @@ static int selftest(const char*cfgsrc){
       ok&=cfg_set_int("brewTemper",990)&&cfg_set_int("headTemper",90)&&cfg_set_int("preInfusionTime",20)&&cfg_set_int("preInfusionPressure",6)&&cfg_set_int("grindMode",0)&&cfg_set_int("language",11);
       st_check("test copy with brewTemper=990, headTemper=90, preInfusionTime=20, pressure=6, grindMode=0, language=11",ok);
       settings_load(); char vb[24];
-      st_check("a proven limit is NOT widened: brewTemper 990 is marked out of spec (850..960)",set_oor(&SET[S_BREWT])&&SET[S_BREWT].hi==960);
+      st_check("a proven limit is NOT widened: brewTemper 990 is marked out of spec (800..910)",set_oor(&SET[S_BREWT])&&SET[S_BREWT].hi==910);
       st_check("an estimated max is widened to the stock-saved value: group temp 90 (<= 100), pre-inf. time 20 (<= 60)",!set_oor(&SET[S_HEADT])&&SET[S_HEADT].hi==90&&!set_oor(&SET[S_PITIME])&&SET[S_PITIME].hi==20);
       set_fmt(S_GRINDMODE,sv(S_GRINDMODE),vb,sizeof vb); int e1=!strcmp(vb,"(0)"); set_fmt(S_LANG,sv(S_LANG),vb,sizeof vb);
       st_check("an enum outside the table is shown as a raw number — no lookup outside the name table",e1&&!strcmp(vb,"(11)")&&set_oor(&SET[S_GRINDMODE])&&set_oor(&SET[S_LANG])&&set_oor(&SET[S_PIPRESS]));
       sim_ready(9000); memset(&wq,0,sizeof wq); memset(&sav,0,sizeof sav); act.pending=ACT_NONE;
       const char*g=act_guard(ACT_BREW,9000); st_check("activity start blocked: CONFIG OUT OF SPEC",g&&g==TR(TX_G_OOR)&&act_guard(ACT_STEAM,9000)==g);
       st_check("the frame policy rejects the brew block even if the UI guard is bypassed",!act_push(ACT_BREW)&&wq_rej==WJ_RANGE&&wq.n==0);
-      view=V_DETAIL; sel=S_BREWT; edit_val=sv(S_BREWT); edit_step(-1,1); int e3=edit_val==960; edit_val=sv(S_BREWT); edit_step(1,1); e3&=edit_val==960; sel=-1; view=V_MAIN;
-      st_check("the stepper brings an out-of-spec value into the interval (990 -> 960)",e3);
+      view=V_DETAIL; sel=S_BREWT; edit_val=sv(S_BREWT); edit_step(-1,1); int e3=edit_val==910; edit_val=sv(S_BREWT); edit_step(1,1); e3&=edit_val==910; sel=-1; view=V_MAIN;
+      st_check("the stepper brings an out-of-spec value into the interval (990 -> 910)",e3);
       ok=cfg_set_int("headTemper",120); settings_load();
       st_check("an estimate above the cap is not widened: group temp 120 > 100 is out of spec",ok&&set_oor(&SET[S_HEADT])&&SET[S_HEADT].hi==80);
+      /* BREW TEMP is stored 5.0 °C below what the stock UI (and Meraki+) shows: 830 is the stock UI's 88 °C, a valid setting */
+      { char o2[400], e[24]; snprintf(o2,sizeof o2,"%s/brewt.json",dir); int k=copy_file(cfgsrc,o2); snprintf(cfg_path,sizeof cfg_path,"%s",o2);
+        k&=cfg_set_int("brewTemper",830); settings_load(); set_fmt(S_BREWT,sv(S_BREWT),vb,sizeof vb); fmt_t10(e,sizeof e,880,1);
+        sim_ready(9000); memset(&wq,0,sizeof wq); memset(&sav,0,sizeof sav); act.pending=ACT_NONE;
+        int in=k&&sv(S_BREWT)==830&&!set_oor(&SET[S_BREWT])&&!strcmp(vb,e)&&(!use_c()||!strcmp(vb,"88.0"))&&act_guard(ACT_BREW,9000)!=TR(TX_G_OOR);
+        k=cfg_set_int("brewTemper",800); settings_load(); set_fmt(S_BREWT,sv(S_BREWT),vb,sizeof vb); fmt_t10(e,sizeof e,850,1); int lo=k&&!set_oor(&SET[S_BREWT])&&!strcmp(vb,e);
+        k=cfg_set_int("brewTemper",910); settings_load(); set_fmt(S_BREWT,sv(S_BREWT),vb,sizeof vb); fmt_t10(e,sizeof e,960,1); int hi=k&&!set_oor(&SET[S_BREWT])&&!strcmp(vb,e);
+        k=cfg_set_int("brewTemper",920); settings_load(); int over=k&&set_oor(&SET[S_BREWT]);
+        k=cfg_set_int("brewTemper",790); settings_load(); int under=k&&set_oor(&SET[S_BREWT]);
+        st_check("BREW TEMP like the stock UI: config 830 is in spec, shown as 88.0° and does not block a start; 800 / 910 are the ends (shown 85.0° / 96.0°); 920 (allowed up to v6.27) and 790 are out of spec",in&&lo&&hi&&over&&under); }
       strcpy(cfg_bakdir,keepb); snprintf(cfg_path,sizeof cfg_path,"%s",cfgsrc); settings_load(); }
     /* ============================ v6.2 ============================ */
     printf("== selftest: boot slot + BOOT UI flag (mock root) ==\n");

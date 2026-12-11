@@ -190,7 +190,7 @@ The protocol is a **mirrored register file**: the display and the MCU each keep 
 
 ### 5.1 Known register words (word index = SUB)
 
-Supported by display call sites + MCU defaults + `config.json`. Values are typically in **tenths** (870 = 87.0 °C, 185 = 18.5 g).
+Supported by display call sites + MCU defaults + `config.json`. Values are typically in **tenths** (870 = 87.0 °C, 185 = 18.5 g). The brew temperature (word 11) is the one value the stock UI does not show as stored: it shows word 11 + 5.0 °C, so 870 reads 92 °C ([dev/PARITY.md](dev/PARITY.md), setting 4).
 
 | Word | Field | Default (MCU) | config.json | Source |
 |---|---|---|---|---|
@@ -199,7 +199,7 @@ Supported by display call sites + MCU defaults + `config.json`. Values are typic
 | 2 | **grind mode** | 1 | grindMode | `grinderScaleUpdate` (cmd6 sub2 len2) |
 | 4 | **grind auto_weight** (0.1 g) | 180 | autoGrindWeight=185 | MCU default `[8]=180`; "grind: mode,auto_weight" |
 | 5 | grind over_time | 60 | — | MCU default `[0xA]=60` |
-| 11 | **brew temperature** (0.1 °C) | 920 | brewTemper=870 | MCU default `[0x16]=920` |
+| 11 | **brew temperature** (0.1 °C; the stock page shows it + 5.0 °C and writes 800..910) | 920 | brewTemper=870 | MCU default `[0x16]=920` |
 | 14 | **pre-infusion pressure** (bar) | 4 | preInfusionPressure=4 | MCU default `[0x1C]=4` |
 | 17 | **brew weight** (0.1 g) | 360 | autobrewWeight=360 | MCU default `[0x22]=360` |
 | 23 | (brew-related) | 360 | — | MCU default `[0x2E]=360` |
@@ -421,7 +421,7 @@ ser.write(query(32, 80))
 ser.write(frame(0x06, 0, [1]))
 # ... wait for the cmd 0x86 ACK
 
-# Example 3: set the brew temperature to 87.0 °C (register 11 = 870)
+# Example 3: set the brew temperature (register 11 = 870, which the stock UI and Meraki+ show as 92 °C)
 ser.write(frame(0x06, 11, [870]))
 
 def parse_frames(buf):

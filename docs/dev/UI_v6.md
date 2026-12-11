@@ -174,7 +174,7 @@ WATER SHORTCUT, HIDE CLEAN GUIDE (before the cleaning cycle: CLEANING REMINDER),
 | GRIND DOSE | `autoGrindWeight` | 4 | sub4 len1 | 10..309 / 1 | 1.0–30.9 g | **PROVEN** [0xf4984] |
 | GRIND MODE | `grindMode` | 2 | sub2 len1 | 1..2 | 1 WEIGHT / 2 TIME | **PROVEN** [0x122180] |
 | BREW WEIGHT | `autobrewWeight` | 23 | sub23 len1 | 100..990 / 10 | 10–99 g | **PROVEN** [0x12be5c] |
-| BREW TEMP | `brewTemper` | 11 | sub11 len1 | 850..960 / 10 | 85.0–96.0 °C | **PROVEN** [0x12bcfc] |
+| BREW TEMP | `brewTemper` | 11 | sub11 len1 | 800..910 / 10 (up to v6.27: 850..960) | 85.0–96.0 °C = stored value + 5.0 °C, like the stock UI ([ui-guide.md](../ui-guide.md) §4.1; up to v6.27 the stored value unchanged) | **PROVEN** [0x12bcfc], [0x12c404] |
 | PRE-INFUSION | `preInfusionSwitch` | 112 high byte | sub112 len2 | 0..1 | OFF / ON | **PROVEN** [0x103858] |
 | PRE-INF. TIME | `preInfusionTime` | 113 high byte | sub113 len1 | 5..15 / 1 (ceiling 60) | 5–15 s | **ESTIMATE** (max) |
 | PRE-INF. PRESSURE | `preInfusionPressure` | 112 low byte | sub112 len2 | 3..4 / 1 | 3–4 bar | **PROVEN** (MCU 0x1E10 only knows 3 and 4) |
@@ -3541,7 +3541,6 @@ The description for users is [ui-guide.md §25](../ui-guide.md). Display only: n
 | `TX_TAG_NONE` | - | `NO TAG RECIPE` | `INGEN TAG-OPSKRIFT` |
 | `TX_TAG_HOLD` | note | `HOLD A COFFEESENSE TAG TO THE READER` | `HOLD ET COFFEESENSE-TAG TIL LÆSEREN` |
 | `TX_TAG_RECIPE` | status | `%s → %s · %s` | `%s → %s · %s` |
-| `TX_TAG_RECIPE_SET` | status | `%s → %s · %s (SET %s)` | `%s → %s · %s (SAT %s)` |
 | `TX_TAG_GRINDER` | note | `GRINDER %d` | `KVÆRN %d` |
 | `TX_TAG_NOGRIND` | note | `NO GRINDER SETTING` | `INGEN KVÆRN-INDSTILLING` |
 | `TX_TAG_RANGE` | note | `%s · OUT OF RANGE, NOT SET` | `%s · UDEN FOR OMRÅDE, IKKE SAT` |

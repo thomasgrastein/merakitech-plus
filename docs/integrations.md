@@ -717,7 +717,7 @@ when the stock UI is. Neither needs to run the other's code.
 | J2 | How does the service find the display program, and what does it do when that program is not the pinned stock build (as under Meraki+)? |
 | J3 | Does the service ever open the controller's serial link or send controller frames, or do all setting changes go through the stock display program? |
 | J4 | Does anything of Secure Link live in slot B (`/new_customer`) or depend on the boot flag? |
-| J5 | Brew temperature: Companion shows word 11 ÷ 10 + 5 °C. Is the + 5 what the stock brew page shows, or only the preset and tag convention? (Our Q-P1.) |
+| J5 | Brew temperature: Companion shows word 11 ÷ 10 + 5 °C. Is the + 5 what the stock brew page shows, or only the preset and tag convention? (Our Q-P1.) **Answered 2026-12-11 from the stock program:** the brew page shows it too; Meraki+ shows word 11 ÷ 10 + 5 °C from the release after v6.27. |
 | J6 | Word 51: is "P1" an identified electrical power reading, and of which circuit? It would settle the pressure question for both projects. |
 | J7 | Would Companion accept a record with `source: "Meraki+"`, `seq`, `clock_ok` and the delta-coded `curve`, or is a `samples[]` array preferred? |
 | J8 | Is the Home Assistant dashboard going to read MQTT? If so, are the topics and keys in §5–§6 acceptable, and what is missing? |

@@ -3,6 +3,45 @@
 All notable changes to Meraki+. Details (with evidence, frames and test figures) are in
 [docs/dev/UI_v6.md](docs/dev/UI_v6.md) under *CHANGES-v6.x*. All dates are 2026.
 
+## [Unreleased]
+**Brew temperature like the stock UI: the same number, the same range.**
+**Hardware status:** not yet verified on a machine. Read from the stock display program (builds 1.1.1-69 and 1.1.1-70);
+one owner's machine agrees (a stored 830 that the stock UI shows as 88 °C).
+### On the machine
+- Brew temp reads like the stock UI
+- Your brew temp now reads 5 higher
+- Same heat in the cup as before
+- Stock 85-89 no longer blocks starts
+- Above 96: pick a new brew temp
+
+### Brew temperature
+**BREW TEMP is now shown and limited exactly like the stock UI. Nothing changes in the cup for a value both accept.**
+Details: [docs/ui-guide.md](docs/ui-guide.md) §4.1, [docs/dev/PARITY.md](docs/dev/PARITY.md) (setting 4).
+#### Fixed
+- **The number.** The stock UI stores the brew temperature 5.0 °C below what it shows (it stores roller × 10 − 50 and
+  shows the stored value + 5.0 °C). Meraki+ showed the stored value, so the same setting read 5 °C lower than on the
+  stock UI: the stock default was *87.0°* in Meraki+ and 92 °C on stock. Meraki+ now adds the 5.0 °C wherever the set
+  temperature is shown: the BREW TEMP row and editor, *BREWS AT 92.0°* / *HEATING TO 99.5° · BREWS AT 92.0°* on HOME, and
+  BREW TEMP in the shot result. Your stored value and what the controller gets do not change — only the number does.
+  Measured temperatures (boiler, group) are unchanged.
+- **The range.** The stock roller is 85–96 °C, which is 800..910 stored. Meraki+ accepted 850..960. A stock setting of
+  85–89 °C was therefore reported as *CONFIG OUT OF SPEC* and blocked every start until it was raised (reported by an owner
+  on stock 1.1.1-70; it happens on 1.1.1-69 too). It is now accepted and shown as on stock.
+- **The top end.** 92.0–96.0 in Meraki+ up to v6.27 sent 920..960 to the controller — up to 5 °C hotter than the stock
+  brew-temperature page can set. BREW TEMP now ends at 96.0 = 910. **If you had saved 92.0 or more in an earlier version,**
+  the row is *OUT OF SPEC* after the update and starts are blocked until you open BREW TEMP and pick a value (96.0 is the
+  highest; your old 92.0 is now called 97.0 and is no longer offered).
+#### Changed
+- **CoffeeSense tags:** a tag's temperature is the number BREW TEMP shows, so the bean card says *18.8 G → 36 G · 93°*
+  without the *(SET 88.0°)* it used to add. Tags from 85 to 96 °C are applied (before: 90 to 101); a tag above 96 °C is
+  shown but its temperature is not set.
+- No frame, write band or guard changed. The frame policy's range for word 11 follows the setting (800..910).
+#### Tests
+- UI self-test **743 / 0** in English and Danish; `sim/selftest.py` 208 / 0; all 81 end-to-end scenarios pass; the
+  settings matrix scenario regenerated from the corrected `sim/fixtures/parity_spec.json`.
+- On the machine (Gen 1, 230 V, stock `1.1.1-69`, controller `V5.1.4`): BREW TEMP, HOME, the shot result and the stock
+  UI all show the same brew temperature.
+
 ## [6.27] — 2026-12-09
 **Boilers that show when they are ready, the back-flush cleaning cycle with a monthly reminder, the net weight for
 manual hot water, and a changelog on the machine.**

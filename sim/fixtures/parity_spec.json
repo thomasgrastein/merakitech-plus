@@ -121,15 +121,15 @@
           870
         ]
       },
-      "min": 850,
-      "max": 960,
+      "min": 800,
+      "max": 910,
       "step": 10,
       "default": 870,
       "tier": 1,
       "persist": "config+mcu",
       "confidence": "H",
       "handler_addr": "0x12bc5c",
-      "notes": "atoi*10 (GetCelsius hvis F-visning); roller 85..96C / 185..205F. word11 altid 0.1C. Ogsaa i sub5 len18."
+      "notes": "atoi*10 - 50 (GetCelsius - 50 with the F display); roller 85..96C / 185..205F, so word 11 = 800..910; the page shows word 11 + 50 (stock 1.1.1-69 and 1.1.1-70). word11 is always 0.1C. Also in sub5 len18. Corrected 2026-12-11: min/max were 850/960 (the - 50 was missed)."
     },
     {
       "id": "head_temp",

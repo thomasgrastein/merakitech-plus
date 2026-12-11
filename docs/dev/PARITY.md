@@ -100,7 +100,7 @@ Confidence: **H**=high (unambiguous code + live), **M**=medium (code, not live-v
 | 1 | **Grind weight** (dose) | "grinder weight" / "Dose" | page_grinder_weight, onClick [0xf4938] | `autoGrindWeight`=185 | 0.1 g (185=18.5 g) | **4** | (4,1,0) | **1.0–30.9 g (0.1)** | 180 | config+mcu | H |
 | 2 | **Brew weight** (yield) | "brew temper" page, yield roller | page_brew_temper, onClick [0x12bc5c] | `autobrewWeight`=360 | 0.1 g (360=36.0 g) | **23** | (23,1,0) | **10–99 g (1)** | 360 | config+mcu | H |
 | 3 | **Hot water weight** | "water weight" | page_water_weight, onClick [0xfbeb4] | `autoHotWaterTarget`=400 | 0.1 g (400=40.0 g) | **17** | (17,1,0) | **30–500 g (10)** | 3600 | config+mcu | H |
-| 4 | **Brew temperature** | "brew temper" / "Brew Temperature" | page_brew_temper, onClick [0x12bc5c] | `brewTemper`=870 | 0.1 °C (870=87.0 °C) | **11** | (11,1,0) | **85–96 °C (1)** [=185–205 °F] | 870 | config+mcu | H |
+| 4 | **Brew temperature** | "brew temper" / "Brew Temperature" | page_brew_temper, onClick [0x12bc5c] | `brewTemper`=870 | 0.1 °C, **stored = shown − 5.0 °C** (870 is shown as 92 °C) | **11** | (11,1,0) | **85–96 °C (1)** [=185–205 °F] as shown = **800–910** stored | 870 | config+mcu | H |
 | 5 | **Group head temp** | "Temperature of Group Head" | page_time_zone (mode 4), onClick [0xeb1ac] | `headTemper`=70 | **whole °C** (70=70 °C); MCU ×10 | **114** | (114,1,0) | **30–80 °C (10)** ¹ | 50 | config+mcu | H |
 | 6 | **Steam/milk target** | "Steam level"/milk temp | page_brew_temper (mode 2), onClick [0x12bc5c] | `AtuoSteamTarge`=650 | 0.1 °C (650=65.0 °C) | **25** | (25,1,0) | **45–70 °C (1)** [=110–160 °F] | 550 | config+mcu | H |
 | 7 | **Steam gear** | "Steam level": Gentle/Mild/Medium/Strong | page_steam_select, onClick [0xdcfe0] | `steamGears`=3 | gear 1..4 | **14** | (14,1,0) | **1–4 (1)** | 4 | config+mcu | H |
@@ -118,7 +118,7 @@ Confidence: **H**=high (unambiguous code + live), **M**=medium (code, not live-v
 
 #### 2.1.1 Value formulas from the roller index (proven in the onClick code)
 * **Grind weight** [0xf4984]: `word4 = (roller1_sel+1)*10 + roller2_sel`. roller1 = 01..30 (`lvgl_roller_create(1,30)` [0xf4c8c]), roller2 = 0..9. → 10..309 (1.0–30.9 g).
-* **Brew temp** [0x12bcfc]: `atoi(roller_str) × 10`; with °F display: `GetCelsius(F)` first. roller 85..96 °C / 185..205 °F ([0x12c370/0x12c478]).
+* **Brew temp** [0x12bcfc]: `atoi(roller_str) × 10 − 50` (the subtraction at [0x12bd28]); with °F display: `GetCelsius(F) − 50` [0x12bd88]. Roller 85..96 °C / 185..205 °F ([0x12c370/0x12c478]); onEnter picks the roller entry from word 11 + 50 ([0x12c404/0x12c434]), and the HOME, brew and preset pages add the same 50 when they show the value. So word 11 / `brewTemper` is **800..910**, and the default 870 reads 92 °C. **Corrected 2026-12-11:** this line said `atoi × 10` until v6.27 (the − 50 was missed), which made Meraki+ accept 850..960 and show the stored value unchanged. The same code is in stock 1.1.1-70, and an owner's machine agrees (config 830, stock shows 88 °C).
 * **Brew weight** [0x12be5c]: `atoi × 10`. roller 10..99 ([0x12c754]).
 * **Steam target** [0x12bf80]: `atoi × 10` (or GetCelsius). roller 45..70 °C / 110..160 °F ([0x12c9bc/0x12cab4]).
 * **Hot water weight** [0xfbf0c]: `roller_sel × 10`. `roller_step_create(30,500,10)` [0xfc194] → 30,40,…,500 g.
@@ -400,7 +400,7 @@ Cf. `WRITETEST §7` + §1 here:
 2. **Trigger words must be 0:** words 3/6/9 (start/tare), 26/27 (calibration), 30 (reboot) in every block that is not explicitly meant to trigger them. In particular **sub24 len8 (steam)** and **sub18 len14** include words 26/27/30 — set them to 0.
 3. **word30=1 → MCU reboot** (AIRCR reset). Only in page_reset. Never in normal blocks.
 4. **word26/27 ≠ 0 → calibration** (grind_k/extract_k are written to the MCU flash). Only in page_test_scale.
-5. **Extreme temperatures:** the MCU's error detector sets E1/E2/E3 (head>110 °C→E1, e-boiler>120 °C→E3, s-boiler>160 °C→E3). But cmd6 still accepts the value. merakiplus should cap to the UI limits (85–96 °C brew, 45–70 °C milk, 30–80 °C head).
+5. **Extreme temperatures:** the MCU's error detector sets E1/E2/E3 (head>110 °C→E1, e-boiler>120 °C→E3, s-boiler>160 °C→E3). But cmd6 still accepts the value. merakiplus should cap to the UI limits (85–96 °C brew as shown = word 11 800..910, 45–70 °C milk, 30–80 °C head).
 6. **Pre-infusion picker anomaly:** the rows of page_time_zone (pressure/time/break/head temp) push `nav+0x6c` on click — which `app_pages_init` registers as **the Wi-Fi page** [0xf1c40]. This is either a firmware quirk or a shared picker page. **The value formulas are nevertheless proven** from the CLICKED path (§2.1.1). The picker's number of options (max values) has therefore not been fully mapped — verify when the device is online. Implement the formula + sensible limits.
 7. **breakTime is overwritten by the MCU** with preInfusionTime (§4) — a separate breakTime has no effect in a standard brew.
 8. **brewMode vestigial**, **sleepMode/sleepModeSetting without an editor** (§0.5/0.6) — do not implement an editor as "parity" (it does not exist in the original).

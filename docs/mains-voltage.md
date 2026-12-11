@@ -6,9 +6,10 @@ The controller firmware (MEM03 5.1.4) has two modes, **120 V** and **220 V**. A 
 machine** on 120 V stops at power-on with an **E1 mains-voltage error**, and the same happens the
 other way round. The machine is **not dual-voltage**.
 
-Meraki+ has been tested on a 230 V / 50 Hz machine only. Everything below about 120 V comes from
-static analysis of the controller firmware and the stock UI, plus the vendor's published specs. It
-has not been run on a 120 V machine.
+Meraki+ is developed and hardware-verified on a 230 V / 50 Hz machine only. Everything below about
+120 V comes from static analysis of the controller firmware and the stock UI, plus the vendor's
+published specs. One owner of a 120 V machine reports that v6.26 installs, grinds, brews, steams and
+reverts (README, *Compatibility*); the details below have not been checked on a 120 V machine.
 
 ## What the controller firmware does
 

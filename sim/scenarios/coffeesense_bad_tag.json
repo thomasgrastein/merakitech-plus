@@ -1,6 +1,6 @@
 {
   "name": "coffeesense_bad_tag",
-  "description": "CoffeeSense NFC bad tags: an unreadable MIFARE Classic tag, a non-MIFARE tag and a missing key each give their own toast and push nothing; a tag value outside the editor's range (85 °C -> 800 < 850) is skipped, not clamped (only word 4 and 23 are sent, the card says so); a tag with no usable value shows the card only; a malformed line is counted and ignored; 'absent' hides the NFC section.",
+  "description": "CoffeeSense NFC bad tags: an unreadable MIFARE Classic tag, a non-MIFARE tag and a missing key each give their own toast and push nothing; a tag value outside the editor's range (84 °C -> 790 < 800) is skipped, not clamped (only word 4 and 23 are sent, the card says so); a tag with no usable value shows the card only; a malformed line is counted and ignored; 'absent' hides the NFC section.",
   "duration_s": 22,
   "ui_only": true,
   "events": [
@@ -32,7 +32,7 @@
       "t": 8,
       "target": "ui",
       "cmd": "nfc",
-      "line": "{\"ev\":\"tag\",\"kind\":\"cs\",\"uid\":\"3B9C11F0\",\"pid\":\"0badc0de\",\"cs\":{\"pw\":150,\"bt\":85,\"bw\":40,\"n1\":\"Low Temp\",\"n2\":\"Example Roaster\",\"o1\":\"Colombia\",\"o2\":\"\",\"o3\":\"\",\"f1\":\"Cocoa\",\"f2\":\"Cherry\",\"f3\":\"\",\"el\":\"1200\",\"pr\":\"3\",\"ct\":\"1\",\"rl\":\"3\",\"bgn\":\"1.1.1\"}}"
+      "line": "{\"ev\":\"tag\",\"kind\":\"cs\",\"uid\":\"3B9C11F0\",\"pid\":\"0badc0de\",\"cs\":{\"pw\":150,\"bt\":84,\"bw\":40,\"n1\":\"Low Temp\",\"n2\":\"Example Roaster\",\"o1\":\"Colombia\",\"o2\":\"\",\"o3\":\"\",\"f1\":\"Cocoa\",\"f2\":\"Cherry\",\"f3\":\"\",\"el\":\"1200\",\"pr\":\"3\",\"ct\":\"1\",\"rl\":\"3\",\"bgn\":\"1.1.1\"}}"
     },
     {
       "t": 9,
@@ -155,7 +155,7 @@
       "path": "shown.note",
       "t": 9.2,
       "window": 0.8,
-      "contains": "85°"
+      "contains": "84°"
     },
     {
       "kind": "state",

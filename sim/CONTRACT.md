@@ -75,7 +75,7 @@ Append to `$MERAKIPLUS_SIM_STATE`, one JSON object per line, per rendered frame 
 ```json
 {
   "toast": {"text":"GEMT · CONTROLLER + CONFIG","kind":"ok"},  // or null; kind: ok|err|warn ("SAVED · CONTROLLER + CONFIG")
-  "config_oor": [{"param":"brew_temp","field":"brewTemper","value":1200,"min":850,"max":960}],
+  "config_oor": [{"param":"brew_temp","field":"brewTemper","value":1200,"min":800,"max":910}],
   "config_missing": false,
   "link_up": true,               // now-last_rx < 1500 ms
   "save": {"state":"ok","param":"brew_temp","value":880},      // pending|ok|fail|null
