@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ref_client.py — protocol-level REFERENCE CLIENT for the E2E test environment.
 
-Proves mcu_sim until Fable's merakiplus SIM build lands. Implements the same
+Proves mcu_sim while no merakiplus SIM build exists. Implements the same
 SIM contract (CONTRACT.md): state JSONL per frame, fb buffer file, touch via
 evdev FIFO (tinj_hold format), ctrl socket, boot push, keep-awake (word1=0),
 poll rotation, write policy (band/trigger/range) and merakiplus v6's ACK/retransmit
@@ -19,20 +19,18 @@ import json
 import os
 import select
 import socket
-import struct
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import proto
-from proto import (REGN, FB_BYTES, W, H, crc16_modbus, build_frame, build_query,
+from proto import (REGN, FB_BYTES, W, H, build_frame, build_query,
                    build_version_response, build_power_frame, FrameParser,
-                   phase_of, s16, config_to_words, load_baseline_config,
-                   load_spec, word_bounds, pack112, pack113, unpack112,
-                   unpack113, EV_FMT, EV_SYN, EV_KEY, EV_ABS, SYN_REPORT,
+                   phase_of, s16, config_to_words,
+                   load_spec, word_bounds, pack112, pack113, EV_FMT, EV_SYN, EV_KEY, EV_ABS, SYN_REPORT,
                    BTN_TOUCH, ABS_X, ABS_Y, ABS_MT_POSITION_X,
-                   ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID, touch_raw)
+                   ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID)
 
 POLL_INTERVAL = 0.100       # stock: ~100 ms rotation
 POLL_ROTATION = [(0, 56), (33, 7), (56, 56), (33, 7)]
@@ -41,13 +39,13 @@ KEEPALIVE_INTERVAL = 30.0
 ACK_TIMEOUT = 0.150         # merakiplus v6: 150 ms, exactly one retransmit
 LINK_TIMEOUT = 1.5          # merakiplus: link_up = now-last_rx < 1500 ms
 HOLD_START_MS = 650         # merakiplus: hold-for-start on activity buttons
-# v6.14 (UI_v6 §19): the power button — same semantics as merakiplus/stock
+# the power button (docs/ui-guide.md §19) — same semantics as merakiplus/stock
 PW_HOLD_S = 1.5             # stock: 2-second switch (1.0-2.0 s); the midpoint
 PW_GAP_S = 0.080            # cmd8 → usleep(80 ms) → cmd6 sub0 len2 [0,0]
 PW_WAKE_S = 10.0            # TÆNDER… (turning on): how long to wait for word0=1
 PW_SEEN_S = 0.6             # word0=1 seen this long (w/ link) → awake
 
-# merakiplus v6 phase colours (RGB) — used for fb rendering + region assertions
+# merakiplus phase colours (RGB) — used for fb rendering + region assertions
 PHASE_RGB = {
     "OFFLINE": (90, 90, 96), "SLEEP": (70, 80, 120), "ERROR": (255, 96, 96),
     "HEAT": (255, 186, 84), "READY": (98, 222, 168), "GRIND": (174, 228, 112),
@@ -104,14 +102,14 @@ class RefClient:
         self.save_state = None    # {state: pending|ok|fail, param, value}
         self.activity_pending = None
         self.activity_seen = False
-        # v6.13: manual STOP (same state field as merakiplus's stop:{req,ok,fail})
+        # manual STOP (same state field as merakiplus's stop:{req,ok,fail})
         self.stop_req = self.stop_ok = self.stop_fail = 0
         self.stop_pending = None      # active stop request (kind)
         self.stop_last = None
         self.stop_t0 = 0.0
         self._stop_sw_followup = False  # water: sub19=[0] after the sub16 ACK
         self.view_bye = False
-        # v6.14: the power button (same state field as merakiplus's power:{...})
+        # power button (same state field as merakiplus's power:{...})
         self.pw_state = "on"          # on|turning_off|off|turning_on
         self.pw_key_down = False
         self.pw_fired = False
@@ -280,7 +278,7 @@ class RefClient:
                                    "param": (self.save_state or {}).get("param"),
                                    "value": (self.save_state or {}).get("value")}
                 if self.pw_state == "turning_off":
-                    self.pw_fail()          # v6.14: PowerOff did not get through
+                    self.pw_fail()          # PowerOff did not get through
                 elif self.stop_pending:
                     self.stop_fail += 1
                     self.stop_pending = None
@@ -297,7 +295,7 @@ class RefClient:
             self.wq = None
             if (self.pw_state == "turning_off" and self.pw_push_set
                     and sub == 0 and list(words) == [0, 0]):
-                # v6.14: PowerOff ACKed → OFF (the MCU goes into deep sleep)
+                # PowerOff ACKed → OFF (the MCU goes into deep sleep)
                 self.pw_state = "off"
                 self.pw_t_state = self.now
                 self.pw_t_on1 = 0.0
@@ -341,7 +339,7 @@ class RefClient:
             elif cmd == 0x88:
                 self.rx_ok += 1
                 if self.pw_f8 and payload == self.pw_f8[3:13]:
-                    self.pw_n["ack8"] += 1    # v6.14: the MCU's 0x88 acknowledgement
+                    self.pw_n["ack8"] += 1    # the MCU's 0x88 acknowledgement
         self.rx_bad = self.parser.crc_bad
 
     def boot_push(self):
@@ -351,7 +349,7 @@ class RefClient:
         for w, v in words.items():
             if 1 <= w <= 30:
                 mirror[w] = v
-        # word1=0 (awake) — keep-awake-fix (SESSION §10.1)
+        # word1=0 (awake)
         mirror[1] = 0
         self.uart_send(build_frame(0x06, 1, mirror[1:31]))
         self.uart_send(build_frame(0x06, 112, [words[112], words[113], words[114]]))
@@ -363,7 +361,7 @@ class RefClient:
 
     # ------------------------------------------------------------ actions
     def act_push(self, kind):
-        # STOP must never be blocked by an active phase (merakiplus v6 act_push_steam_stop)
+        # STOP must never be blocked by an active phase (merakiplus act_push_steam_stop)
         if kind == "steam_stop":
             g = lambda k, d: int(self.cfg.get(k, d))
             mt = min(700, max(450, g("AtuoSteamTarge", 650)))
@@ -373,7 +371,7 @@ class RefClient:
                 self.toast_set("STOP: DAMP", "ok")
             return ok
         if kind in ("grind_stop", "brew_stop", "water_stop"):
-            # v6.13 (UI_v6 §18): stop frames = zeros only, no intent,
+            # stop frames (docs/ui-guide.md §18) = zeros only, no intent,
             # same write-queue/ACK policy as everything else. Water: sub16=[0]
             # (+ sub19=[0] if word19≠0 — never half a water stop).
             if kind == "grind_stop":
@@ -408,7 +406,7 @@ class RefClient:
         if kind == "grind":
             ok = self.wq_push(3, [1, g("autoGrindWeight", 185), 60, 1], intent=(3, 6))
         elif kind == "brew":
-            # sync only if the mirror differs from config (as merakiplus v6 act_push)
+            # sync only if the mirror differs from config (as merakiplus act_push)
             if self.reg_seen[23] and self.regs[23] != g("autobrewWeight", 360):
                 if not self.wq_push(23, [g("autobrewWeight", 360)]):
                     return False
@@ -439,7 +437,7 @@ class RefClient:
         return ok
 
     def _stop_running(self, kind):
-        """v6.13: same bits as merakiplus's stop_running() (the confirmation guard)."""
+        """Same bits as merakiplus's stop_running() (the confirmation guard)."""
         ws = self.regs[33]
         if kind == "grind_stop":
             return bool(ws & 0x0040)
@@ -449,8 +447,8 @@ class RefClient:
             return (ws & 0x000A) == 0x000A
         return False
 
-    # ------------------------------------------------------------ v6.14: power on/off
-    # Same semantics as merakiplus v6.14 / stock (UI_v6 §19.1): HOLD 1.5 s →
+    # ------------------------------------------------------------ power on/off
+    # Same semantics as merakiplus / stock (docs/ui-guide.md §19.1): HOLD 1.5 s →
     # cmd8 (alarm 0/0/0) → ≥80 ms → cmd6 sub0 len2 [0,0] → ACK → OFF.
     # Blocked during brew/steam/grind (stock NEVER stops an activity on
     # power-off; hot water does not block). Keep-awake pauses while off.
@@ -576,7 +574,7 @@ class RefClient:
         self.save_state = {"state": "pending", "param": pid, "value": value}
         wr = prm.get("write") or {}
         # hotwater_mode: parity_spec's write block (sub9 len11) is a START block,
-        # not a settings write — merakiplus v6 persists config ONLY (M_NONE,
+        # not a settings write — merakiplus persists config ONLY (M_NONE,
         # "MERAKIPLUS STARTER KUN AUTO" / "STARTS AUTO ONLY"). Hence treated as config-only.
         config_only_override = {"hotwater_mode"}
         if wr.get("sub") is None or not prm.get("words") or pid in config_only_override:
@@ -731,7 +729,7 @@ class RefClient:
     def render(self):
         t_start = time.monotonic()
         ph = phase_of(self.regs, self.link_up())
-        page = "off" if self.pw_state != "on" else self.page   # v6.14: power-off page
+        page = "off" if self.pw_state != "on" else self.page   # power-off page
         key = (ph, page)
         if not hasattr(self, "_base_cache"):
             self._base_cache = {}
@@ -781,9 +779,8 @@ class RefClient:
         if not self.state_f:
             return
         ph = phase_of(self.regs, self.link_up())
-        # v6.6: now also mirrors the trigger/flag/wand words (3/6/9/16/19/22/24/
-        # 44/46) that merakiplus exports — so the scenarios' word checks measure
-        # real values instead of the runner's missing-key=0 (additive).
+        # Mirrors the trigger/flag/wand words (3/6/9/16/19/22/24/44/46) that merakiplus
+        # exports, so the scenarios' word checks measure real values, not missing-key=0.
         shown = [0, 1, 3, 4, 6, 9, 11, 14, 16, 17, 19, 22, 23, 24, 25, 33,
                  34, 35, 36, 38, 39, 40, 42, 44, 46, 47, 48, 50, 51, 52, 58,
                  112, 113, 114]
@@ -826,7 +823,7 @@ class RefClient:
         if cmd == "action":
             return {"ok": self.act_push(req.get("name", ""))}
         if cmd == "key":
-            # v6.14: the power button (same hook as merakiplus's SIM build):
+            # the power button (same hook as merakiplus's SIM build):
             # {"cmd":"key","value":1|0[,"code":116]}
             v = int(req.get("value", -1))
             if v not in (0, 1):
@@ -872,10 +869,9 @@ class RefClient:
             self.emit_state()
             return {"ok": True}
         if cmd == "layout":
-            # v6.5-scenarios: same hook shape as merakiplus's SIM build (CONTRACT
-            # ADDENDUM v6.4 B), but with the REFERENCE layout (BUTTONS above) —
-            # not merakiplus's real geometry. Used by the scenarios' touch
-            # events with a "layout" name instead of synthetic coordinates.
+            # Same hook shape as merakiplus's SIM build (CONTRACT.md), but with the
+            # REFERENCE layout (BUTTONS above), not merakiplus's real geometry. Used by
+            # the scenarios' touch events with a "layout" name instead of coordinates.
             targets = [{"name": n, "x": bx, "y": by, "r": br}
                        for n, (bx, by, br) in BUTTONS.items()]
             bx, by, br = SETTINGS_BTN
@@ -971,14 +967,14 @@ class RefClient:
                     self.next_ext = self.now + EXT_INTERVAL
                     self.frame_query(112, 3)
             if self.boot_pushed and self.now >= self.next_awake \
-                    and self.pw_state == "on":    # v6.14: keep-awake paused in deep sleep
+                    and self.pw_state == "on":    # keep-awake paused in deep sleep
                 if self.wq is None:
-                    self.wq_push(1, [0])          # keep-awake word1=0 (v6-fix)
+                    self.wq_push(1, [0])          # keep-awake word1=0
                     self.next_awake = self.now + KEEPALIVE_INTERVAL
                 else:
                     self.next_awake = self.now + 0.5   # retry soon (≤30 s gap)
             self.wq_step()
-            self.pw_step()                        # v6.14: the power button
+            self.pw_step()                        # the power button
             self.inp_read()
             if self._hold_up_at and self.now >= self._hold_up_at:
                 self._hold_up_at = None
@@ -999,8 +995,8 @@ class RefClient:
                     self.toast_set(f"FÆRDIG: {self.activity_pending.upper()}", "ok")
                     self.activity_pending = None
                     self.activity_seen = False
-            # v6.13: stop confirmation (merakiplus stop_step): only once the MCU has
-            # cleared the bits — an ACK alone does not count. 5 s without clear = fail.
+            # Stop confirmation (merakiplus stop_step): only once the MCU has cleared
+            # the bits; an ACK alone does not count. 5 s without clear = fail.
             if self.stop_pending:
                 if not self._stop_running(self.stop_pending):
                     self.stop_ok += 1

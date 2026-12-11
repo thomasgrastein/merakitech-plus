@@ -295,7 +295,6 @@ def t_fixtures():
             check(f"decode accepts a {f.split('.')[0]} dump", json.loads(r.stdout.decode()) == want, r.stdout.decode())
         r = run([FAKE, "decode", root.d / "nope"], root.env())
         check("decode: an unreadable file -> exit 2, no event", r.returncode == 2 and not r.stdout)
-        # no key at all: a CoffeeSense tag is reported as nokey
         (root.d / "customer/demo_v9").unlink()
         r = run([FAKE, "decode", FIX / "example.mct"], root.env())
         check("decode without any key source -> err nokey", json.loads(r.stdout.decode()).get("err") == "nokey", r.stdout.decode())

@@ -327,7 +327,7 @@ def run(work, arm):
           notes("### On the machine\n- A\n### On the machine\n- B\n").startswith("ERR more than one") and
           notes("### On the machine\n- A\n- B\n- C\n- D\n### Added\n- x\n") == "A\nB\nC\nD\n")
     blocks = re.findall(r"^## Unreleased[^\n]*\n(.*?)(?=^## )", (ROOT / "CHANGELOG.md").read_text(), re.M | re.S)
-    if len(blocks) >= 2:                               # today's CHANGELOG: the release PR must merge them into one subsection
+    if len(blocks) >= 2:                               # several Unreleased blocks: the release PR must merge them into one subsection
         check(f"the {len(blocks)} current Unreleased blocks moved as-is into one release section -> refused (the release PR writes "
               "one shared subsection of <= 12 lines)", notes("".join(blocks)).startswith("ERR more than one"), notes("".join(blocks)))
     r = subprocess.run([sys.executable, str(ROOT / "tools/release_notes.py"), "6.25", "--device"], capture_output=True, text=True)

@@ -5,7 +5,7 @@
     python3 tools/gen_changelog_h.py --check    # exit 1 when the committed header differs (tests/hygiene.py)
 
 The display's SYSTEM › UPDATES › CHANGELOG page lists, newest first, the "### On the machine" bullets of every released
-version that has them (from 6.26), so each build carries its own notes and those of every release before it. Only
+version that has them, so each build carries its own notes and those of every release before it. Only
 released sections count ("## [X.Y] — YYYY-MM-DD"); Unreleased blocks are left out. The bullets are validated by
 tools/release_notes.py (the same rules as notes.txt) and upper-cased like the updater's notes (the UI fonts).
 Standard library only.

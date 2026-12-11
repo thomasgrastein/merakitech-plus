@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""End-to-end tests of tools/merakiplus.py (install / re-install / revert / dry-run / migration of
-a pre-rename install; phase 1a hardening: sync-before-rename, SHA-256, health check, vendor-update
-detection, leftovers, free space; phase 1b: release directories + launcher, migration of a v6.20 layout,
-exec-reload, deferral while busy, switcher refresh, installer power-cut replay) against
-tests/mock_device.py. No hardware, no network beyond 127.0.0.1. The launcher's decisions come from its
-host build (build/merakiplus_boot_host, made by ./build.sh host).
+"""End-to-end tests of tools/merakiplus.py (install / re-install / revert / dry-run, migration of a
+pre-rename install, sync-before-rename, SHA-256, health check, vendor-update detection, leftovers, free
+space, release directories + launcher, exec-reload, deferral while busy, switcher refresh, installer
+power-cut replay) against tests/mock_device.py. No hardware, no network beyond 127.0.0.1. The launcher's
+decisions come from its host build (build/merakiplus_boot_host, made by ./build.sh host).
 
     python3 tests/test_installer.py
 """
@@ -24,7 +23,7 @@ import mock_device as md         # noqa: E402
 import sigtest                   # noqa: E402
 
 # hermetic: the installer looks for the release's signed manifest on GitHub; here it finds none unless a test
-# passes a --bin-dir that holds one (signed with a throwaway TEST key, see the "phase 2" scenario)
+# passes a --bin-dir that holds one (signed with a throwaway TEST key, see the signed-release scenario)
 mp.RELEASE_DL = "file:///nonexistent-merakiplus-test/{tag}/{name}"
 
 FAILS = []
@@ -56,7 +55,7 @@ def tree_digest(root):
 
 def run(srv, root, *args, unsigned=True):
     """unsigned=True: installs pass --allow-unsigned (the repo's bin/ has no signed manifest here; the signed-by-default
-    behaviour itself is tested in the "phase 2" scenario with unsigned=False)."""
+    behaviour itself is tested in the signed-release scenario with unsigned=False)."""
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         rc = mp.main([args[0], "--ip", "127.0.0.1", "--port", str(srv.port), "--test-prefix", str(root),
@@ -465,13 +464,13 @@ def not_a_display(srv, root):
     check("unrecognised device: install refuses (exit 1)", rc == 1 and "does not look like" in out)
     check("unrecognised device: nothing changed", tree_digest(root) == before)
 
-# ============================================================ phase 1b (launcher, release directories)
+# ============================================================ launcher, release directories
 FAKE620 = b"\x7fELF FAKE MERAKI+ UI " + b"@(#)merakiplus V6.20 meraki-plus display-ui\n" * 40
 
 
 def make_v620(root, gesture=True):
-    """The layout a v6.20 install with --persist [--gesture] left behind: the UI itself is /new_customer/demo_v9 (running,
-    slot-B boot, flag set), a staged copy, the sound helper + WAVs next to it, backups, bookkeeping, an old switcher."""
+    """The layout a pre-launcher install (--persist [--gesture]) leaves behind: the UI itself is /new_customer/demo_v9
+    (running, slot-B boot, flag set), a staged copy, the sound helper + WAVs next to it, backups, bookkeeping, an old switcher."""
     import shutil
     ours = root / mp.OURDIR.lstrip("/")
     (ours / "boot").mkdir(parents=True)
@@ -664,7 +663,7 @@ def no_activate(srv, root):
 
 
 def signed_install(srv, root):
-    """OTA phase 2: the installer verifies the release's signed manifest on the computer before touching the display."""
+    """The installer verifies the release's signed manifest on the computer before touching the display."""
     import shutil
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="merakiplus-sig-"))
     key, other = sigtest.TestKey(tmp, "test"), sigtest.TestKey(tmp, "other")

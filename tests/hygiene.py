@@ -11,7 +11,7 @@
   * the pre-rename identifier (tools/merakiplus.py LEGACY_ID) appears nowhere — not in file names,
     text or binaries — except inside the "legacy-compat" block of tools/merakiplus.py
   * bin/merakiplus_snd NEEDs libpthread.so.0 and its source dlopen()s libpthread.so.0 RTLD_GLOBAL before libmi_common.so
-    (v6.18.1: the display's libmi_common.so uses sem_post & co. without NEEDing libpthread — docs/audio.md §3)
+    (the display's libmi_common.so uses sem_post & co. without NEEDing libpthread — docs/audio.md §3)
   * no quoted ARM instructions (disassembly listings or fragments) in Markdown/text docs: stock firmware behaviour is
     described in prose or pseudocode with flash/RAM addresses only
   * every trust anchor (tools/sign_release.py TRUST_ANCHORS) is owned by the repository owner in .github/CODEOWNERS
@@ -94,7 +94,7 @@ for p in (ROOT / "bin").iterdir():
 for name, h in merakiplus.BIN_MD5.items():
     if sums.get(name) != h:
         fail(f"tools/merakiplus.py BIN_MD5[{name}] != bin/MD5SUMS")
-# OTA phase 1a: the installer pins SHA-256 for exactly the files it pins md5 for, and both match the files
+# the installer pins SHA-256 for exactly the files it pins md5 for, and both match the files
 for tab, ref, sub in ((merakiplus.BIN_SHA256, merakiplus.BIN_MD5, "bin"), (merakiplus.AUDIO_SHA256, merakiplus.AUDIO_MD5, "audio")):
     if set(tab) != set(ref):
         fail(f"tools/merakiplus.py SHA-256 table for {sub}/ lists {sorted(tab)}, md5 table {sorted(ref)}")
@@ -104,7 +104,7 @@ for tab, ref, sub in ((merakiplus.BIN_SHA256, merakiplus.BIN_MD5, "bin"), (merak
         if got != h:
             fail(f"tools/merakiplus.py SHA-256 of {sub}/{name} is {h}, the file has {got}")
 
-# 1b. v6.18: audio/ = exactly AUDIO_MD5 (our own sounds); no other audio/video file anywhere in the repository
+# 1b. audio/ = exactly AUDIO_MD5 (our own sounds); no other audio/video file anywhere in the repository
 adir = ROOT / "audio"
 have = {p.name for p in adir.iterdir()} if adir.is_dir() else set()
 if have != set(merakiplus.AUDIO_MD5):
@@ -188,7 +188,7 @@ for p in files:
     if n:
         fail(f"{rel}: {n} occurrence(s) of the pre-rename identifier outside the legacy-compat block")
 
-# 6. sound helper: libpthread must be in the global scope before libmi_common.so is loaded (v6.18.1, docs/audio.md §3)
+# 6. sound helper: libpthread must be in the global scope before libmi_common.so is loaded (docs/audio.md §3)
 def elf32_needed(d):
     import struct
     shoff, = struct.unpack_from("<I", d, 32)
@@ -293,7 +293,7 @@ _dep = ROOT / ".github" / "dependabot.yml"
 if not _dep.is_file() or "package-ecosystem: github-actions" not in _dep.read_text():
     fail(".github/dependabot.yml must keep the pinned GitHub Actions up to date (package-ecosystem: github-actions)")
 
-# 11. release notes on the machine (OTA phase 3): every Unreleased block and every release after 6.25 has a valid
+# 11. release notes on the machine: every Unreleased block and every release after 6.25 has a valid
 #     "### On the machine" subsection (1..12 bullets, <= 36 ASCII characters) — release.yml publishes it as notes.txt;
 #     the UI carries every released one in src/merakiplus_changelog.h (SYSTEM > UPDATES > CHANGELOG)
 import release_notes as _rn  # noqa: E402

@@ -42,14 +42,14 @@ import merakiplus as mp  # noqa: E402
 DEFAULT_KEY = pathlib.Path.home() / ".merakiplus" / "signing_ed25519.pem"
 ZIG_VERSION = "0.17.1"
 # release directory (switches atomically, docs/ota-plan.md §5.2): name inside rel/<x>/ <- release asset, mode
-# (phase 3: + merakiplus_upd, the on-device updater, so every release carries the updater that can replace it;
-#  CoffeeSense NFC: + merakiplus_nfc, the read-only tag reader the UI starts from its release directory)
+# (merakiplus_upd: the on-device updater, so every release carries the updater that can replace it;
+#  merakiplus_nfc: the read-only tag reader the UI starts from its release directory)
 RELEASE_FILES = [("demo_v9", "merakiplus", "755"), ("merakiplus_snd", "merakiplus_snd", "755"),
                  ("merakiplus_upd", "merakiplus_upd", "755"), ("merakiplus_nfc", "merakiplus_nfc", "755")] + [("audio/" + n, n, "644") for n in sorted(mp.AUDIO_MD5)]
 # fixed-path platform components (updated separately, §5.6): component <- release asset
 PLATFORM_FILES = [("grab_shim.so", "grab_shim.so"), ("launcher", "merakiplus_boot"), ("switcher", "switcher")]
 SUMS = ("MD5SUMS", "SHA256SUMS")
-# the display's ultrashort release notes (OTA phase 3; CHANGELOG "### On the machine"): required after 6.25
+# the display's ultrashort release notes (CHANGELOG "### On the machine"): required after 6.25
 NOTES, NOTES_FROM = "notes.txt", (6, 25)
 # the third-party notices (BearSSL, Zig std, musl — MIT), published with the binaries: equal to the file at the commit
 NOTICES = "THIRD-PARTY-NOTICES"

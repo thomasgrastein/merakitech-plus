@@ -18,7 +18,7 @@ Python stdlib only. No device contact. Usage:
   python3 sim/run_e2e.py --all
   python3 sim/run_e2e.py --scenario brew --ui-bin /path/to/merakiplus_v6_sim
   python3 sim/run_e2e.py --all --no-ui-profile   # raw — the scenarios assert merakiplus's
-                                                 # guarded behaviour (v6.5-scenarios)
+                                                 # guarded behaviour
   python3 sim/run_e2e.py --all --ref-client      # reference oracle with REF profile
 """
 import argparse
@@ -33,10 +33,8 @@ from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import proto
 import png
-from proto import (W, H, FB_BYTES, REGN, s16, touch_stream, load_baseline_config,
-                   load_spec, pack112, pack113)
+from proto import W, H, FB_BYTES, s16, touch_stream, load_baseline_config
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -48,11 +46,10 @@ SIM_BUILD_CANDIDATES = [ROOT / "build" / "merakiplus_sim",
                         ROOT / "bin" / ("merakiplus_sim-%s-%s" % ({"darwin": "macos"}.get(sys.platform, sys.platform),
                                                               {"aarch64": "arm64", "amd64": "x86_64"}.get(
                                                                   os.uname().machine.lower(), os.uname().machine.lower())))]
-# v6.4 (CONTRACT.md "ADDENDUM v6.4"): UI profile = overrides between the reference client's
-# synthetic layout/behaviour and the real merakiplus. Disabled with --no-ui-profile.
-# v6.5-scenarios (RECONCILE.md): the scenarios now assert merakiplus's guarded behaviour
-# DIRECTLY. The UI profile is therefore EMPTY (the mechanism is backward compatible), and the
-# reference client gets its own REF profile with the inverse overrides (the oracle behaviour).
+# UI profile = overrides between the reference client's synthetic layout/behaviour and the
+# real merakiplus (CONTRACT.md "ADDENDUM v6.4"). Disabled with --no-ui-profile. The default UI
+# profile is EMPTY: the scenarios assert merakiplus's guarded behaviour directly. The reference
+# client gets its own REF profile with the inverse overrides (the oracle behaviour).
 # The historical v6.4 profile can still be given explicitly with --ui-profile.
 UI_PROFILE_DEFAULT = HERE / "sim_ui_profile-ui.json"
 REF_PROFILE_DEFAULT = HERE / "sim_ui_profile-ref.json"
@@ -109,7 +106,6 @@ def apply_ui_profile(scen, profile):
                             "replace": repl, "n": len(idx), "why": why})
     return out, applied, errors
 
-# circle check ported from workspace/check_circle.py (same criteria)
 CX = CY = 240.0
 R_PHYS, R_SAFE = 240.0, 234.0
 
@@ -163,7 +159,7 @@ def circle_check(raw):
 
 
 # Serve replays run this many seconds ahead of the UI clock (scenario key replay.lead_s).
-# 0.2 s is the centre of the measured passing band (0.1-0.3 s) of all replay scenarios;
+# 0.2 s is the centre of the measured passing band (0.1-0.3 s) for replay scenarios;
 # E2E_REPLAY_LEAD_S overrides it for experiments.
 # Clock alignment (align_clocks): all scenario times are relative to the UI clock's t_ms=0,
 # with these nominal offsets (medians measured on an idle 10-core machine with --parallel 4; the
@@ -216,7 +212,7 @@ class ScenarioRun:
                  ui_lang=None, ui_profile=None):
         self.ui_lang = ui_lang
         self.profile_applied, self.profile_errors = [], []
-        if ui_profile:                      # v6.5-scenarios: also the REF profile (reference client)
+        if ui_profile:                      # also the REF profile (reference client)
             scen, self.profile_applied, self.profile_errors = \
                 apply_ui_profile(scen, ui_profile)
         self.scen = scen
@@ -248,8 +244,8 @@ class ScenarioRun:
         self.t0 = None
         self.ui_origin = None      # monotonic time of the UI clock's t_ms=0
         self.clock = {}            # measured clock offsets (see align_clocks)
-        # AF_UNIX paths must be ≤104 bytes (macOS) — the scratch path is too long,
-        # so ctrl sockets are placed in a short /tmp directory per run.
+        # AF_UNIX paths must be ≤104 bytes (macOS): the scratch path is too long,
+        # so ctrl sockets go in a short /tmp directory per run.
         import tempfile
         self.sock_dir = Path(tempfile.mkdtemp(prefix=f"merakiplus_e2e_{os.getpid()}_",
                                               dir="/tmp"))
@@ -279,11 +275,11 @@ class ScenarioRun:
         (sb / "proc" / "meminfo").write_text("MemTotal: 128000 kB\nMemFree: 41000 kB\n")
         (sb / "proc" / "version").write_text("Linux version 4.9.84 (mock) #1 SMP\n")
         (sb / "sys" / "class" / "pwm" / "pwmchip0" / "pwm2" / "duty_cycle").write_text("37\n")
-        # v6.3/v6.4: merakiplus's UI language lives in its own file; in the sandbox (no file = English)
+        # merakiplus's UI language lives in its own file (no file = English)
         self.lang_path = sb / "new_customer" / "merakiplus" / "lang"
         if self.ui_lang:
             self.lang_path.write_text(self.ui_lang)
-        # v6.18 (additive): files a scenario wants in the sandbox before the UI starts, e.g.
+        # Files a scenario wants in the sandbox before the UI starts, e.g.
         # {"new_customer/merakiplus/sound": "sound=off\n", "proc/uptime": "21.5 3.0\n"}. Paths stay inside the sandbox.
         for rel, text in (self.scen.get("sandbox_files") or {}).items():
             dst = (sb / rel).resolve()
@@ -334,7 +330,7 @@ class ScenarioRun:
         self.pty_path = pf.read_text().strip()
         self.sim_ctrl = Ctrl(self.sim_ctrl_path)
         # the sim writes pty_path before it binds the ctrl socket: on a cold, busy runner the
-        # first ping could hit a socket that does not exist yet (v6.16 full-E2E: 4 runner errors)
+        # first ping could hit a socket that does not exist yet (seen as 4 runner errors in one full run)
         for _ in range(100):
             try:
                 self.sim_ctrl.call({"cmd": "ping"})
@@ -345,7 +341,7 @@ class ScenarioRun:
                 time.sleep(0.05)
         else:
             self.sim_ctrl.call({"cmd": "ping"})
-        # v6.18 (additive): sim events applied BEFORE the UI starts (e.g. cold boilers for the audio scenarios)
+        # sim events applied BEFORE the UI starts (e.g. cold boilers for the audio scenarios)
         for ev in simcfg.get("init_events") or []:
             self.sim_ctrl.call({"cmd": "inject", "event": ev})
 
@@ -363,17 +359,15 @@ class ScenarioRun:
             "MERAKIPLUS_SIM_CTRL": str(self.ui_ctrl_path),
             "MERAKIPLUS_CONFIG": str(self.cfg_path),
             "MERAKIPLUS_BAKDIR": str(self.sandbox / "customer" / "bak"),
+            # UI language file ("en"/"da"); missing file = fallback EN
             "MERAKIPLUS_LANGFILE": str(self.lang_path),
-            # v6.3+: UI language file ("en"/"da") outside the /new_customer default;
-            # missing file = fallback EN (unchanged behaviour for older builds)
-            "MERAKIPLUS_LANGFILE": str(self.sandbox / "new_customer" / "merakiplus" / "lang"),
             "MERAKIPLUS_NOGRAB": "1",
             "MERAKIPLUS_NOBL": "1",
             "MERAKIPLUS_SWITCH_DRY": "1",
         })
-        # v6.16 (additive): a scenario may set extra UI environment variables, e.g.
-        # MERAKIPLUS_SIM_CLOCK (the UI's UTC wall clock). Not used by older scenarios.
-        # (additive, OTA phase 3) "{sim}" in a value = this directory (e.g. a helper under sim/fixtures/)
+        # A scenario may set extra UI environment variables, e.g. MERAKIPLUS_SIM_CLOCK
+        # (the UI's UTC wall clock). "{sim}" in a value expands to this directory
+        # (e.g. a helper under sim/fixtures/).
         env.update({str(k): str(v).replace("{sim}", str(HERE)) for k, v in (self.scen.get("ui_env") or {}).items()})
         if self.ui_bin:
             self.client_kind = "sim-build"
@@ -433,7 +427,7 @@ class ScenarioRun:
         elif target == "ui":
             req = {k: v for k, v in ev.items() if k not in ("t", "target")}
             if req.get("cmd") == "touch" and "layout" in req:
-                # v6.5-scenarios: the tap target is looked up in the client's layout hook
+                # The tap target is looked up in the client's layout hook
                 # (CONTRACT ADDENDUM v6.4 B) instead of synthetic coordinates.
                 # The SIM build returns merakiplus's real geometry; the reference
                 # client returns its own reference layout.
@@ -547,7 +541,8 @@ class ScenarioRun:
             return
         idx = len(self.snapshots)
         binp = self.snaps_dir / f"{idx:02d}_{label}.bin"
-        binp.write_bytes(raw)
+        if not label.startswith("auto"):       # auto snapshots keep only the PNG (finish)
+            binp.write_bytes(raw)
         self.snapshots.append({"t": round(time.monotonic() - self.t0, 2),
                                "label": label, "bin": str(binp), "raw": raw})
 
@@ -725,8 +720,8 @@ class ScenarioRun:
             self.add(f"work_sta={val:#x} seen in [{ex.get('t0', 0)},{ex.get('t1', 1e9)}]",
                      ok, f"seen={sorted({hex(int(s.get('work_sta', 0)) & ~mask) for s in sts})}")
         elif kind == "stop_ok":
-            # v6.13: state.stop.ok (merakiplus + reference client) — stop confirmation
-            # once the MCU has cleared the activity's bits (not just ACK).
+            # state.stop.ok (merakiplus + reference client): stop confirmation once the
+            # MCU has cleared the activity's bits (not just ACK).
             sts = self.states_in(ex.get("t0", 0), ex.get("t1", 1e9))
             oks = [int((s.get("stop") or {}).get("ok", 0)) for s in sts]
             fails = [int((s.get("stop") or {}).get("fail", 0)) for s in sts]
@@ -736,7 +731,7 @@ class ScenarioRun:
             self.add(f"stop.ok≥{ex.get('min', 1)} in [{ex.get('t0', 0)},{ex.get('t1', 1e9)}]",
                      ok, f"ok={max(oks) if oks else '-'} fail={max(fails) if fails else '-'}")
         elif kind == "power":
-            # v6.14: state.power.state (on|turning_off|off|turning_on)
+            # state.power.state (on|turning_off|off|turning_on)
             sts = self.states_in(ex["t"] - win, ex["t"] + win)
             ok = any((s.get("power") or {}).get("state") == ex["value"] for s in sts)
             self.add(f"power={ex['value']}@{ex['t']}", ok,
@@ -750,14 +745,14 @@ class ScenarioRun:
             self.add(f"power_hold={ex['value']}[{ex['t0']},{ex['t1']}]", ok,
                      f"ratio={ratio:.2f} n={len(sts)}")
         elif kind == "power_counter":
-            # v6.14: state.power counter (offs/ons/blocked/fails/ack8/auto_on/…)
+            # state.power counter (offs/ons/blocked/fails/ack8/auto_on/…)
             sts = self.states_in(ex.get("t0", 0), ex.get("t1", 1e9))
             vals = [int((s.get("power") or {}).get(ex["field"], 0)) for s in sts]
             ok = bool(vals) and max(vals) >= ex.get("min", 1)
             self.add(f"power.{ex['field']}≥{ex.get('min', 1)}", ok,
                      f"max={max(vals) if vals else '-'}")
         elif kind == "chart":
-            # v6.15: state.chart.<field> (merakiplus SIM build: the HOME graph — buf, resets, reanchors,
+            # state.chart.<field> (merakiplus SIM build: the HOME graph — buf, resets, reanchors,
             # w_max, w_top, top, mode …) in [t0,t1]. "all" (default): every sample with the field
             # must be within [min,max]; "any": at least one. The reference client has no chart
             # (the REF profile replaces these 1:1).
@@ -773,9 +768,9 @@ class ScenarioRun:
                      ok, f"n={len(vals)} min={min(vals) if vals else '-'} "
                      f"max={max(vals) if vals else '-'}")
         elif kind == "state":
-            # v6.16 (additive): a generic state field by dotted path (e.g. "clock.shown",
-            # "sched.armed"). Window: [t-window, t+window] or [t0, t1]. Tests: "equals",
-            # "contains" (substring), "min"/"max". mode "any" (default) / "all".
+            # A generic state field by dotted path (e.g. "clock.shown", "sched.armed").
+            # Window: [t-window, t+window] or [t0, t1]. Tests: "equals", "contains"
+            # (substring), "min"/"max". mode "any" (default) / "all".
             if "t0" in ex:
                 sts = self.states_in(ex["t0"], ex["t1"])
                 where = f"[{ex['t0']},{ex['t1']}]"
@@ -971,7 +966,7 @@ class ScenarioRun:
         live = [e for e in log if e.get("source", "live") == "live"]
         t0, t1 = ex.get("t0", 0), ex.get("t1", 1e9)
         if a == "boot_push":
-            bt0 = ex.get("t0", 0)     # v6.14: t0 = only pushes after this time (re-push)
+            bt0 = ex.get("t0", 0)     # t0 = only pushes after this time (re-push)
             blocks = {e.get("block") for e in log
                       if e["kind"] == "boot_push" and e["t"] >= bt0}
             ok = {"sub1_len30", "sub112_len3"} <= blocks
@@ -1011,8 +1006,8 @@ class ScenarioRun:
             self.add(f"sim: write sub{ex['sub']}={words} in [{t0},{t1}]",
                      bool(hits), f"n={len(hits)}")
         elif a == "ack_words":
-            # v6.13: ACK echo (0x86) for a specific write — sub+words are an
-            # exact echo (mcu_sim logs at scheduling time, after the loss profile).
+            # ACK echo (0x86) for a specific write: sub+words are an exact echo
+            # (mcu_sim logs at scheduling time, after the loss profile).
             words = ex["words"]
             hits = [e for e in log if e["kind"] == "ack"
                     and e.get("sub") == ex["sub"] and e.get("words") == words
@@ -1063,7 +1058,7 @@ class ScenarioRun:
                     and e.get("sub") == ex["sub"] and t0 <= e["t"] <= t1)
             self.add(f"sim: writes sub{ex['sub']} ≥{ex['value']} in [{t0},{t1}]",
                      n >= ex["value"], f"n={n}")
-        # ---- v6.14: deep sleep/wake (SIM_HANDOFF, UI_v6 §19) ----
+        # ---- deep sleep/wake ----
         elif a == "dvale_seen":
             hits = [e for e in log if e["kind"] == "dvale_enter"
                     and t0 <= e["t"] <= t1]
@@ -1077,10 +1072,10 @@ class ScenarioRun:
             hits = [e for e in log if e["kind"] == "time_sync"
                     and t0 <= e["t"] <= t1
                     and (not ex.get("alarm0") or e.get("alarm") == [0, 0, 0])
-                    and ("alarm" not in ex or e.get("alarm") == ex["alarm"])]   # v6.16: exact alarm
-            nmax = ex.get("max_count")                                            # v6.16: at most N
+                    and ("alarm" not in ex or e.get("alarm") == ex["alarm"])]   # exact alarm
+            nmax = ex.get("max_count")                                            # at most N
             ok = bool(hits) and (nmax is None or len(hits) <= nmax)
-            if ex.get("count") == 0:                                              # v6.16: none at all
+            if ex.get("count") == 0:                                              # none at all
                 ok = not hits
             self.add(f"sim: cmd8 time/alarm" + (" (0/0/0)" if ex.get("alarm0") else "")
                      + (f" alarm={ex['alarm']}" if "alarm" in ex else "")
@@ -1102,14 +1097,14 @@ class ScenarioRun:
         elif a == "factory_defaults":
             hits = [e for e in log if e["kind"] == "reboot" and e.get("factory")
                     and t0 <= e["t"] <= t1]
-            want = {"0": 1, "11": 920, "114": 50}   # REGISTERMAP §2 (init 0x9966)
+            want = {"0": 1, "11": 920, "114": 50}   # MCU power-on defaults (init 0x9966)
             ok = any(all((e.get("defaults") or {}).get(k) == v
                          for k, v in want.items()) for e in hits)
             self.add(f"sim: factory defaults (word0=1, word11=920, word114=50) in [{t0},{t1}]",
                      ok, json.dumps([e.get("defaults") for e in hits][:2]))
         elif a == "event":
-            # issue #25 (additive): any assertion-log event by kind, optionally with exact
-            # field values ("where") — e.g. clean_start / clean_pump / clean_stop / lever.
+            # Any assertion-log event by kind (issue #25), optionally with exact field
+            # values ("where") — e.g. clean_start / clean_pump / clean_stop / lever.
             # "count": exact number of hits, "min": at least (default 1), "max": at most.
             where = ex.get("where", {})
             hits = [e for e in log if e["kind"] == ex["event"] and t0 <= e["t"] <= t1
@@ -1158,8 +1153,8 @@ class ScenarioRun:
         for err in self.profile_errors:
             self.add(f"ui profile: {err}", False, "override does not match the scenario")
         passed = all(c["ok"] for c in self.checks)
-        # PNG + contact sheet (auto snapshots keep only the PNG — .bin is 921 KB
-        # and is deleted after conversion; explicit/final snapshots are kept)
+        # PNG + contact sheet (auto snapshots keep only the PNG — the .bin is 921 KB and is
+        # written only if the conversion fails; explicit/final snapshots keep both)
         sheet_items = []
         for sn in self.snapshots:
             pngp = Path(sn["bin"]).with_suffix(".png")
@@ -1167,10 +1162,11 @@ class ScenarioRun:
                 png.fb2png(sn["raw"], pngp)
                 sn["png"] = str(pngp)
                 if sn["label"].startswith("auto"):
-                    Path(sn["bin"]).unlink(missing_ok=True)
                     sn["bin"] = None
             except Exception as e:
                 sn["png_error"] = str(e)
+                if sn["label"].startswith("auto"):
+                    Path(sn["bin"]).write_bytes(sn["raw"])
         steps = max(1, len(self.snapshots) // 16)
         for sn in self.snapshots[::steps][:16]:
             ok, _ = circle_check(sn["raw"])
@@ -1307,8 +1303,8 @@ def run_one(scen, run_dir, ui_bin=None, keep_sandbox=False, ui_lang=None, profil
     name = scen["name"]
     print(f"\n[e2e] === {name} ({scen.get('duration_s', '?')}s) ===", flush=True)
     if scen.get("ui_only") and not ui_bin:
-        # v6.16 (additive): a merakiplus-only scenario (clock/schedule state, pre-armed alarm) has no
-        # oracle in the reference client — reported as skipped, not as a fake pass of its checks.
+        # A merakiplus-only scenario (clock/schedule state, pre-armed alarm) has no oracle in the
+        # reference client — reported as skipped, not as a fake pass of its checks.
         print(f"[e2e] {name}: SKIP (merakiplus-only scenario; reference client)", flush=True)
         return {"name": name, "pass": True, "client": "reference", "skipped": True,
                 "description": scen.get("description", ""),
@@ -1403,10 +1399,9 @@ def main():
     else:
         print("[e2e] no merakiplus SIM build found — running the REFERENCE client "
               "(sim/ref_client.py). See CONTRACT.md for SIM build requirements.")
-    # v6.5-scenarios: the scenarios assert merakiplus's guarded behaviour. The SIM build
-    # runs with the EMPTY UI profile; the reference client with the REF profile (the
-    # inverse overrides, so oracle runs are still green). --no-ui-profile
-    # runs fully raw; --ui-profile <file> selects explicitly (backward compatible).
+    # The scenarios assert merakiplus's guarded behaviour. The SIM build runs with the EMPTY
+    # UI profile; the reference client with the REF profile (the inverse overrides, so oracle
+    # runs are still green). --no-ui-profile runs fully raw; --ui-profile <file> selects one.
     profile = None
     if not args.no_ui_profile:
         default_pp = UI_PROFILE_DEFAULT if ui_bin else REF_PROFILE_DEFAULT

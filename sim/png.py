@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """png.py — PNG writing + contact sheet WITHOUT dependencies (stdlib zlib only).
 
-Pillow is not in .venv (policy: no new deps). Same method as
-artifacts/write_test/fb2png.py: raw BGRA → RGB scanlines w/ filter byte 0 →
-zlib-compressed IDAT. Contact sheet: thumbnails in a grid w/ 5×7 bitmap-font
-labels (scenario names + index).
+Pillow is not a dependency (policy: no new deps). Raw BGRA → RGB scanlines
+with filter byte 0 → zlib-compressed IDAT. Contact sheet: thumbnails in a grid
+with 5×7 bitmap-font labels (scenario names + index).
 """
 import struct
 import zlib
