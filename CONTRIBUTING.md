@@ -18,8 +18,10 @@ Thank you for wanting to help! Issues and pull requests are welcome. Please writ
    (`/Users/<name>/…`) or md5 sums of files that contain secrets. Use placeholders
    (`<display-ip>`). CI and reviewers check this.
 4. **The UI may only send frames that the stock UI also sends**, and only through the frame policy
-   (write bands, range checks, CRC, ACK + one retransmit). Calibration, reboot, drain and back-flush
-   words are never sent. New commands require documentation in `docs/protocol.md` with evidence.
+   (write bands, range checks, CRC, ACK + one retransmit). Calibration, reboot and drain words are
+   never sent. The back-flush arm word (word 20 = 1) is sent only by the *SYSTEM › CLEANING* view, with
+   its own intent (`I_CLEAN`, `docs/protocol.md` §5.3). New commands require documentation in
+   `docs/protocol.md` with evidence.
 
 ## Development environment
 
@@ -158,7 +160,7 @@ merging, as everyone else does. The owner uses pull requests for their own chang
 builds on their machines, so a release is a decision, not a side effect.
 
 **Version discipline.** Feature, fix and tooling PRs keep `VERSION` and `MERAKIPLUS_VERSION` at the last released
-version and add their `CHANGELOG.md` entry under `## [Unreleased]`, including a `### On the machine` subsection: 1–4
+version and add their `CHANGELOG.md` entry under `## [Unreleased]`, including a `### On the machine` subsection: 1–12
 bullets, plain ASCII, at most 36 characters each — the ultrashort release notes the display shows in SYSTEM › UPDATES
 (`tests/hygiene.py` checks it). A shipped binary they change is rebuilt with the unchanged version string. Only a release
 PR assigns a version.

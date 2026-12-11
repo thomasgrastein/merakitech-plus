@@ -42,10 +42,10 @@ def changelog_sections(version):
 #     - Updates from GitHub, on the screen
 #     - Grind size ruler on the GRIND page
 #
-# 1..4 bullets, each plain ASCII, at most 36 characters (the display's notes field), no markdown, no links.
+# 1..12 bullets, each plain ASCII, at most 36 characters (the display's notes field), no markdown, no links.
 # Published as the release asset notes.txt, which the signed manifest covers like every other asset.
 DEVICE_HEAD = "### On the machine"
-DEVICE_MAX_LINES, DEVICE_MAX_CHARS = 4, 36
+DEVICE_MAX_LINES, DEVICE_MAX_CHARS = 12, 36
 
 
 class NotesError(ValueError):
@@ -54,7 +54,7 @@ class NotesError(ValueError):
 
 def device_lines(body):
     """The 'On the machine' bullets of a CHANGELOG section (or an Unreleased block): exactly one subsection with
-    1..4 bullets. Raises NotesError."""
+    1..DEVICE_MAX_LINES bullets. Raises NotesError."""
     lines, inside, found = [], False, False
     for ln in body.splitlines():
         if ln.startswith("### ") or ln.startswith("## "):

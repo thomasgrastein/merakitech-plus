@@ -7,8 +7,9 @@ update + trial rollback 2026-11-23; **v6.25 signed install + pre-Wi-Fi crash fal
 2026-11-26** — see "Hardware results" under phase 1b); **phase 2 implemented 2026-11-23** (signed release manifests,
 offline Ed25519 key, v6.23 is the first signed release — see [Phase 2 — implemented](#phase-2--implemented-2026-11-23)
 and [signing.md](signing.md)).
-**Phase 3 implemented 2026-11-26, released with v6.26, tested on a machine by the maintainer** (on-device HTTPS check + fetch with
-consent, SYSTEM › UPDATES — see [Phase 3 — implemented](#phase-3--implemented-2026-11-26)). Phase 4 (automation) is
+**Phase 3 implemented 2026-11-26, released with v6.26; first real on-device update on a Gen 1 machine 2026-12-03** (INSTALL NOW,
+development build → signed v6.26; on-device HTTPS check + fetch with consent, SYSTEM › UPDATES — see
+[Phase 3 — implemented](#phase-3--implemented-2026-11-26) and its "Hardware results"). Phase 4 (automation) is
 a plan, not implemented. It builds on the vendor A/B mechanism described in
 [boot.md](boot.md) and refines its §7 (vendor OTA interaction).
 Confidence: **H** = proven from code or an on-device observation; **M** = strong inference; **L** = guess.
@@ -751,7 +752,7 @@ Deviations from the plan text above, all deliberate:
 ### Phase 3 — implemented (2026-11-26)
 
 **Released with v6.26** (CHANGELOG [6.26], *Updates on the machine (OTA phase 3)*),
-**tested on a machine by the maintainer** (reported 2026-12-03). `merakiplus_upd` ships from now on (bin/, release asset, installed into every
+**first real on-device update on a Gen 1 machine 2026-12-03** ("Hardware results" below). `merakiplus_upd` ships from now on (bin/, release asset, installed into every
 release directory).
 
 | Item | Implementation |
@@ -767,7 +768,7 @@ release directory).
 | UI | SYSTEM › **UPDATES** (the row below DIAGNOSTICS; the four sections + DIAGNOSTICS stay where they were): the version or what is new (*V6.26 NEW*, *V6.26 READY*, *42 %*). The UPDATES view: installed version + trial/fallback/failed line, last check, the consent note *ONLY WHEN YOU TAP · DOWNLOADS NOTHING*, CHECK NOW. A newer release opens the **install view**: its ultrashort notes, *DOWNLOADS ONLY AFTER YOUR CHOICE*, **AT NEXT START** / **INSTALL NOW**; back = no download. Locks (only BACK + the reason): updater missing, release for another launcher, this version still on trial. EN + DA. |
 | Activation | AT NEXT START: `pending` only; the launcher starts the trial at the next power-on (or any launcher start). INSTALL NOW: HOME, then the exec-reload of phase 1b once idle (same PID, no reboot). The trial/rollback machinery is unchanged (3 failed starts → previous → stock). |
 | Consent | **off by default**: without a tap nothing is contacted. CHECK NOW downloads only the manifest, signature and notes; release files only after AT NEXT START / INSTALL NOW. Check and install are refused during an activity (and while a write is pending); the reload waits for idle HOME. No automatic check (phase 4). |
-| Release notes on the machine | every release carries a CHANGELOG `### On the machine` subsection (1–4 bullets, ≤ 36 ASCII characters), published as the signed asset `notes.txt` (`release_notes.py --device`, which refuses a section with more than one such subsection instead of taking the first). Enforced: hygiene (every Unreleased block and every release after 6.25), `release.yml` (no draft without it), `sign_release.py` (no signature without it; regenerated from the CHANGELOG at the commit and compared). |
+| Release notes on the machine | every release carries a CHANGELOG `### On the machine` subsection (1–12 bullets — 1–4 until v6.27 —, ≤ 36 ASCII characters), published as the signed asset `notes.txt` (`release_notes.py --device`, which refuses a section with more than one such subsection instead of taking the first). Enforced: hygiene (every Unreleased block and every release after 6.25), `release.yml` (no draft without it), `sign_release.py` (no signature without it; regenerated from the CHANGELOG at the commit and compared). |
 | Licenses | `THIRD-PARTY-NOTICES` (BearSSL, Zig standard library + compiler runtime, musl — all MIT) is a release asset and built into the updater (`merakiplus_upd notices`); `LICENSE` points to it. BearSSL stays unmodified: `tests/hygiene.py` locks the git tree hashes of `third_party/bearssl/src` + `inc` to upstream `7bea48e`; `.gitattributes` marks `third_party/` vendored. |
 | Live canary | `.github/workflows/live-canary.yml` (weekly + on demand, separate from the merge gate): `tests/live_canary.py` runs `check` (production build) and a full `install` (temp root) against the real GitHub with only the pinned roots, and measures every signed asset URL — a CA rotation, TLS or URL-format change shows up before machines fail. |
 | Release tooling | `merakiplus_upd` + `notes.txt` are release assets; `merakiplus_upd` joined the manifest's `release` set (`sign_release.py RELEASE_FILES`) and the installer's release directory; anchors, BearSSL, the HTTPS client and `gen_anchors.py` are trust anchors (CODEOWNERS, signing review). |
@@ -808,7 +809,7 @@ Deviations from the plan text above, all deliberate:
 - **The UPDATES row sits below DIAGNOSTICS** (one row of scrolling when SYSTEM is closed) instead of being a fifth
   section, so the v6.17 layout of the other five rows is unchanged.
 
-Hardware verification (separate, user-attended session; not done yet):
+Hardware verification plan (user-attended; what is recorded so far is in "Hardware results (2026-12-03)" below the list):
 
 1. Install this build with `./install.sh --allow-unsigned` (development build) — or, better, after the release PR the
    signed release — so that `rel/<x>/merakiplus_upd` exists. `merakiplus_upd --selftest` and `--version` on the
@@ -829,6 +830,20 @@ Hardware verification (separate, user-attended session; not done yet):
    floor only if the RTC is ever found wrong.
 8. Record the live chains (`openssl s_client` from a computer) next to the session report; if GitHub changed CA,
    update `keys/tls/` before the release.
+
+#### Hardware results (2026-12-03, Gen 1, development build → v6.26)
+
+Performed and reported by the maintainer; no logs or device state were recorded.
+
+| Item | Result |
+|---|---|
+| Update from the screen (items 2 + 4) | **PASS.** A development build with the updater fetched the signed **v6.26** (seq 4, commit `38c4fd2`) from the real GitHub through SYSTEM › UPDATES and installed it with **INSTALL NOW** |
+| Version after the update | **PASS.** DIAGNOSTICS → VERSION shows `V6.26` |
+| CHECK NOW on v6.26 (item 2) | **PASS.** Up to date |
+| Power cycle (item 4) | **PASS.** Still v6.26 afterwards, so the trial did not roll back (the commit itself is inferred; `ota/state` was not read) |
+
+Not recorded: the on-device self-test and DNS probe (item 1), RAM and UI responsiveness during TLS (item 2), back out of the
+install view + AT NEXT START (item 3), same PID at the reload (item 4), and items 5–8. No Gen 2 result is recorded.
 
 ### Phase 4 — opt-in automation (1.5–2 d)
 

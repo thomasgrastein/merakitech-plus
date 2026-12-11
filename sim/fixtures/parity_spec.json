@@ -988,7 +988,7 @@
       "persist": "mcu",
       "confidence": "M",
       "handler_addr": "0xfe060",
-      "notes": "word20=1 start back-flush (~30s), 0 stop. Multiplexet med water_target i opskrift-context."
+      "notes": "word20=1 ARMS the back-flush (the extraction lever, word 45, starts the controller's 29 s program), 0 disarms/stops. Not a water target. Exposed in merakiplus as SYSTEM > CLEANING (issue #25, docs/protocol.md 5.3); not a settings row."
     },
     {
       "id": "drain_valve",
@@ -1168,7 +1168,7 @@
         "17": "hotwater_weight",
         "18": "0",
         "19": "0",
-        "20": "water_target=0",
+        "20": "clean_arm=0",
         "21": "0",
         "22": "brew_active=1"
       },

@@ -4,8 +4,7 @@ All notable changes to Meraki+. Details (with evidence, frames and test figures)
 [docs/dev/UI_v6.md](docs/dev/UI_v6.md) under *CHANGES-v6.x*. All dates are 2026.
 
 ## Unreleased — shot time while brewing
-**While brewing, the big number is the shot time.** Display only: no new frame, no new string. Built on the boiler-readiness
-work below. Not yet verified on a machine. Details: [docs/ui-guide.md](docs/ui-guide.md) (HOME per phase).
+**While brewing, the big number is the shot time.** Display only: no new frame, no new string. Built on v6.27. Not yet verified on a machine. Details: [docs/ui-guide.md](docs/ui-guide.md) (HOME per phase).
 ### On the machine
 - Brewing: shot time is the big number
 ### Changed
@@ -19,15 +18,27 @@ work below. Not yet verified on a machine. Details: [docs/ui-guide.md](docs/ui-g
   the yield is back at DONE / on the result); the concurrent-steam, dead band and signed-tare checks read the brew weight
   from the WEIGHT stat field.
 
-## Unreleased — boiler readiness
-**Every button that needs a boiler shows whether that boiler is ready, and waits for it.** Display and guard only: no new
-frame, the same ready points as the stock UI. Built on v6.26. Not yet verified on a machine. Details: [docs/ui-guide.md](docs/ui-guide.md) §27.
+## [6.27] — 2026-12-09
+**Boilers that show when they are ready, the back-flush cleaning cycle with a monthly reminder, the net weight for
+manual hot water, and a changelog on the machine.**
+**Hardware status:** not yet verified on a machine. The cleaning cycle is read from the stock display program and the
+controller firmware (V5.1.4).
 ### On the machine
 - Boiler buttons fill as they heat
+- Cleaning cycle under SYSTEM
+- Changelog in UPDATES, scrollable
+- Net weight for manual hot water
 - Starts wait for their boiler
 - At rest: big clock, three temps
 - No hold-progress rings or fills
-### Changed
+- Start cleaning, then move the lever
+- Lever back or STOP ends cleaning
+- Monthly cleaning reminder
+
+### Boiler readiness
+**Every button that needs a boiler shows whether that boiler is ready, and waits for it.** Display and guard only: no new
+frame, the same ready points as the stock UI. Details: [docs/ui-guide.md](docs/ui-guide.md) §27.
+#### Changed
 - **Readiness rings:** BREW and WATER (brew boiler) and STEAM (steam boiler) have a ring on the icon's edge — amber and
   filling while the boiler heats (the icon and its target dimmed; each temperature is shown once, in the stats); full in the feature's
   colour when ready.
@@ -49,16 +60,81 @@ frame, the same ready points as the stock UI. Built on v6.26. Not yet verified o
   temperatures, GROUP · BREW · STEAM (before: GROUP · STEAM · WEIGHT).
 - **No hold progress:** the ring that filled around a held icon and the fill of HOLD TO START / HOLD·STEAM are gone — the
   finger covers them. The sub-line still says what the hold will do; STOP appears when the start is accepted.
-### Tests
+#### Fixed
+- **The scale face kept the last start's tare:** the controller tares the brew scale when a brew or hot water starts and keeps
+  that zero afterwards, so after hot water into a 40 g cup a 100 g object read 60 g at rest. A steady reading ≥ 2 g below zero
+  for 1.5 s at rest (nothing on the scale) now re-zeroes the scale face; the next brew / water start drops that zero again.
+  Display only: no tare is sent. Self-test check *stale tare* (fails without the fix: 60.0 g).
+#### Tests
 - UI self-test section *boiler readiness* (14 checks: the guard's ready points, nothing sent while heating, labels and rings,
   the sub-line, no gauge at rest, the clock face, the scale face, the rest stats, ring clearance, the heating bar in both
   languages); scenario `boiler_heating_blocks_start`;
   `idle` checks the rings instead of the rest gauge; previews 155–162.
 
-## [Unreleased]
+### Cleaning cycle
+**The back-flush cleaning cycle, as in the stock UI: *SYSTEM › CLEANING*.** One new frame use — the stock UI's own arm word
+(word 20 = 1), only from that view; the extraction lever starts the controller's program. Closes issue #25. **Read from the
+stock display program and the controller firmware (V5.1.4); not yet verified on a machine.** Details:
+[docs/ui-guide.md](docs/ui-guide.md) §28, [docs/protocol.md](docs/protocol.md) §5.3.
+#### Added
+- **SYSTEM › CLEANING** (the last row of SYSTEM): the three preparation steps (blind basket, detergent, lock in), START,
+  *MOVE THE LEVER* with a 15-second countdown, then the cycle with the seconds left and the pump pulse (1–4 of 4), and
+  *DONE* / *STOPPED* with AGAIN for the second run without detergent. English and Danish.
+- **Illustrations:** a cleaning icon (two sparkles) in the view's title, the HOME pill and the row's *DUE*; the three
+  preparation steps have numbered rings; *MOVE THE LEVER* has a small slider whose knob moves to the right; the running
+  cycle shows one dot per pump pulse (also on *DONE*, green, and *STOPPED*).
+- **STOP on the screen** while the cycle runs (the stock running page has none; the lever still stops it too).
+- **Cleaning reminder** (Meraki+'s own; the stock UI has none): the day of the last finished cycle is kept in Meraki+'s own
+  file `/new_customer/merakiplus/clean`. A month later HOME shows a pill, *CLEANING IS DUE* with the cleaning icon (a tap opens the view), and the
+  CLEANING row says *DUE*; otherwise the row shows the age of the last run. A fresh install starts counting on its first
+  day with a set clock. *SYSTEM › SCHEDULE › CLEANING REMINDER* (default ON) turns the reminder off.
+#### Changed
+- **Frame policy:** word 20 = 1 is allowed with the new intent `I_CLEAN`, given only by the cleaning view's START / AGAIN.
+  Everything else about word 20 is unchanged: no other code path can set it. `CONTRIBUTING.md` rule 4 and
+  [docs/safety.md](docs/safety.md) say so.
+- **Fail-safe disarm (word 20 = 0):** after 15 s without the lever, on CANCEL / STOP, when the view is left, when the arm
+  is not confirmed, when a cycle outlasts 40 s, at exit, and whenever the controller reports the cycle armed while the
+  view is not showing one (for example left armed by the stock UI).
+- **While armed or running:** every other start, SAVE, the switch to the stock UI, the power button and auto off are
+  held, and the boot push waits. START is refused while an error is shown, while something runs, during sleep, without a
+  link and while the lever is already on. The cycle's pump pulses are not shown as a brew.
+- **STOCK UI › CLEANING REMINDER is now HIDE CLEAN GUIDE:** the config flag `clearTip` is the stock cleaning tutorial's
+  "don't show next time" box, not a reminder. Same flag, same values; only the label and its note changed.
+- **Register map corrected:** word 20 is the cleaning arm word (not a water target) and word 45 is the debounced
+  extraction lever (not a flow meter) — [docs/registermap.md](docs/registermap.md), [docs/protocol.md](docs/protocol.md) §5.3.
+#### Tests
+- UI self-test section *cleaning cycle* (policy, the whole cycle, AGAIN, arm timeout, lever back, STOP, chevron, view
+  left, reply order, a stale arm, the refusals, no ACK, layout — in both languages); scenarios `backflush_clean` and
+  `backflush_stop`; section *cleaning reminder* and scenario `backflush_reminder`; `mcu_sim.py` models the controller's
+  program and the lever; previews 163–171.
 
+### Changelog on the machine
+**What changed in each release, on the display: *SYSTEM › UPDATES › CHANGELOG*.** Display only; nothing is downloaded.
+Details: [docs/ui-guide.md](docs/ui-guide.md) §25.
+#### Added
+- **SYSTEM › UPDATES › CHANGELOG:** a scrollable page with the `### On the machine` notes of every release, newest first,
+  each under *V6.27 · 9 DEC 2026*. They are built into the UI from this file (`src/merakiplus_changelog.h`, generated by
+  `tools/gen_changelog_h.py`; `tests/hygiene.py` fails when they disagree), so every build carries its own notes and
+  those of every earlier release from v6.26. *RUNNING NOW* marks the release that runs, *INSTALLED* every other one with
+  a directory in `rel/` (an installed release without built-in notes says *NO NOTES ON THIS MACHINE*); a release CHECK
+  NOW found comes first, *AVAILABLE* / *STARTS AT NEXT START*, with all of its signed notes. The entry is a pill under
+  UPDATES' buttons (also when UPDATES is locked); the chevron or a swipe right goes back to UPDATES.
+#### Changed
+- **Up to 12 notes lines per release** (was 4), each still at most 36 ASCII characters: `tools/release_notes.py`,
+  `tests/hygiene.py` and `sign_release.py` (through `release_notes.py`) accept 1–12, and `merakiplus_upd` passes up to
+  12 lines (`notes1`..`notes12`). The install view shows up to four; with more it shows three and *+9 MORE · CHANGELOG*,
+  which opens the CHANGELOG. A v6.26 display shows the first four, so the most important lines go first.
+#### Tests
+- UI self-test section *CHANGELOG* (8 checks: the built-in table, RUNNING NOW / INSTALLED / no notes, an available
+  release's 12 lines, the pill, scrolling, back to UPDATES and to the install view, the locked view, EN + DA fit);
+  `tests/test_ota_fetch.py` (12 of 14 lines kept), `tests/test_upd.py` (12 accepted, 13 refused); previews 172–175.
+
+### Manual hot water
+#### Fixed
 - **Manual hot water:** HOME shows the dispensed weight when the controller includes the cup in its reading.
   The live display, curve and result use the same zero while AUTO and the raw readings keep using the controller scale.
+  Only on controllers ≤ 5.1.2 (or an unreported version): > 5.1.2 tares the scale itself at every water start, so
+  there is no idle offset there — the same version gate as AUTO water.
 
 ## [6.26] — 2026-12-03
 **Results that stay, CoffeeSense tags with the bean on HOME, and updates from the machine's own screen.**

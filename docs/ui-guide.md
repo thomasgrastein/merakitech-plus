@@ -19,7 +19,8 @@ HOME ─ icon, tap ─► GRIND / BREW / WATER / STEAM   (live line · that feat
      ─ icon, hold ► starts the activity (650 ms)
      ─ gear ──────► SYSTEM ─ DISPLAY · SOUND · CLOCK · SCHEDULE · STOCK UI (sections, one open at a time)
      │                     ├ DIAGNOSTICS ─► DIAGNOSTICS
-     │                     └ UPDATES ─► CHECK NOW ─► the install view (v6.26, OTA phase 3, §25)
+     │                     ├ UPDATES ─► CHECK NOW ─► the install view (v6.26, OTA phase 3, §25)
+     │                     └ CLEANING ─► START ─► move the lever ─► the back-flush cycle (v6.27, §28)
      └ error / offline hint, tap ─► DIAGNOSTICS
 ```
 
@@ -53,8 +54,8 @@ always the largest:
 
 | Phase | Hero | Gauge | Stats |
 |---|---|---|---|
-| READY / HEATING UP | **the clock** (unreleased; 12 h: + *A.M.*/*P.M.*), label = the date (*WED 18 NOV* / *ONS 18. NOV*), sub-line *BREWS AT 87.0°* (HEATING UP: *HEATING TO 99.5° · BREWS AT 87.0°*); the small clock at the top steps aside. Clock not set: the wordmark. **Something on the scale** (≥ 2.0 g for 0.4 s): the weight, label *ON THE SCALE* | **none** (§27) | group (42), brew boiler (40), steam (47) — unreleased; before: group, steam, weight (39) |
-| ASLEEP / ERROR | brew boiler temp (word 40), label *BREW BOILER*, sub-line = the state / error | **none** (unreleased: the gauge is shown only while something runs; at rest the icons' readiness rings carry the boiler state, §27) | group (42), brew boiler (40), steam (47) — unreleased; before: group, steam, weight (39) |
+| READY / HEATING UP | **the clock** (v6.27; 12 h: + *A.M.*/*P.M.*), label = the date (*WED 18 NOV* / *ONS 18. NOV*), sub-line *BREWS AT 87.0°* (HEATING UP: *HEATING TO 99.5° · BREWS AT 87.0°*); the small clock at the top steps aside. Clock not set: the wordmark. **Something on the scale** (≥ 2.0 g for 0.4 s): the weight, label *ON THE SCALE* | **none** (§27) | group (42), brew boiler (40), steam (47) — v6.27; before: group, steam, weight (39) |
+| ASLEEP / ERROR | brew boiler temp (word 40), label *BREW BOILER*, sub-line = the state / error | **none** (v6.27: the gauge is shown only while something runs; at rest the icons' readiness rings carry the boiler state, §27) | group (42), brew boiler (40), steam (47) — v6.27; before: group, steam, weight (39) |
 | GRINDING | dose weight (word 38) | weight / target, marker = target | time, current (58), grinder step (37) |
 | PRE-INFUSION / EXTRACTION | **the shot time** since the brew start (pre-infusion included), label *TIME* / *TID*, sub-line *STOPS AT 36.0 G* (v6.17: the target is stated once). Unreleased (issue #37): the weight stops the shot by itself, the time is what tells you to grind finer or coarser; up to v6.26 the hero was the weight in the cup (word 39) under *IN THE CUP* | **raw pressure** (word 51, 0–1600) + inner ring = weight/target | **weight** (39, conditioned + dead band), ≈bar, flow (52) — up to v6.26: time, ≈bar, flow |
 | HOT WATER | weight (39) | weight / target | time, flow, boiler |
@@ -111,7 +112,7 @@ is that page's live line, not a row) · MILK TEMP, STEAM LEVEL → **STEAM** · 
 SOUND, READY TONE, VOLUME → **SYSTEM › DISPLAY · SOUND** (v6.18: + the two sound rows; VOLUME moved here from STOCK
 UI because it now sets Meraki+'s sounds too) · TIME FORMAT, DAYLIGHT SAVING, TIME ZONE → **SYSTEM › CLOCK** ·
 PRE-HEAT, PRE-HEAT AT, REPEAT, AUTO OFF → **SYSTEM › SCHEDULE** · BOOT UI, SWITCH TO ORIGINAL NOW, STOCK LANG.,
-WATER SHORTCUT, CLEANING REMINDER, AUTO TIME, PAUSE TIME → **SYSTEM › STOCK UI** (what only the stock UI reads).
+WATER SHORTCUT, HIDE CLEAN GUIDE (before the cleaning cycle: CLEANING REMINDER), AUTO TIME, PAUSE TIME → **SYSTEM › STOCK UI** (what only the stock UI reads).
 
 ### 4.1 Espresso (spec tier 1) — the GRIND and BREW pages
 | Label | config field | Word | Write on SAVE | Min..max / step | Shown as | Status |
@@ -147,7 +148,8 @@ WATER SHORTCUT, CLEANING REMINDER, AUTO TIME, PAUSE TIME → **SYSTEM › STOCK 
 | STOCK LANG. (before v6.3: LANGUAGE) | `language` | 0..10 | 11 languages, Danish not among them (the names are shown in the UI language) | 2 | **PROVEN** — unlocked in v6.1; only controls the stock UI |
 | WATER SHORTCUT | `hotWaterShortcut` | 0..1 | OFF / ON | 2 | **PROVEN** |
 | DAYLIGHT SAVING | `sumtime` | 0..1 | OFF / ON | 2 | **PROVEN** |
-| CLEANING REMINDER | `clearTip` | 0..1 | OFF / ON | 2 | **PROVEN** |
+| HIDE CLEAN GUIDE (before the cleaning cycle: CLEANING REMINDER) | `clearTip` | 0..1 | OFF / ON | 2 | **PROVEN** — the stock cleaning tutorial's "don't show next time" box, not a reminder (§28) |
+| **CLEANING REMINDER** (v6.27, §28) | *(none — its own file `/new_customer/merakiplus/clean`, `remind=`)* | 0..1 | OFF / ON | — | merakiplus's own setting, under SCHEDULE: the monthly *CLEANING IS DUE* line on HOME |
 | TIME FORMAT | `timemode` | 0..1 | **0 = 12-HOUR / 1 = 24-HOUR** (corrected in v6.16) | 3 | **PROVEN** [`update_time` 0xD5944: `model[0x59]` is XORed with 1 at 0xD5970] |
 | AUTO TIME | `Automatically` | 0..1 | OFF / ON | 3 | **PROVEN** |
 | TIME ZONE | `timeZone` | — | `UTC+01:00` + place names (v6.16) | 3 | **LOCKED** (set in the stock UI) |
@@ -180,7 +182,8 @@ in the stock UI, and correct `max` in the two SF_EST rows.
 | `theme` | not exposed | the field does not exist in `config.json`, and `getTheme` has **0 callers** in `demo_v9` (`grep -c '<getTheme>' demo_v9.dis` = 1, only the definition) — a saved value would never be read. In addition, merakiplus never adds keys |
 | `presetStore` / NFC | deferred | §9 |
 | Wi-Fi (`ssid`, `password`, `wifionoff`), `init`, `patch`, version fields | not exposed | must not be touched / not user settings |
-| calibration (words 26/27), reboot (word 30), drain (28/29), back-flush (20), self-test (8) | not exposed **and** impossible to send | §7a |
+| calibration (words 26/27), reboot (word 30), drain (28/29), self-test (8) | not exposed **and** impossible to send | §7a |
+| back-flush (word 20) | *SYSTEM › CLEANING* (v6.27): the arm word only, with its own intent, only from that view; until then not exposed and impossible to send | §28 |
 
 ### 4.6 Range guard (three layers)
 1. **The stepper** clamps to the range and snaps to the step grid.
@@ -400,7 +403,9 @@ Background, evidence and decisions: [water-dosing-compat.md](water-dosing-compat
 * **Manual water weight:** put the cup on the brew scale before starting. If the controller still reports its
   weight during the pour, HOME subtracts the last recent idle reading from the live weight, curve and result.
   If the controller zeroes the scale at or just after the start, HOME uses that zero. The live RAW GRAPH retains the
-  controller readings, and AUTO continues to dose using the controller's own scale.
+  controller readings, and AUTO continues to dose using the controller's own scale. **Only on controllers ≤ 5.1.2 or an
+  unreported version:** > 5.1.2 tares the brew scale on every water start, so HOME never subtracts anything there (the same
+  version gate as AUTO).
 * **Scale fault while AUTO runs:** on the rising edge, a pending water start is dropped and — if the controller still
   reports word 16 ≠ 0 — word 16 = 0 is sent once with the toast *SCALE FAULT · WATER STOPPED* (stock `hotWaterUpdate`
   0x115B80..0x115BD8). The controller clears word 16 itself on the same bits, so usually nothing has to be sent.
@@ -528,14 +533,23 @@ until you close it. The hero number and the stats follow the activity: a shot sh
 
 | View | Contents |
 |---|---|
-| UPDATES | title, the SYSTEM line (version · TRIAL / FAILED / FALLBACK), hero = the installed version / *CHECKING* / *UP TO DATE* / *V6.26 NEW*, *LAST CHECK 14:32 · …*, the consent note *ONLY WHEN YOU TAP · DOWNLOADS NOTHING*, BACK + **CHECK NOW** (*SHOW* once a release is known) |
-| install view | *V6.26 AVAILABLE* · *INSTALLED V6.25* · the release's ultrashort notes (CHANGELOG `### On the machine`, up to 4 lines) · *DOWNLOADS ONLY AFTER YOUR CHOICE* / *DOWNLOADING 42 %* / *DOWNLOADED · STARTS AT NEXT START* · **AT NEXT START** / **INSTALL NOW**; the chevron or a swipe = no |
+| UPDATES | title, the SYSTEM line (version · TRIAL / FAILED / FALLBACK), hero = the installed version / *CHECKING* / *UP TO DATE* / *V6.26 NEW*, *LAST CHECK 14:32 · …*, the consent note *ONLY WHEN YOU TAP · DOWNLOADS NOTHING*, BACK + **CHECK NOW** (*SHOW* once a release is known), and under them **CHANGELOG** (v6.27, also when the view is locked) |
+| install view | *V6.26 AVAILABLE* · *INSTALLED V6.25* · the release's ultrashort notes (CHANGELOG `### On the machine`, up to 4 lines; from v6.27 a release can have up to 12 — then three lines and *+9 MORE · CHANGELOG*, a tap opens the CHANGELOG) · *DOWNLOADS ONLY AFTER YOUR CHOICE* / *DOWNLOADING 42 %* / *DOWNLOADED · STARTS AT NEXT START* · **AT NEXT START** / **INSTALL NOW**; the chevron or a swipe = no |
 | locks | only BACK + the reason: *UPDATER MISSING · USE A COMPUTER*, *NEEDS AN INSTALL FROM A COMPUTER* (another launcher), *THIS VERSION IS ON TRIAL · TRY LATER* |
 
 Toasts: *V6.26 AVAILABLE*, *UP TO DATE*, *NO SIGNED RELEASE FOUND*, *NO CONNECTION TO GITHUB*, *SECURE CONNECTION
 FAILED*, *UPDATE REJECTED: SIGNATURE*, *OLDER VERSION REFUSED*, *DOWNLOAD DAMAGED · TRY AGAIN*, *NOT ENOUGH SPACE*,
 *NOT WHILE THE MACHINE IS BUSY*, *V6.26 STARTS AT NEXT START*, *STARTING V6.26*. INSTALL NOW returns to HOME and the
 new version starts as soon as the machine is idle; AT NEXT START at the next power-on. Previews 132–140.
+
+**CHANGELOG (v6.27).** *SYSTEM › UPDATES › CHANGELOG* is a scrollable page with the `### On the machine` notes of every
+release, newest first, each under *V6.27 · 9 DEC 2026*. Every build carries its own notes and those of every release
+before it (built in from `CHANGELOG.md`, from v6.26 on), so nothing is downloaded. The release that runs is marked
+*RUNNING NOW*, every other release that is on the machine (a directory in `rel/`, e.g. the one a failed update rolls back
+to) *INSTALLED*; an installed release this build has no notes for — older than v6.26, or newer than the one that runs —
+is listed with *NO NOTES ON THIS MACHINE*. A release CHECK NOW found comes first, *AVAILABLE* (or *STARTS AT NEXT START*
+once downloaded), with all of its signed notes. The chevron or a swipe right goes back to the view it was opened from.
+Display only: the page reads `rel/` when it opens and writes nothing. Previews 172–175.
 
 ## 26. CoffeeSense tags (v6.26)
 
@@ -583,7 +597,7 @@ Meraki+ can write is a roast date, when you tap SAVE (below). Details and the ke
   key's source and state (*STOCK · FOUND*, *… · OK* after the first good tag — never the key itself), the last tag,
   counters and the active recipe. Previews 141–154.
 
-## 27. Boiler readiness (unreleased)
+## 27. Boiler readiness (v6.27)
 
 Each start that needs a boiler waits for it — the owner's call; the stock UI only reports readiness:
 
@@ -629,3 +643,70 @@ covers them. The sub-line still says what a hold will do (*HOLD · BREW 36.0 G*)
 
 The gauge is unchanged while something runs (pressure during a brew, weight / target during grind and water, milk temperature
 during steam) and on the persistent result.
+
+## 28. Cleaning cycle (v6.27, issue #25)
+
+*SYSTEM › CLEANING* (the last row of SYSTEM, below UPDATES; value *BACK-FLUSH*, the age of the last run, or *DUE*) runs the controller's own back-flush
+program — the one the stock UI reaches through its cleaning tutorial. Frames, the controller's behaviour and the evidence:
+[protocol.md §5.3](protocol.md). **Read from the stock display program and the controller firmware; not yet run from
+Meraki+ on a machine** ([safety.md §4](safety.md)).
+
+**What Meraki+ sends.** Two frames, both the stock UI's own: word 20 = 1 (arm; only from START / AGAIN in this view, intent
+`I_CLEAN`) and word 20 = 0 (disarm). Arming does not run the pump. The **extraction lever** (word 45) starts the program
+while word 20 is set; the controller then pulses the pump four times (3 s on, 3 s off), rests 8 s and clears word 20
+itself — 29 s in all. The lever going back ends it at any point.
+
+The view's title carries the cleaning icon (two sparkles, `IC_CLEAN`), in the accent colour.
+
+| State | Screen | Buttons |
+|---|---|---|
+| **Prepare** | the three steps, each with its number in a ring (*FIT THE BLIND BASKET* · *ADD 1 TSP OF DETERGENT* · *LOCK IN THE PORTAFILTER*), *THEN START AND MOVE THE LEVER*, *RUN IT TWICE · NO DETERGENT THE 2ND TIME* | BACK · **START** |
+| **Armed** | *MOVE THE LEVER*, under it a small track whose knob slides to the right (every 1.6 s) · *TO THE RIGHT · THE CYCLE STARTS* · *CANCELS BY ITSELF IN 15 S* (counting down; the ring drains) | **CANCEL** (one button) |
+| **Running** | the seconds left as the hero, under it four dots — one per pump pulse: filled when it has run, a halo while it pumps —, *PUMP ON · PULSE 2 OF 4* / *PAUSE BETWEEN PULSES* / *FINISHING*, *MOVE THE LEVER BACK TO STOP*; the ring fills over 29 s | **STOP** (one button, red) |
+| **Done** | *DONE* (green) over four green dots, *MOVE THE LEVER BACK* — then *EMPTY AND RINSE THE BLIND BASKET* —, *THEN ONCE MORE WITHOUT DETERGENT*, *BRUSH THE SHOWER SCREEN* | CLOSE · **AGAIN** |
+| **Stopped** | *STOPPED* over the dots of the pulses that ran (grey) · *THE CYCLE DID NOT FINISH* | CLOSE · **AGAIN** |
+
+**Rules.**
+
+- **START / AGAIN is refused, with nothing sent,** in read-only mode, without a link, while an error is shown (words 34–36),
+  while the machine sleeps, while anything runs or is about to start, and while the lever is already on (*MOVE THE LEVER
+  BACK FIRST*) — armed with the lever on, the pump would start at once.
+- **Disarm (word 20 = 0)** after 15 s without the lever (the stock UI's own timeout; *CANCELLED · LEVER NOT MOVED*), on
+  CANCEL, on STOP, when the view is left (chevron, swipe, any other way), when the arm is not confirmed within 3.5 s, when
+  a cycle outlasts 40 s, and — at most every 3 s — whenever the controller reports word 20 set while the view is not
+  showing a cycle (a leftover from the stock UI, or from a restart of Meraki+). At exit Meraki+ sends one best-effort disarm.
+- **While armed or running** every other start, SAVE, the switch to the stock UI, the power button and auto off are held
+  (*BUSY*), and the boot push waits. The controller itself holds brew, steam, hot water and the boiler refill.
+- **The pump pulses are not a brew.** The controller sets the brew's pump bits during a pulse; HOME, the chart, the result
+  and the STOP button ignore them while word 20 is set (and for 0.4 s after: the controller answers a poll before it runs
+  its cleaning routine, so one reply after a stop can carry word 20 = 0 with the pump bits still set).
+- **STOP is extra.** The stock running page has no stop button; the lever is the stop there. STOP writes the same word the
+  stock UI writes when it leaves its cleaning pages.
+
+**The reminder (Meraki+'s own; the stock UI has none).** Meraki+ keeps the day of the last cycle that ran to *DONE* in its
+own file `/new_customer/merakiplus/clean` (`remind=0|1`, `last=<day>`, `since=<day>`; days since 1970-01-01, local date;
+written atomically; never `config.json`, no frame). **30 days** after it — the stock tutorial's own advice is monthly —
+a cycle is *due*:
+
+- **HOME at rest** shows a pill in the hint field — the sparkle icon, *CLEANING IS DUE* and a chevron (a planned pre-heat
+  keeps its line under it; a blocked start's reason or an error hint goes first; with an active bean, whose pill is in
+  that place, it is a plain line under that pill). A tap opens the cleaning view straight from HOME; closing it returns to HOME.
+- **The CLEANING row's value** is the sparkle and *DUE* (amber); otherwise the age of the last run — *TODAY*, *YESTERDAY*, *12 DAYS AGO* —
+  or *BACK-FLUSH* while none is known. The prepare screen's second footer says *LAST RUN · 12 DAYS AGO* instead of
+  *RECOMMENDED EVERY MONTH*.
+- **Without a record** the count starts the first day Meraki+ runs with a set clock (`since`), so a fresh install is
+  reminded a month later, not at once. A cycle that was stopped, and one run from the stock UI, is not recorded.
+- **Without a set clock** nothing is due. A record dated after today (the clock was wrong when it was written) restarts
+  the count.
+- ***SYSTEM › SCHEDULE › CLEANING REMINDER*** (OFF / ON, default ON) turns the line and the *DUE* value off; the last run
+  is still recorded and shown.
+
+The stock UI's config flag `clearTip` is **not** a reminder: it is its cleaning tutorial's "don't show next time" box. Its row
+under STOCK UI is therefore now called *HIDE CLEAN GUIDE* (before: *CLEANING REMINDER*).
+
+**Not included:** a counter of shots since the last cleaning, and other intervals than a month.
+
+Self-test section *cleaning cycle* (policy, full cycle, AGAIN, arm timeout, lever back, STOP, chevron, view left, reply
+order, a stale arm, the refusals, no ACK, layout in both languages) and *cleaning reminder* (the file, 29 / 30 days, the
+HOME line and its tap, DONE records and STOPPED does not, the clock cases, OFF, layout); scenarios `backflush_clean`,
+`backflush_stop` and `backflush_reminder`; previews 163–171.

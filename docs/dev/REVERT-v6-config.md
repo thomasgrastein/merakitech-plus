@@ -43,7 +43,9 @@ v6.7's network guard and v6.8's removed REVERT button in the last two sections):
   ≠ 0 (weight calibration, writes MCU flash), word 30 ≠ 0 (MCU reboot), drain (28/29), back-flush
   (20), self-test (8), sleep/drain (word1 = 1) or power-off (word0 = 0). There is therefore no MCU
   flash state to revert after merakiplus. *(v6.14 adds power-off via the physical power button only,
-  through the new intent `I_POWEROFF` — see [ui-guide.md §19](../ui-guide.md#19-the-power-button-v614).)*
+  through the new intent `I_POWEROFF` — see [ui-guide.md §19](../ui-guide.md#19-the-power-button-v614). The cleaning cycle
+  (v6.27) adds the back-flush arm word, word 20 = 1, from *SYSTEM › CLEANING* only; word 20 lives in the controller's RAM
+  and is cleared by the controller itself, so there is still nothing to revert.)*
 * The watchdog (test.sh) only checks that the demo_v9 PID exists; SIGSTOP = the PID exists → no
   restart.
 * merakiplus never kills demo_v9 — and from v6.2 it is broader: merakiplus does not send a signal to any process

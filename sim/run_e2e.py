@@ -1107,6 +1107,19 @@ class ScenarioRun:
                          for k, v in want.items()) for e in hits)
             self.add(f"sim: factory defaults (word0=1, word11=920, word114=50) in [{t0},{t1}]",
                      ok, json.dumps([e.get("defaults") for e in hits][:2]))
+        elif a == "event":
+            # issue #25 (additive): any assertion-log event by kind, optionally with exact
+            # field values ("where") — e.g. clean_start / clean_pump / clean_stop / lever.
+            # "count": exact number of hits, "min": at least (default 1), "max": at most.
+            where = ex.get("where", {})
+            hits = [e for e in log if e["kind"] == ex["event"] and t0 <= e["t"] <= t1
+                    and all(e.get(k) == v for k, v in where.items())]
+            if "count" in ex:
+                ok = len(hits) == ex["count"]
+            else:
+                ok = len(hits) >= ex.get("min", 1) and len(hits) <= ex.get("max", 10 ** 9)
+            self.add(f"sim: event {ex['event']}{where if where else ''} in [{t0},{t1}]"
+                     + (f" ×{ex['count']}" if "count" in ex else ""), ok, f"n={len(hits)}")
         else:
             self.add(f"unknown sim_log assert: {a}", False)
 

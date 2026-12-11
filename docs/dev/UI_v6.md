@@ -113,8 +113,8 @@ always the largest:
 
 | Phase | Hero | Gauge | Stats |
 |---|---|---|---|
-| READY / HEATING UP | **the clock** (unreleased; 12 h: + *A.M.*/*P.M.*), label = the date (*WED 18 NOV* / *ONS 18. NOV*), sub-line *BREWS AT 87.0°* (HEATING UP: *HEATING TO 99.5° · BREWS AT 87.0°*); the small clock at the top steps aside. Clock not set: the wordmark. **Something on the scale** (≥ 2.0 g for 0.4 s): the weight, label *ON THE SCALE* | **none** (§27) | group (42), brew boiler (40), steam (47) — unreleased; before: group, steam, weight (39) |
-| ASLEEP / ERROR | brew boiler temp (word 40), label *BREW BOILER*, sub-line = the state / error | **none** (unreleased: the gauge is shown only while something runs; at rest the icons' readiness rings carry the boiler state, §27) | group (42), brew boiler (40), steam (47) — unreleased; before: group, steam, weight (39) |
+| READY / HEATING UP | **the clock** (v6.27; 12 h: + *A.M.*/*P.M.*), label = the date (*WED 18 NOV* / *ONS 18. NOV*), sub-line *BREWS AT 87.0°* (HEATING UP: *HEATING TO 99.5° · BREWS AT 87.0°*); the small clock at the top steps aside. Clock not set: the wordmark. **Something on the scale** (≥ 2.0 g for 0.4 s): the weight, label *ON THE SCALE* | **none** (§27) | group (42), brew boiler (40), steam (47) — v6.27; before: group, steam, weight (39) |
+| ASLEEP / ERROR | brew boiler temp (word 40), label *BREW BOILER*, sub-line = the state / error | **none** (v6.27: the gauge is shown only while something runs; at rest the icons' readiness rings carry the boiler state, §27) | group (42), brew boiler (40), steam (47) — v6.27; before: group, steam, weight (39) |
 | GRINDING | dose weight (word 38) | weight / target, marker = target | time, current (58), grinder step (37) |
 | PRE-INFUSION / EXTRACTION | weight in the cup (word 39), label *IN THE CUP*, sub-line *STOPS AT 36.0 G* (v6.17: the target is stated once) | **raw pressure** (word 51, 0–1600) + inner ring = weight/target | time, ≈bar, flow (52) |
 | HOT WATER | weight (39) | weight / target | time, flow, boiler |
@@ -166,7 +166,7 @@ is that page's live line, not a row) · MILK TEMP, STEAM LEVEL → **STEAM** · 
 SOUND, READY TONE, VOLUME → **SYSTEM › DISPLAY · SOUND** (v6.18: + the two sound rows; VOLUME moved here from STOCK
 UI because it now sets Meraki+'s sounds too) · TIME FORMAT, DAYLIGHT SAVING, TIME ZONE → **SYSTEM › CLOCK** ·
 PRE-HEAT, PRE-HEAT AT, REPEAT, AUTO OFF → **SYSTEM › SCHEDULE** · BOOT UI, SWITCH TO ORIGINAL NOW, STOCK LANG.,
-WATER SHORTCUT, CLEANING REMINDER, AUTO TIME, PAUSE TIME → **SYSTEM › STOCK UI** (what only the stock UI reads).
+WATER SHORTCUT, HIDE CLEAN GUIDE (before the cleaning cycle: CLEANING REMINDER), AUTO TIME, PAUSE TIME → **SYSTEM › STOCK UI** (what only the stock UI reads).
 
 ### 4.1 Espresso (spec tier 1) — the GRIND and BREW pages
 | Label | config field | Word | Write on SAVE | Min..max / step | Shown as | Status |
@@ -200,7 +200,8 @@ WATER SHORTCUT, CLEANING REMINDER, AUTO TIME, PAUSE TIME → **SYSTEM › STOCK 
 | STOCK LANG. (before v6.3: LANGUAGE) | `language` | 0..10 | 11 languages, Danish not among them (the names are shown in the UI language) | 2 | **PROVEN** — unlocked in v6.1; only controls the stock UI |
 | WATER SHORTCUT | `hotWaterShortcut` | 0..1 | OFF / ON | 2 | **PROVEN** |
 | DAYLIGHT SAVING | `sumtime` | 0..1 | OFF / ON | 2 | **PROVEN** |
-| CLEANING REMINDER | `clearTip` | 0..1 | OFF / ON | 2 | **PROVEN** |
+| HIDE CLEAN GUIDE (before the cleaning cycle: CLEANING REMINDER) | `clearTip` | 0..1 | OFF / ON | 2 | **PROVEN** — the stock cleaning tutorial's "don't show next time" box, not a reminder |
+| **CLEANING REMINDER** (v6.27) | *(none — its own file `/new_customer/merakiplus/clean`, `remind=`)* | 0..1 | OFF / ON | — | merakiplus's own setting, under SCHEDULE (*CHANGES-v6.27 — cleaning cycle*, item 9) |
 | TIME FORMAT | `timemode` | 0..1 | **0 = 12-HOUR / 1 = 24-HOUR** (corrected in v6.16) | 3 | **PROVEN** [`update_time` 0xD5944: `model[0x59]` is XORed with 1 at 0xD5970] |
 | AUTO TIME | `Automatically` | 0..1 | OFF / ON | 3 | **PROVEN** |
 | TIME ZONE | `timeZone` | — | `UTC+01:00` (v6.16: the stock label; the detail shows the place names) | 3 | **LOCKED** (set in the stock UI; table 0x1A5890 copied in v6.16) |
@@ -235,7 +236,8 @@ in the stock UI, and correct `max` in the two SF_EST rows.
 | `theme` | not exposed | the field does not exist in `config.json`, and `getTheme` has **0 callers** in `demo_v9` (`grep -c '<getTheme>' demo_v9.dis` = 1, only the definition) — a saved value would never be read. In addition, merakiplus never adds keys |
 | `presetStore` / NFC | deferred | §9 |
 | Wi-Fi (`ssid`, `password`, `wifionoff`), `init`, `patch`, version fields | not exposed | must not be touched / not user settings |
-| calibration (words 26/27), reboot (word 30), drain (28/29), back-flush (20), self-test (8) | not exposed **and** impossible to send | §7a |
+| calibration (words 26/27), reboot (word 30), drain (28/29), self-test (8) | not exposed **and** impossible to send | §7a |
+| back-flush (word 20) | *SYSTEM › CLEANING* (v6.27): the arm word only, with its own intent, only from that view; until then not exposed and impossible to send | *CHANGES-v6.27 — cleaning cycle* |
 
 ### 4.6 Range guard (three layers)
 1. **The stepper** clamps to the range and snaps to the step grid.
@@ -352,7 +354,7 @@ The MCU has **no range checks** (cmd6 = `memcpy` + ACK), and some words are trig
 | **TRIG_START** = words 3, 6, 9, 16, 22, 24 | may only be ≠ 0 in a frame if the caller has explicitly named the word (`I_GRIND`, `I_BREW`, `I_WATER`, `I_STEAM`) | runtime + compile time (intent ⊆ TRIG_START) |
 | Per-word range (`word_ok`) | words 4/11/14/17/23/25/2/112/113/114 must lie within the `SET[]` range · words 5/13/15 = 60 · word 0 = 1 · word 1 = 0 · **all other words = 0** (7, 8, 10, 12, 18–21, 26–31) | runtime |
 
-Consequences: merakiplus cannot send calibration, reboot, drain (28/29), back-flush (20), self-test (8), sleep/drain (word1 = 1), power-off (word0 = 0) or the manual water switch (19) — not even through a future code bug. A settings SAVE can never start an activity. The one exception that is built in: **STOP STEAM** clamps the target word into the range, so a stop can never be rejected. *(v6.14 adds power-off via the new intent `I_POWEROFF`, only from the physical power button — §19.)*
+Consequences: merakiplus cannot send calibration, reboot, drain (28/29), back-flush (20), self-test (8), sleep/drain (word1 = 1), power-off (word0 = 0) or the manual water switch (19) — not even through a future code bug. A settings SAVE can never start an activity. The one exception that is built in: **STOP STEAM** clamps the target word into the range, so a stop can never be rejected. *(v6.14 adds power-off via the new intent `I_POWEROFF`, only from the physical power button — §19. The cleaning cycle (v6.27) adds the back-flush arm word, word 20 = 1, via the intent `I_CLEAN`, only from *SYSTEM › CLEANING* — see *CHANGES-v6.27 — cleaning cycle*.)*
 
 A rejected frame is not queued, is counted in `wq.n_block` (DIAGNOSTICS: the fourth number in **CMD6 OK·RTX·ERR·BLOCK**, amber if ≠ 0) and gives the toast *"REJECTED BY FRAME POLICY"* / *"WRITE REJECTED"*. On exit merakiplus prints the count on stdout. **Expected value in all normal use: 0.**
 
@@ -1699,7 +1701,7 @@ The watchdog only measures a candidate that is waiting for the rest of itself. B
 * **A 30-word block is new on the real controller as seen from merakiplus** (the largest so far: 18 words). The stock UI sends it at every startup, and the controller's write handler is a `memcpy` with a band check (`sub + len < 33`), but the ACK latency for 67 bytes has not been measured. If it is above 450 ms, DIAGNOSTICS shows *NO ACK* — the values have then very likely been written anyway, and `MIRROR 112-114` + HOME show it.
 * **NO ACK gives no new attempt by itself** — only at the next SAVE or the next start of merakiplus. This follows the task's "ACK wait + one retransmit". A limited number of automatic repeats, or a reconciliation of the mirror against the config, is a possible next round; it has not been done because it is new write behavior that cannot be tried without the machine.
 * **If the controller restarts while merakiplus is running,** it is back on its start values, and merakiplus does not push again. The stock UI has the same gap. Not in this round. *(Done in v6.6: re-push.)*
-* **The guard only knows the four activities.** Drain, back-flush and self-test, started from the stock UI right before run.sh, are not `phase_active()`; the push would then write words 8/20/28/29 = 0. merakiplus's keep-awake (word 1 = 0) already interrupts a drain at startup, so the order "service routine in the stock UI → run.sh" was not safe before either.
+* **The guard only knows the four activities.** Drain, back-flush and self-test, started from the stock UI right before run.sh, are not `phase_active()`; the push would then write words 8/20/28/29 = 0. merakiplus's keep-awake (word 1 = 0) already interrupts a drain at startup, so the order "service routine in the stock UI → run.sh" was not safe before either. *(Cleaning cycle, v6.27: a back-flush left armed is now seen through word 20 — it is disarmed and the push waits.)*
 * **Build scripts could hide an error.** Both `build_sim.sh` and `build_previews.sh` sent their checks through `tee`, and an error in an embedded Python check just aborted the block with exit 0. Both now fail loudly. (Discovered when the i18n appendix was out of sync and the script still reported 0.)
 * **The host's SIM binary has no stable md5** (Mach-O; every link gives a new one). The device binary and the ARM SIM binary are reproducible.
 * **Outside this round, but relevant for a permanent slot B boot: the clock is 32-bit.** `now_ms()` returns `long`, which is 32 bits on the device (measured in the local ARMv7 container: `sizeof(long)` = 4, `time_t` = 8). The millisecond clock therefore wraps around **24.86 days after startup**. Time differences (`now − x`) survive the wraparound, but the main loop's timers are compared absolutely (`now >= next_poll`, `next_render`, `next_slow`, `next_ext`, keep-awake): a timer that has been set to one of the last milliseconds before the wraparound, and which the loop's 2 ms steps skip over, only becomes true again 49.7 days later — the poll or rendering then stands still until merakiplus is restarted, and the watchdog only looks at the PID. Estimated risk: a few percent per timer per wraparound. The bug is older than v6.5 (inherited from v4) and has not been fixed here; v6.5's new code only uses differences. The fix is a 64-bit time base throughout the file — a proposal for the next round. *(Done in v6.6.)*
@@ -2682,11 +2684,70 @@ separate helper `merakiplus_nfc` (src/merakiplus_nfc.c); this process only sees 
 7. **Tests:** self-test section *the bean on HOME …* (17 checks), `tests/test_nfc.py` `t_roast` (+ the write trap now allows
    exactly block 1 in sector 0), scenario `coffeesense_bean_grind`, previews 147–154 (`MERAKIPLUS_PV_BEAN=<png>` = the picture).
 
+## CHANGES-v6.27 — cleaning cycle (issue #25)
+
+The description for users is [ui-guide.md §28](../ui-guide.md); frames and evidence are in [protocol.md §5.3](../protocol.md).
+Static evidence only (stock display program 1.1.1-69, controller V5.1.4); not yet run on a machine.
+
+1. **Frame policy:** word 20 joins `TRIG_START` with the new intent `I_CLEAN` (range 0..1). Word 20 = 1 passes only with
+   `I_CLEAN`, which only `clean_arm()` gives; word 20 = 0 passes as before. `_Static_assert`: `I_CLEAN` shares no bit with
+   another intent. This narrows the consequence stated in §7a: the back-flush arm word can now be sent, from one place.
+2. **State machine `cln`** (`CL_IDLE, PREP, ARMING, ARMED, RUN, REST, DONE, STOPPED`; `clean_step()` in `ui_update()` after
+   `stop_step()`): ARMING → ARMED when word 20 reads back 1 (3.5 s, else disarm + *NO ACK*); ARMED → RUN on work_sta bit 12,
+   → PREP after 15 s (disarm) or when the controller cleared word 20; RUN counts the pump's rising edges (pulse 1–4), → REST
+   when bit 12 has been clear for 0.6 s, → DONE / STOPPED when word 20 reads 0 (DONE from 27 s on), disarm after 40 s; REST
+   → DONE. Leaving the view disarms; a word 20 that is set while the view shows no cycle is cleared, at most every 3 s.
+3. **The pulses are not a brew:** `clean_mask()` (word 20 set, or set within the last 400 ms of replies) takes the pump bits
+   out of `phase_raw()`, `phase_main()` and `stop_running(ACT_BREW)`.
+4. **Guards:** `clean_busy()` in `act_guard()`; `busy_raw()` (= an active phase or `clean_busy()`) in the save guard,
+   `switch_guard()`, the tag guard, the NFC poll gate, the boot push's wait line, `repush_step()` and the sound activity;
+   `pw_busy()` includes it (power button, auto off). The boot push's start-up skip keeps `phase_active(phase_raw())`: a
+   leftover word 20 must not make the push be skipped for good — it is cleared first and the push waits.
+5. **UI:** row `RK_CLEAN` last in SYSTEM (closed: `nsec_vis()` + 3 rows); view `X_CLEAN` on the `sys_text()` / `draw_sys()`
+   path with one centred button while armed or running (`sys_one()`); ring in `arc_targets()`; strings `TX_CL_*`.
+6. **Exit:** one best-effort word 20 = 0 when Meraki+ exits with a cycle armed or running.
+7. **SIM:** state `clean`, `shown.x` = `"clean"`, layout `clean` / `stop` / `cancel`, ctrl `page clean`; `mcu_sim.py` models
+   the program and the `lever` events ([sim/CONTRACT.md](../../sim/CONTRACT.md), last addendum).
+8. **Tests:** self-test sections *cleaning cycle* and *cleaning reminder* in EN and DA; scenarios `backflush_clean`,
+   `backflush_stop`, `backflush_reminder`; previews 163–171.
+9. **The reminder** (Meraki+'s own; stock has none — its `getClearTipValue` is only read at start-up and set by the tutorial's
+   "don't show next time" box): record `clr` in the own file `/new_customer/merakiplus/clean` (`clr_load` / `clr_save`, atomic like
+   the schedule): `remind`, `last`, `since` (local day numbers). `clean_set()` → `clr_done()` at DONE; `clr_step()` once a second
+   starts the count the first time the clock is set and restarts it for a record from the future. `clr_due()` = remind and
+   `CLEAN_DUE_DAYS` (30) since `last` (or `since`), only with a set clock. Shown as `hm.hint3` on HOME (the pill *CLEANING IS DUE*, `clean_pill()`,
+   target `T_CLEANH` → `clean_open()` over HOME), the row value (`clean_row_text()`: DUE / the age / BACK-FLUSH) and PREP's footer 2
+   (*LAST RUN · …*). Setting `S_CLEANREM` (SF_OWN, a SCHEDULE row, default ON). `TX_SL_CLEARTIP` is renamed *HIDE CLEAN GUIDE*.
+   Illustrations: glyph `G_CLEAN` / `IC_CLEAN` (0x0C, two sparkles) in the title, the pill and the row's DUE; PREP's numbers in
+   rings (the step strings start with "N · ", checked by the self-test); in the hero field (y 128–218, hero centre 164) at y 205 a
+   lever track with a knob sliding right every 1.6 s while armed, then four pulse dots (`cln.pulses`, a halo while `cln.pump`).
+   SIM: state `clean.remind / due / age / last / since`, layout `clean_hint`, ctrl `save` `clean_reminder`, env `MERAKIPLUS_CLEANFILE`.
+
+## CHANGES-v6.27 — CHANGELOG page (SYSTEM › UPDATES › CHANGELOG)
+
+The description for users is [ui-guide.md §25](../ui-guide.md). Display only: no frame, no file written.
+
+1. **Data:** `src/merakiplus_changelog.h` (`LOG_REL[]`: version, date, up to `LOG_MAXL` = 12 upper-case lines) is
+   generated from the `### On the machine` subsections of the released `CHANGELOG.md` sections by
+   `tools/gen_changelog_h.py`; `tests/hygiene.py` regenerates it and fails on a difference. A release PR regenerates it
+   after moving the Unreleased blocks into the release section.
+2. **Page:** `PG_LOG`, drawn like DIAGNOSE (`static_diag` title, `draw_log`, `scroll_max` from `log_bottom`). `log_build()`
+   merges: the available / staged release (`upd.notes`, up to 12), the built-in releases not newer than this build, the
+   running version, and the versions with a directory in `rel/` (`log_scan()` at open: `<version>-<sha8>`, not `.stage-*` /
+   `.damaged-*`), sorted by version, newest first. Status: `LS_RUN` (green *RUNNING NOW*), `LS_INST`, `LS_AVAIL`, `LS_STAGED`.
+3. **Navigation:** `T_LOG` = the CHANGELOG pill under UPDATES' buttons (`LOGB_*`; hit-tested before `sys_one()`, so it
+   also works when the view is locked) and the install view's notes when there are more than four. `log_enter()` closes
+   the view and slides the page in; `nav_back()` on `PG_LOG` calls `log_close()`, which reopens the view it came from
+   (the install view only while a release is available or staged) in the same slide.
+4. **Notes:** `upd.notes[UPD_NOTES]` (12); the status file is read with a 4 KiB buffer and `notesN` keys 1..12.
+   `merakiplus_upd` `NOTES_N` = 12, status buffer 4 KiB. The install view shows up to four lines, or three and
+   `TX_UPD_I_MORE`.
+5. **Tests:** self-test `st_log` (8 checks), previews 172–175, SIM ctrl `page log`, page key `log`, layout `changelog`.
+
 ## Appendix A — string table (id / EN / DA)
 
 <!-- I18N-APPENDIX:BEGIN (generated by i18n_appendix.py — edit STR_TABLE in merakiplus.c, not here) -->
 
-**665 string ids × 2 languages** (81 are the same in EN and DA: units, proper names, technical words and commands). Class = the field the string is shown in; the self-test measures every classified string in both languages against the field's pixel budget (`-` = measured in its context by the layout tests). `%s`/`%d` are placeholders for numbers and names; text in `code font` inside a string is shown in lower case (paths, commands). Source: `round_v6/strings.tsv` (`--dump-strings`). The EN and DA columns are the UI's actual strings and are deliberately kept in both languages.
+**723 string ids × 2 languages** (92 are the same in EN and DA: units, proper names, technical words and commands). Class = the field the string is shown in; the self-test measures every classified string in both languages against the field's pixel budget (`-` = measured in its context by the layout tests). `%s`/`%d` are placeholders for numbers and names; text in `code font` inside a string is shown in lower case (paths, commands). Source: `round_v6/strings.tsv` (`--dump-strings`). The EN and DA columns are the UI's actual strings and are deliberately kept in both languages.
 
 
 **Units (identical in both languages)**
@@ -2766,8 +2827,8 @@ separate helper `merakiplus_nfc` (src/merakiplus_nfc.c); this process only sees 
 | `TX_SL_HOTSC` | - | `WATER SHORTCUT` | `VAND-GENVEJ` |
 | `TX_SN_HOTSC` | note | `STOCK UI HOME SHORTCUT` | `STOCK-UI HJEM-GENVEJ` |
 | `TX_SL_DST` | - | `DAYLIGHT SAVING` | `SOMMERTID` |
-| `TX_SL_CLEARTIP` | - | `CLEANING REMINDER` | `RENSE-PÅMINDELSE` |
-| `TX_SN_CLEARTIP` | note | `STOCK UI TIP` | `STOCK-UI TIP` |
+| `TX_SL_CLEARTIP` | - | `HIDE CLEAN GUIDE` | `SKJUL RENSEGUIDE` |
+| `TX_SN_CLEARTIP` | note | `STOCK UI · SKIPS ITS CLEANING TUTORIAL` | `STOCK-UI · SPRINGER RENSEGUIDEN OVER` |
 | `TX_SL_TIMEMODE` | - | `TIME FORMAT` | `TIDSFORMAT` |
 | `TX_SL_AUTOTIME` | - | `AUTO TIME` | `AUTO-TID` |
 | `TX_SN_AUTOTIME` | note | `STOCK UI NETWORK TIME` | `STOCK-UI NETVÆRKSTID` |
@@ -3102,8 +3163,8 @@ separate helper `merakiplus_nfc` (src/merakiplus_nfc.c); this process only sees 
 | `TX_DV_YES` | diag-value | `YES` | `JA` |
 | `TX_DV_NO` | diag-value | `NO` | `NEJ` |
 | `TX_DV_MAINS` | - | `%u V · %u HZ` | `%u V · %u HZ` |
-| `TX_DV_VERSION` | - | `MERAKI+ V6.26` | `MERAKI+ V6.26` |
-| `TX_DV_VERSION_RO` | - | `MERAKI+ V6.26 RO` | `MERAKI+ V6.26 RO` |
+| `TX_DV_VERSION` | - | `MERAKI+ V6.27` | `MERAKI+ V6.27` |
+| `TX_DV_VERSION_RO` | - | `MERAKI+ V6.27 RO` | `MERAKI+ V6.27 RO` |
 
 **Other**
 
@@ -3148,6 +3209,15 @@ separate helper `merakiplus_nfc` (src/merakiplus_nfc.c); this process only sees 
 | `TX_UPD_I_TITLE` | - | `%s AVAILABLE` | `%s TILGÆNGELIG` |
 | `TX_UPD_I_SUB` | - | `INSTALLED %s` | `INSTALLERET %s` |
 | `TX_UPD_I_NONOTES` | note | `NOTES: SEE THE RELEASE ON GITHUB` | `NOTER: SE UDGIVELSEN PÅ GITHUB` |
+| `TX_UPD_I_MORE` | status | `+%d MORE · CHANGELOG` | `+%d MERE · ÆNDRINGSLOG` |
+| `TX_PG_LOG` | page-title | `CHANGELOG` | `ÆNDRINGSLOG` |
+| `TX_LOG_B` | wide-button | `CHANGELOG` | `ÆNDRINGSLOG` |
+| `TX_LOG_RUN` | status | `RUNNING NOW` | `KØRER NU` |
+| `TX_LOG_INST` | status | `INSTALLED` | `INSTALLERET` |
+| `TX_LOG_AVAIL` | status | `AVAILABLE` | `TILGÆNGELIG` |
+| `TX_LOG_STAGED` | status | `STARTS AT NEXT START` | `STARTER VED NÆSTE START` |
+| `TX_LOG_NONE` | full-line | `NO NOTES ON THIS MACHINE` | `INGEN NOTER PÅ MASKINEN` |
+| `TX_LOG_HEAD` | - | `V%s · %d %s %d` | `V%s · %d. %s %d` |
 | `TX_UPD_I_STATUS` | status | `DOWNLOADS ONLY AFTER YOUR CHOICE` | `HENTER FØRST NÅR DU HAR VALGT` |
 | `TX_UPD_I_STAGED` | status | `DOWNLOADED · STARTS AT NEXT START` | `HENTET · STARTER VED NÆSTE START` |
 | `TX_UPD_I_NOTE` | note | `INSTALLS ONLY WHILE THE MACHINE IS IDLE` | `INSTALLERES KUN NÅR MASKINEN ER LEDIG` |
@@ -3585,6 +3655,48 @@ separate helper `merakiplus_nfc` (src/merakiplus_nfc.c); this process only sees 
 
 | id | class | EN | DA |
 |---|---|---|---|
+| `TX_CL_ROW` | - | `CLEANING` | `RENGØRING` |
+| `TX_CL_ROWV` | - | `BACK-FLUSH` | `RETURSKYL` |
+| `TX_CL_TITLE` | - | `BACK-FLUSH` | `RETURSKYL` |
+| `TX_CL_SUB` | - | `CLEANS THE GROUP HEAD` | `RENSER GRUPPEHOVEDET` |
+| `TX_CL_P1` | - | `1 · FIT THE BLIND BASKET` | `1 · SÆT BLINDFILTERET I` |
+| `TX_CL_P2` | - | `2 · ADD 1 TSP OF DETERGENT` | `2 · KOM 1 TSK RENSEMIDDEL I` |
+| `TX_CL_P3` | - | `3 · LOCK IN THE PORTAFILTER` | `3 · SPÆND PORTAFILTERET FAST` |
+| `TX_CL_S_PREP` | status | `THEN START AND MOVE THE LEVER` | `TRYK START OG FLYT SÅ GREBET` |
+| `TX_CL_N_PREP` | note | `RUN IT TWICE · NO DETERGENT THE 2ND TIME` | `KØR TO GANGE · 2. GANG UDEN RENSEMIDDEL` |
+| `TX_CL_F_PREP1` | foot-1 | `4 PUMP PULSES · ABOUT 30 S` | `4 PUMPESTØD · CA. 30 S` |
+| `TX_CL_F_PREP2` | foot-2 | `RECOMMENDED EVERY MONTH` | `ANBEFALES HVER MÅNED` |
+| `TX_CL_H_LEVER` | - | `MOVE THE LEVER` | `FLYT GREBET` |
+| `TX_CL_S_LEVER` | status | `TO THE RIGHT · THE CYCLE STARTS` | `TIL HØJRE · FORLØBET STARTER` |
+| `TX_CL_N_ARMED` | note | `CANCELS BY ITSELF IN %d S` | `ANNULLERES SELV OM %d S` |
+| `TX_CL_F_STOP1` | foot-1 | `LEVER BACK = STOP` | `GREBET TILBAGE = STOP` |
+| `TX_CL_F_STOP2` | foot-2 | `AT ANY TIME` | `NÅR SOM HELST` |
+| `TX_CL_S_PULSE` | status | `PUMP ON · PULSE %d OF 4` | `PUMPEN KØRER · STØD %d AF 4` |
+| `TX_CL_S_PAUSE` | status | `PAUSE BETWEEN PULSES` | `PAUSE MELLEM STØD` |
+| `TX_CL_S_REST` | status | `FINISHING` | `AFSLUTTER` |
+| `TX_CL_N_RUN` | note | `MOVE THE LEVER BACK TO STOP` | `FLYT GREBET TILBAGE FOR AT STOPPE` |
+| `TX_CL_H_STOPPED` | - | `STOPPED` | `STOPPET` |
+| `TX_CL_S_BACK` | status | `MOVE THE LEVER BACK` | `FLYT GREBET TILBAGE` |
+| `TX_CL_S_EMPTY` | status | `EMPTY AND RINSE THE BLIND BASKET` | `TØM OG SKYL BLINDFILTERET` |
+| `TX_CL_S_STOPPED` | status | `THE CYCLE DID NOT FINISH` | `FORLØBET BLEV IKKE FÆRDIGT` |
+| `TX_CL_N_AGAIN` | note | `THEN ONCE MORE WITHOUT DETERGENT` | `SÅ EN GANG TIL UDEN RENSEMIDDEL` |
+| `TX_CL_F_DONE1` | foot-1 | `BRUSH THE SHOWER SCREEN` | `BØRST BRUSESIEN` |
+| `TX_CL_F_DONE2` | foot-2 | `WIPE OFF ANY RESIDUE` | `TØR RESTER AF` |
+| `TX_CL_B_START` | button | `START` | `START` |
+| `TX_CL_B_AGAIN` | button | `AGAIN` | `IGEN` |
+| `TX_CL_B_STOP` | button | `STOP` | `STOP` |
+| `TX_CL_B_CLOSE` | button | `CLOSE` | `LUK` |
+| `TX_SL_CLEANREM` | - | `CLEANING REMINDER` | `RENSE-PÅMINDELSE` |
+| `TX_SN_CLEANREM` | note | `ON HOME · A MONTH AFTER THE LAST RUN` | `PÅ HOME · EN MÅNED EFTER SIDSTE KØRSEL` |
+| `TX_CL_V_DUE` | - | `DUE` | `TID NU` |
+| `TX_CL_V_TODAY` | - | `TODAY` | `I DAG` |
+| `TX_CL_V_YDAY` | - | `YESTERDAY` | `I GÅR` |
+| `TX_CL_V_DAYS` | - | `%d DAYS AGO` | `%d DAGE SIDEN` |
+| `TX_CL_F_LAST` | foot-2 | `LAST RUN · %s` | `SIDST KØRT · %s` |
+| `TX_CL_C_DUE` | - | `CLEANING IS DUE` | `TID TIL RENGØRING` |
+| `TX_CL_G_LEVER` | toast | `MOVE THE LEVER BACK FIRST` | `FLYT GREBET TILBAGE FØRST` |
+| `TX_CL_T_TIMEOUT` | toast | `CANCELLED · LEVER NOT MOVED` | `ANNULLERET · GREB IKKE FLYTTET` |
+| `TX_CL_T_STOP` | toast | `STOPPING THE CLEANING…` | `STOPPER RENGØRINGEN…` |
 | `TX_O_SWITCHED` | console | `== merakiplus: runtime switch B->A (user button): stock UI pid %d started from /customer/demo_v9; merakiplus exits\n` | `== merakiplus: runtime-skift B->A (bruger-knap): stock-UI pid %d startet fra /customer/demo_v9; merakiplus afslutter\n` |
 | `TX_O_RESTART` | console | `== merakiplus: STOCK UI NEEDS A RESTART OF demo_v9 FOR NEW VALUES:   kill $(pidof demo_v9)\n==        (config.json changed by merakiplus; the watchdog restarts it, the boot push syncs the controller)\n` | `== merakiplus: STOCK-UI KRAEVER GENSTART AF demo_v9 FOR NYE VAERDIER:   kill $(pidof demo_v9)\n==        (config.json aendret af merakiplus; watchdog genstarter, boot-push synker controlleren)\n` |
 | `TX_O_CFGCHANGED` | console | `== merakiplus: config.json changed %d time(s) - no paused stock UI is waiting; the next stock start reads it itself\n` | `== merakiplus: config.json aendret %d gang(e) - intet pauset stock-UI venter; naeste stock-start laeser den selv\n` |
