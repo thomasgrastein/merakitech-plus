@@ -3095,7 +3095,8 @@ static void settings_load(void){
  *   word112 = (preInfusionSwitch ? 0x0100 : 0) | (preInfusionPressure & 0xFF)
  *   word113 = (preInfusionTime << 8) | (breakTime & 0xFF)          word114 = headTemper (whole °C; MCU x10)
  * The MCU recipe 0x1E10 reads word112 lo (only 3/4 are handled), copies word113 hi -> lo
- * (breakTime is overwritten) and uses word13 + word113_lo as the pre-infusion duration. */
+ * (breakTime is overwritten); brew-ctl uses word113_lo as the pre-infusion length (s) and
+ * word13 + word113_lo as the brew time limit (PARITY §4). */
 static uint16_t pack112(int sw,int press){ return (uint16_t)((sw?0x0100:0)|(press&0xFF)); }
 static uint16_t pack113(int t,int brk){ return (uint16_t)(((t&0xFF)<<8)|(brk&0xFF)); }
 

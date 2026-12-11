@@ -20,8 +20,8 @@
    - **word112** = `(preInfusionSwitch << 8) | preInfusionPressure` (high byte = switch/pro_sw, low byte = pressure).
    - **word113** = `(preInfusionTime << 8) | breakTime` (high byte = pre-inf time, low byte = pause).
    - **word114** = `headTemper` (whole °C, the MCU multiplies by 10).
-8. **Word 14 is multiplexed** between `steamGears` (steam gear) and the pre-infusion pressure role in the recipe block. The MCU's recipe function `0x1E10` reads the **low byte of word112** (pressure) and only handles pressure **3 or 4**.
-9. **Word 13 (pre-inf time parameter) is hard-coded to 60 at boot** but **is overwritten by the MCU's recipe function `0x1E10`** during brew setup (if `preInfusionSwitch` is on). `preInfusionTime` (word113 hi) is copied by the MCU to word113 lo and is part of the timing `word13 + word113_lo`.
+8. **Word 14 is `steamGears`** (the MCU's debug output calls it "steam gear"). It was listed here as multiplexed with the pre-infusion pressure because `0x1E10` seemed to write it; that store goes to RAM, not to word 14 (§4). The MCU's recipe function `0x1E10` reads the **low byte of word112** (pressure) and only handles pressure **3 or 4**.
+9. **Word 13 is the brew time limit in seconds**, 60 at boot and in every brew block. The MCU's recipe function `0x1E10` does **not** change it (§4). `preInfusionTime` (word113 hi) is copied by the MCU to word113 lo, which is the pre-infusion length in seconds; the brew stops at `word13 + word113_lo`.
 10. **The MCU has NO range checks on cmd6** (a plain `memcpy` + ACK, registermap §3). **The original UI's limits are the only guard.** merakiplus must enforce the same min/max/step — otherwise extreme values can reach the MCU unfiltered.
 
 ---
@@ -114,7 +114,7 @@ Confidence: **H**=high (unambiguous code + live), **M**=medium (code, not live-v
 
 ¹ **Picker max not fully mapped:** the value formula is proven (see §2.1.1), but the number of roller options in the picker is not directly visible (the picker navigation is anomalous, see §6.6). min + step are certain; max is given as an MCU/config-consistent estimate. Verify when the device is online.
 ² The pre-infusion fields are packed into **word112/113** and sent together as `sub112 len2` (words 112+113) or `len3` (+114). Single-field writes do not exist; the whole word112/113 is written with the other byte preserved.
-³ **The MCU's recipe function `0x1E10` only handles pressure 3 or 4** (sets different word13/14/17 or word15/16/18 depending on the mains voltage 120/220 V). Other pressure values are ignored by the MCU. The UI formula is `idx+3` (min 3).
+³ **The MCU's recipe function `0x1E10` only handles pressure 3 or 4** (it sets pre-infusion targets in the controller's RAM, different for 120 and 220 V — §4). Other pressure values are ignored by the MCU. The UI formula is `idx+3` (min 3).
 
 #### 2.1.1 Value formulas from the roller index (proven in the onClick code)
 * **Grind weight** [0xf4984]: `word4 = (roller1_sel+1)*10 + roller2_sel`. roller1 = 01..30 (`lvgl_roller_create(1,30)` [0xf4c8c]), roller2 = 0..9. → 10..309 (1.0–30.9 g).
@@ -203,8 +203,8 @@ Call: home onClick [0x109700]. Before that: word9=1 [0x109584], word39=0 (clear 
 | 10 | (reserved) | 0 | — |
 | 11 | **brew_set_temp** | **870** | = config brewTemper |
 | 12 | (reserved) | 0 | — |
-| 13 | brew_recipe_param (pre-inf) | 60 | see §6.3 (overwritten by MCU 0x1E10) |
-| 14 | steam_gear / pre-inf pressure | 3 | = config steamGears (multiplexed) |
+| 13 | brew_time_limit (s) | 60 | the brew stops at word13 + pre-inf. time (§4); the MCU does not change it |
+| 14 | steam_gear | 3 | = config steamGears |
 | 15 | steam_recipe_param | 60 | sent along |
 | 16 | hotwater_auto | **0** | NOT hot water |
 | 17 | hotwater_weight | 400 | sent along (not used for brewing) |
@@ -336,7 +336,7 @@ Call: page_time_zone [0xeb570 len2], switch_ctr [0x103bc8 len2], tip_dec [0x1333
 
 ---
 
-## 4. MCU-side interpretation of pre-infusion (multiplexing details)
+## 4. MCU-side interpretation of pre-infusion
 
 The MCU's brew control `brew-ctl` [0x1e9c] calls the recipe function **`0x1E10`** during setup:
 ```
@@ -344,22 +344,36 @@ The MCU's brew control `brew-ctl` [0x1e9c] calls the recipe function **`0x1E10`*
 0x1E18: if 0 → word113 lo=0 (no pre-infusion), return
 0x1E1A: read word113 high byte (preInfusionTime)
 0x1E1E: copy to word113 low byte   ← preInfusionTime goes into the "breakTime" slot
+0x1E22: r0 = 0x20000028            ← the controller's brew state block in RAM, NOT the register table (0x20000F96)
+0x1E2A: [0x2000002D] = 1           ← the pre-infusion flag (the pump ISR phase-controls the pump while it is set)
 0x1E36: read word112 low byte (preInfusionPressure)
 0x1E34: compare mains voltage (0x78=120V / 0xdc=220V)
-  120V: pressure==3 → word17=840, word13=340, word14=360
-        pressure==4 → word17=840, word13=440, word14=460
-  220V: pressure==3 → word18=870, word15=300, word16=320
-        pressure==4 → word18=870, word15=350, word16=370
-  (other pressure values → no change)
+  120V: pressure==3 → [+0x22]=840, [+0x1A]=340, [+0x1C]=360
+        pressure==4 → [+0x22]=840, [+0x1A]=440, [+0x1C]=460
+  220V: pressure==3 → [+0x24]=870, [+0x1E]=300, [+0x20]=320
+        pressure==4 → [+0x24]=870, [+0x1E]=350, [+0x20]=370
+  (other pressure values → no change; offsets are into the RAM block at 0x20000028)
 ```
-After that, `brew-ctl` [0x1fd4] uses **`word13 + word113_lo`** as the pre-infusion duration (compared against a timer).
+> **Correction 2026-12-10 (issue #36, re-read of MEM03 V5.1.4):** earlier versions of this section read the stores above as
+> words 13–18. `0x1E10` reloads r0 with `0x20000028` at `0x1E22`, so they land in RAM. Offset 0x1A happens to equal 2 × 13,
+> which is where the misreading came from. Apart from word113 lo, `0x1E10` writes no register. The 340..460 values are the
+> voltage-dependent pre-infusion targets for word 51 described in [mains-voltage.md](../mains-voltage.md).
+
+After that, `brew-ctl` compares a **brew timer** (`0x2000003A`, i.e. `0x20000028 + 0x12`: zeroed at brew start, +1 per second
+from the 1 Hz tick `0x17EE`) against two limits:
+* **`0x2000`, pre-infusion:** while the timer ≤ **word113_lo** and `preInfusionSwitch` is on, it runs the pump loop `0x1D28`
+  and sets work_sta `|= 0x1006` (no bit 9). After that, `0x2018` clears the flag at `0x2000002D` and sets `|= 0x1206`. Bit 9
+  (pump) marks extraction, which is what Meraki+ shows as PRE-INFUSION → EXTRACTION. Pre-infusion therefore lasts
+  word113_lo to word113_lo + 1 s; the capture shows 6.06 s for a 6 s setting.
+* **`0x1FD4`, time limit:** once the timer ≥ **`word13 + word113_lo`**, the brew is stopped after 30 more passes (word 22 = 0).
+  word13 (60) is the brew time limit in seconds, extended by the pre-infusion time.
 
 **Parity consequences:**
 * `preInfusionSwitch` (word112 hi) **gates** the whole pre-infusion.
-* `preInfusionTime` (word113 hi) is copied to word113 lo and is part of the timing.
+* `preInfusionTime` (word113 hi) is copied to word113 lo, which is the pre-infusion length in seconds.
 * `preInfusionPressure` (word112 lo) selects a **fixed profile** (only 3/4 are handled).
 * `breakTime` (word113 lo) is **overwritten** by the MCU with preInfusionTime — i.e. the separate breakTime value has **no effect** in a standard brew (it is replaced). This is a firmware quirk; document it but do not expect breakTime to change the brew.
-* `word13` is hard-coded to 60 at boot, but overwritten by 0x1E10 (340/440) when preInfusionSwitch is on.
+* `word13` = 60 (boot push and every brew block) is the brew time limit in seconds. `0x1E10` does not change it.
 
 ---
 
