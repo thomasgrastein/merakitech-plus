@@ -1,18 +1,17 @@
 /* tinj_hold.c — touch injector with LONG-PRESS for the boot test's gesture verification.
  *
- * Based on workspace/tinj.c (same raw scaling via EVIOCGABS, same
- * event sequence). tinj.c's tap only holds 80 ms — the switcher gesture requires
- * ≥1.5 s per press, hence this variant. Does NOT touch tinj.c (shared artifact).
+ * Same raw scaling (EVIOCGABS) and event sequence as the tinj injector. tinj's tap
+ * only holds 80 ms — the switcher gesture requires ≥1.5 s per press, hence this variant.
  *
  * Usage:
  *   tinj_hold tap <x> <y>                 (80 ms, like tinj)
  *   tinj_hold hold <x> <y> <ms>           (long-press on one point)
- *   tinj_hold gesture                     (v6.12 DEFAULT: CENTER hold 5200 ms at
+ *   tinj_hold gesture                     (default: CENTER hold 5200 ms at
  *                                          (240,240) — background on stock home between
  *                                          the four buttons; the switcher's center gesture
  *                                          requires ≥5000 ms within radius 40)
  *   tinj_hold gesture center [x y] [ms]   (center hold, default (240,240) 5200 ms)
- *   tinj_hold gesture corner [x y]        (LEGACY fallback: 3×1600 ms hold + 300 ms
+ *   tinj_hold gesture corner [x y]        (fallback: 3×1600 ms hold + 300 ms
  *                                          gap, default (75,75) = top-left
  *                                          corner, background on stock home;
  *                                          span 5400 ms ≤ the switcher's 6 s window)
@@ -23,8 +22,8 @@
  * reach into it) → no actuator press. Center (240,240) is also background: the nearest
  * button edge is ~45 px away (measured: measure_stock_home.py) — keep the finger still.
  *
- * RAW RANGE: auto via EVIOCGABS; fallback = the device's constant 0..480 (FINDINGS
- * 'Gestus-debug'; not 4095). Same formula as switcher/merakiplus: raw = px*(max-min+1)/480.
+ * RAW RANGE: auto via EVIOCGABS; fallback = the device's constant 0..480 (not 4095).
+ * Same formula as switcher/merakiplus: raw = px*(max-min+1)/480.
  *
  * Build: zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -O2 \
  *            -Wall -Wextra -Werror -o tinj_hold tinj_hold.c

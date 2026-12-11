@@ -1,4 +1,4 @@
-/* merakiplus_upd_net.c — the updater's HTTPS client (docs/ota-plan.md §6.2, phase 3).
+/* merakiplus_upd_net.c — the updater's HTTPS client (docs/ota-plan.md §6.2).
  *
  * One GET at a time over TLS 1.2 (BearSSL, third_party/bearssl, statically linked — never the vendor's libcurl/OpenSSL):
  *   - trust: only the pinned roots of src/merakiplus_upd_anchors.h (tools/gen_anchors.py from the root certificates in keys/tls/);
@@ -312,7 +312,6 @@ static int one(mp_http *h, const char *host, const char *path, mp_sink sink, voi
     if (rl <= 0 || rl >= (int)sizeof req) { close(h->fd); return nfail(h, NE_HTTP, "request too long"); }
     if (br_sslio_write_all(&ioc, req, (size_t)rl) || br_sslio_flush(&ioc)) { r = io_fail(h, host); close(h->fd); return r; }
     h->tls_ok = 1;
-    /* headers */
     static char hdr[HDR_MAX + 1]; size_t hl = 0; char *end = 0;
     while (!end) {
         if (hl >= HDR_MAX) { close(h->fd); return nfail(h, NE_HTTP, "%s: response header too large", host); }
@@ -343,12 +342,11 @@ static int one(mp_http *h, const char *host, const char *path, mp_sink sink, voi
     }
     if (hdr_value(hdr, "Content-Encoding", v, sizeof v) == 1 && strcasecmp(v, "identity")) { close(h->fd); return nfail(h, NE_HTTP, "%s: compressed body", host); }
     if (clen >= 0 && h->limit >= 0 && clen > h->limit) { close(h->fd); return nfail(h, NE_LIMIT, "%s: body of %lld bytes exceeds the limit %lld", host, clen, h->limit); }
-    /* body */
     static unsigned char b[8192]; long long got = 0, left = clen;
     for (;;) {
         long long want = sizeof b;
         if (chunked) {
-            if (left <= 0) {                                         /* next chunk size line */
+            if (left <= 0) {
                 char line[32]; size_t k = 0;
                 if (left == 0 && got > 0) { unsigned char crlf[2]; if (rd(h, crlf, 1) <= 0 || rd(h, crlf + 1, 1) <= 0 || crlf[0] != '\r' || crlf[1] != '\n') goto trunc; }
                 for (;;) { unsigned char c; if (rd(h, &c, 1) <= 0) goto trunc; if (c == '\n') break; if (k < sizeof line - 1) line[k++] = (char)c; }

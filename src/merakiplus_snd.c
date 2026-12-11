@@ -15,7 +15,7 @@
  *
  * THE PATH IS THE STOCK ONE (reversed from the stock UI demo_v9 and its player libhvplayer.so; docs/audio.md):
  *  - WAV (our own PCM, audio/<name>.wav): what libhvplayer does after decoding (mm_audio_init 0x46B0 / mm_audio_play 0x45A8):
- *      dlopen libpthread.so.0 (RTLD_GLOBAL: libmi_common.so's sem_* / pthread_* symbols; v6.18.1),
+ *      dlopen libpthread.so.0 (RTLD_GLOBAL: libmi_common.so's sem_* / pthread_* symbols),
  *      libmi_common.so (RTLD_GLOBAL: libmi_ao.so's CamOs* symbols), libmi_sys.so, libmi_ao.so
  *      MI_SYS_Init()                                  (the stock UI calls it once at start; libhvplayer itself does not)
  *      MI_AO_SetPubAttr(0, {48000 Hz, 16 bit, mode 0, mono 0 / stereo 1, FrmNum 6, PtNumPerFrm 2048, CodecChn 0, Chn 1|2})
@@ -161,7 +161,7 @@ static void *sym(void *h, const char *n, int *ok) { void *p = h ? dlsym(h, n) : 
  * CamOsGetTimeOfDay, CamOsPrintf, ...) undefined: in the stock UI those come from libmi_common.so, which demo_v9 links
  * (libhvplayer.so NEEDs it too). So libmi_common.so is loaded first, RTLD_GLOBAL, then libmi_sys.so and libmi_ao.so.
  *
- * v6.18.1 (found on the real display): libmi_common.so in turn lists only libc.so.6 as DT_NEEDED but uses sem_post,
+ * On the real display, libmi_common.so in turn lists only libc.so.6 as DT_NEEDED but uses sem_post,
  * sem_wait, sem_init, ..., pthread_create, pthread_rwlock_*, pthread_spin_*, ... which glibc 2.28 has ONLY in
  * libpthread.so.0. demo_v9 links libpthread, so in the stock UI they are already in the global scope; a helper linked
  * with -ldl alone got "dlopen: libmi_common.so: undefined symbol: sem_post" (exit 4, no sound). So libpthread.so.0 is

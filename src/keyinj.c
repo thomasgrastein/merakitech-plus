@@ -1,4 +1,4 @@
-/* keyinj.c — EV_KEY injector for TESTING v6.14's power button on event1 (k62091).
+/* keyinj.c — EV_KEY injector for testing the power button on event1 (k62091).
  * Linux evdev write injection (same mechanism as tinj on event0): write() of a
  * struct input_event is delivered to all readers of the node — including merakiplus's kbd_poll.
  * Code 28 = the k62091 button (B: KEY=10000000). No EVIOCGRAB, no hardware actuator.
@@ -6,7 +6,7 @@
  * Why: on this device a PHYSICAL hold (>= ~1.5 s) cuts power to the display
  * (kernel/PMIC) WITHOUT delivering input events — so merakiplus's power-off path cannot be
  * triggered physically here. Injected events prove the power-off path (cmd8 + cmd6 sub0 len2 [0,0] + deep sleep)
- * on the LIVE v6.14 binary with the REAL MCU while the display stays alive (telnet/fb intact).
+ * on the live binary with the real MCU while the display stays alive (telnet/fb intact).
  * The power-ON half still requires a physical hold (the MCU only wakes on its own GPIO).
  *
  * Usage: keyinj click <ms> | keyinj down | keyinj up   (node: KEYINJ_DEV, default /dev/input/event1;

@@ -2,7 +2,7 @@
  *
  * Linux evdev supports write() of struct input_event → input_inject_event,
  * so events are delivered to all readers of /dev/input/event0 (including merakiplus).
- * Used ONLY for page-switch tap/swipe + REVERT tap during the verification round.
+ * Used only for page-switch tap/swipe and the REVERT tap.
  * Coordinates are chosen so they are also background on the original UI (between the four
  * round buttons / below them) → no actuator press if demo_v9 reads leftover events
  * after SIGCONT. GRIND/BREW coordinates are NEVER injected.
@@ -21,8 +21,8 @@
 #include <linux/input.h>
 
 static int fd=-1;
-/* raw range auto via EVIOCGABS; fallback = the device's constant 0..480 (FINDINGS
- * 'Gestus-debug' — not 4095). Same formula as switcher/merakiplus/tinj_hold. */
+/* raw range is read via EVIOCGABS; the fallback is the device's constant 0..480 (not 4095).
+ * Same formula as switcher/merakiplus/tinj_hold. */
 static int xmin=0,xmax=480,ymin=0,ymax=480;
 static void send(__u16 type,__u16 code,__s32 val){
     struct input_event ev; memset(&ev,0,sizeof ev);

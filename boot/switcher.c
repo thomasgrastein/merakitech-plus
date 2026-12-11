@@ -1,12 +1,11 @@
 /* switcher.c — boot-persistence daemon for MerakiTech Gen 1 (Sanbon SAT62091M).
  *
  * PURPOSE: Observe touch READ-ONLY and trigger a runtime switch A→B (stock UI → merakiplus)
- * on a secret gesture. v6.12 (GESTUS-FIX.md): ONE continuous hold ≥5000 ms
- * in the screen CENTER (within radius R of (240,240)) — no multi-press.
- * The corner gesture (3× long-press ≥1.5 s at x<90,y<90 within 6 s) is kept as
- * fallback (SWITCHER_GESTURE=corner).
+ * on a secret gesture: ONE continuous hold ≥5000 ms in the screen CENTER (within
+ * radius R of (240,240)), no multi-press. The corner gesture (3× long-press ≥1.5 s
+ * at x<90,y<90 within 6 s) is kept as fallback (SWITCHER_GESTURE=corner).
  *
- * GRAB BYPASS (FINDINGS 'Gestus-debug': stock demo_v9 grabs event0 EXCLUSIVELY
+ * GRAB BYPASS (stock demo_v9 grabs event0 EXCLUSIVELY
  * with EVIOCGRAB → a read-only switcher sees no events):
  *  (a) DUPLICATE NODE: opens ALL touch nodes (event0..9 with ABS_MT_POSITION_X,
  *      name TECHWIN/tw31xx or the same abs range) read-only at the same time and reads
@@ -17,19 +16,19 @@
  *      point_num in sysfs (a grab does not affect sysfs). If evdev is blind (0 events
  *      while sysfs sees touches) it switches automatically to sysfs polling (50 ms).
  *  (c) LD_PRELOAD SHIM (grab_shim.so): no-ops ioctl(EVIOCGRAB) for the stock process
- *      (/customer/demo_v9) via the env in demo.sh's guard line. Prepared locally; used
- *      by boot/ondevice/verify_gesture_v612.py if (a)+(b) fail on the device.
+ *      (/customer/demo_v9) via the env in demo.sh's guard line. Needed only if (a)+(b)
+ *      fail on the device.
  *  Source select: SWITCHER_SOURCE=auto|evdev|sysfs (default auto).
  *
- * DESIGN (see BOOT.md for full documentation):
+ * DESIGN (see docs/boot.md):
  *  - Opens input nodes O_RDONLY|O_NONBLOCK. NEVER EVIOCGRAB, NEVER writes to
  *    input/UART/fb/config. The stock UI's input queue is not affected.
  *  - In B mode merakiplus grabs touch exclusively (EVIOCGRAB) → the switcher gets no events
- *    and idles naturally. Switching B→A is handled by merakiplus's own button (BOOT.md §UI-krav).
+ *    and idles naturally. Switching B→A is handled by merakiplus's own button.
  *  - Mode is verified via readlink(/proc/<pid>/exe) for each pidof demo_v9:
  *      /customer/demo_v9     → A mode (stock)  → the gesture may switch to B
  *      /new_customer/demo_v9 → B mode (merakiplus)  → does nothing
- *      /new_customer/merakiplus/rel/<name>/demo_v9 → B mode (a release started by the v6.21 launcher)
+ *      /new_customer/merakiplus/rel/<name>/demo_v9 → B mode (a release started by the launcher)
  *      no demo_v9            → does nothing
  *  - The watchdog race is avoided with SIGSTOP-first: test.sh only checks ps-grep "demo_v9"
  *    (1 s loop). Kill→wait→launch would leave a window where the watchdog
@@ -39,8 +38,8 @@
  *    log rotation at 64 KB, no reboot, no writes outside /tmp.
  *
  * RAW RANGE: auto-detected via EVIOCGABS on open (also works on a grabbed
- * node — a grab does not block ioctl). The device's actual range is 0..480 (FINDINGS
- * 'Gestus-debug'); the fallback constant is therefore 480 (not 4095). Same formula as
+ * node — a grab does not block ioctl). The device's actual range is 0..480; the
+ * fallback constant is therefore 480 (not 4095). Same formula as
  * tinj.c/merakiplus: screen = (raw−min)·480/(max−min+1). The SIM keeps its declared
  * 0..4095 (sim/proto.py) and passes SWITCHER_RAW_MAX=4095 in file mode.
  *
@@ -57,7 +56,7 @@
  *   SWITCHER_HOLD_MS     minimum hold time (default 5000 center / 1500 corner)
  *   SWITCHER_CENTER_X/Y  gesture center (default 240/240)
  *   SWITCHER_CENTER_R    gesture radius in px (default 40; the stock buttons' edge
- *                        is ~45 px from center — 60 would overlap, see GESTUS-FIX.md)
+ *                        is ~45 px from center — 60 would overlap)
  *   SWITCHER_INPUT       explicit input node (otherwise autodiscovery, all touch nodes)
  *   SWITCHER_INPUT_FILE  read a raw input_event stream from a file/FIFO instead of a node
  *                        (gesture timing follows event timestamps, not wall clock)
@@ -116,7 +115,7 @@ struct sw_input_event {
 #define SW_EVIOCGABS(abs)  SW_IOC(SW_IOC_READ,'E',0x40+(abs),24)
 struct sw_input_absinfo { int32_t value, minimum, maximum, fuzz, flat, resolution; };
 
-/* ---- gesture parameters (BOOT.md §2 + GESTUS-FIX.md) ---- */
+/* ---- gesture parameters ---- */
 #define SCREEN_W      480
 #define SCREEN_H      480
 #define CORNER_X      90     /* fallback: top-left corner x<90 && y<90 */
@@ -130,7 +129,7 @@ struct sw_input_absinfo { int32_t value, minimum, maximum, fuzz, flat, resolutio
 #define CENTER_Y_D    240
 #define CENTER_R_D    40     /* safe radius: stock button edge ~45 px from center */
 #define HOLD_MS_D     5000   /* center: one continuous hold ≥5 s */
-#define RAW_MAX_D     480    /* the device's actual ABS_MT max (FINDINGS Gestus-debug) */
+#define RAW_MAX_D     480    /* the device's actual ABS_MT max */
 
 /* Debug hook: NULL in the self-test, logline in the daemon (shared by the gesture state machine). */
 static void (*sw_dbg)(const char *fmt, ...) = NULL;
@@ -318,7 +317,7 @@ static int gesture_feed(Gesture *g, uint16_t type, uint16_t code, int32_t value,
     return 0;
 }
 
-/* Sysfs sample (bypass b): point_num > 0 = finger down at (x,y) SCREEN pixels.
+/* Sysfs sample: point_num > 0 = finger down at (x,y) SCREEN pixels.
  * The driver only updates on touch changes → the polling caller passes mono time.
  * Returns 1 on trigger (release after a valid hold). */
 static int gesture_sysfs_sample(Gesture *g, int x, int y, int points, int64_t now_ms)
@@ -341,7 +340,7 @@ static int gesture_sysfs_sample(Gesture *g, int x, int y, int points, int64_t no
 typedef enum { MODE_NONE = 0, MODE_A, MODE_B } Mode;
 typedef enum { ACT_SWITCH_A = 0, ACT_IDLE_B, ACT_IDLE_NONE, ACT_IDLE_MIXED } Action;
 
-/* v6.21 (OTA phase 1b): /new_customer/demo_v9 is the launcher, which exec()s a release
+/* /new_customer/demo_v9 is the launcher, which exec()s a release
  * /new_customer/merakiplus/rel/<name>/demo_v9 (same PID) — both are B mode. */
 #define REL_PREFIX "/new_customer/merakiplus/rel/"
 static Mode classify_exe(const char *exe)
@@ -556,7 +555,7 @@ static int probe_node(const char *path, AbsProbe *p, char *name, size_t namesz, 
     return fd;
 }
 
-/* Input discovery (bypass a): ALL touch nodes are opened read-only at the same time.
+/* Input discovery: ALL touch nodes are opened read-only at the same time.
  * event0 first (proven touch node), then event1..9; duplicates (same name
  * or same abs range) are kept — a duplicate that stock does not grab delivers events.
  * Returns the number of nodes; gesture ranges are set from the preferred node. */
@@ -597,7 +596,7 @@ static int open_nodes(Node *nodes, Gesture *g)
     return n;
 }
 
-/* ---- sysfs probe (bypass b): tw31xx's lu_coordinate_x/y + point_num ---- */
+/* ---- sysfs probe: tw31xx's lu_coordinate_x/y + point_num ---- */
 static int sysfs_open_dir(Sysfs *s, const char *dir)
 {
     char p[200];
@@ -803,7 +802,7 @@ int main(void)
             continue;
         }
         int64_t now = mono_ms();
-        /* --- evdev: read ALL nodes (bypass a); feed only if source=evdev --- */
+        /* --- evdev: read ALL nodes; feed only if source=evdev --- */
         for (int i = 0; i < npfd; i++) {
             if (pfds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
                 if (filemode) {
@@ -863,7 +862,7 @@ int main(void)
                 if (nodes[i].fd >= 0) nodes[w++] = nodes[i];
             nnodes = w;
         }
-        /* --- sysfs (bypass b): poll + source arbitration --- */
+        /* --- sysfs: poll + source arbitration --- */
         if (sys.ok) {
             int sx = 0, sy = 0, pn = 0;
             if (sysfs_sample(&sys, &sx, &sy, &pn)) {
@@ -1085,7 +1084,7 @@ int main(void)
     pick_ranges(&p, &a, &b, &c, &d);
     CHECK(a == 5 && b == 4000 && c == 6 && d == 4001, "pick_ranges: ST-only probe is used");
 
-    /* 15: sysfs sample (bypass b): center hold via polling */
+    /* 15: sysfs sample: center hold via polling */
     gesture_init(&g, 0, 480, 0, 480); T = 1100000; trig = 0;
     trig |= gesture_sysfs_sample(&g, 240, 240, 1, T);
     T += 2600; trig |= gesture_sysfs_sample(&g, 240, 240, 1, T);
@@ -1164,7 +1163,7 @@ int main(void)
     ev(&g, EV_SYN_, SYN_REPORT_, 0, &trig);
     CHECK(trig == 1, "center: MT-only stream (tracking-id) → trigger");
 
-    /* 21: corner window expiry + taps between holds (legacy kept) */
+    /* 21: corner window expiry + taps between holds */
     gesture_init(&g, 0, 4095, 0, 4095); gesture_set_corner(&g, 0); T = 1700000; trig = 0;
     trig |= hold(&g, 45, 45, 1600, 300);
     trig |= hold(&g, 45, 45, 1600, 0);
