@@ -162,8 +162,7 @@ builds on their machines, so a release is a decision, not a side effect.
 **Version discipline.** Feature, fix and tooling PRs keep `VERSION` and `MERAKIPLUS_VERSION` at the last released
 version and add their `CHANGELOG.md` entry under `## [Unreleased]`, including a `### On the machine` subsection: 1–12
 bullets, plain ASCII, at most 36 characters each — the ultrashort release notes the display shows in SYSTEM › UPDATES
-(`tests/hygiene.py` checks it). A shipped binary they change is rebuilt with the unchanged version string. Only a release
-PR assigns a version.
+(`tests/hygiene.py` checks it). A shipped binary they change is rebuilt with the unchanged version string.
 
 1. A release PR bumps the version (`VERSION` in `tools/merakiplus.py` **and** `MERAKIPLUS_VERSION`
    in `src/merakiplus.c`), moves the `Unreleased` changelog entries into the new version and, for device changes,
@@ -177,8 +176,7 @@ PR assigns a version.
    — see [docs/signing.md](docs/signing.md). Only then can the release be installed: the installer is **signed by
    default** and refuses unsigned files unless `--allow-unsigned` is given (development builds).
 
-Details: [docs/release-process.md](docs/release-process.md). Do not bump the version or trigger the
-release workflow without prior agreement. CI may build and test any commit; publishing a release
+Details: [docs/release-process.md](docs/release-process.md). CI may build and test any commit; publishing a release
 (version tag + assets) and signing it are reserved to the maintainer.
 
 ## Bug reports

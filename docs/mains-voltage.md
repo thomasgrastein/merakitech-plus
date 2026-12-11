@@ -72,5 +72,5 @@ except for the points listed above. The vendor says the versions differ in the h
    outlet, or the supply is outside 85–135 V. **Unplug it** and contact the vendor.
 4. **Do not try to change `set_voltage`.** It is a factory setting that must match the heater
    hardware. Setting a 220–240 V machine to 120 would only bypass the protection.
-5. Treat the ≈BAR pressure estimate as about 25 % high (see above) until it is calibrated on a 120 V
-   machine. Sharing a DIAGNOSTICS photo plus a pre-infusion graph in an issue would let us fix the anchor.
+5. Treat the ≈BAR estimate as about 25 % high on 120 V (see above). A DIAGNOSTICS photo and a pre-infusion
+   graph in an issue would let us fix the anchor.

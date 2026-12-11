@@ -35,7 +35,7 @@ Safety model (see README "Security and OTA" and the disclaimer):
   * No reboot is ever sent. Activation uses the vendor watchdog (exec-reload) or a
     stop-first runtime switch (SIGSTOP old UI, start new, verify, then kill old; on failure
     the old UI is resumed with SIGCONT).
-  * Since v6.21 (docs/ota-plan.md phase 1b) every Meraki+ version lives complete in its own release
+  * Every Meraki+ version lives complete in its own release
     directory /new_customer/merakiplus/rel/<version>-<sha>/ (UI, sound helper, sounds, MANIFEST), staged
     under .stage-<name> and renamed into place after a sync. A small launcher becomes /new_customer/demo_v9:
     it starts the release named by the state file ota/state (written tmp -> sync -> rename -> sync) and
@@ -59,7 +59,6 @@ import random
 import re
 import socket
 import sys
-import tempfile
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -79,7 +78,7 @@ BIN_MD5 = {
     "merakiplus_upd": "8fa18c3f6d7fa39bc2f08968d53d7350",          # OTA phase 3: the on-device updater (in every release directory)
     "merakiplus_nfc": "e342db1e56c08eb22c3dbf2272ee7128",          # CoffeeSense NFC: the tag reader (in every release directory)
 }
-# v6.18: Meraki+'s own sounds (tools/gen_audio.py; docs/audio.md; v6.19: marimba / glockenspiel timbres) — installed next to the sound helper
+# Meraki+'s own sounds (tools/gen_audio.py; docs/audio.md) — installed next to the sound helper
 AUDIO_MD5 = {
     "start.wav": "a03cb807d1cdb629b0614fdb740ec71d",
     "ready_extract.wav": "4e7e24f18a80ee2f237e2f5ed220afbe",
@@ -103,7 +102,7 @@ AUDIO_SHA256 = {
 }
 MERAKIPLUS_MARK = "@(#)merakiplus "        # embedded in every Meraki+ binary (src/merakiplus.c MERAKIPLUS_MARK)
 LAUNCHER_MARK = "@(#)merakiplus-launcher "  # only in the launcher (src/merakiplus_boot.c)
-RELOAD_MARK = "/tmp/merakiplus_reload"     # a UI that contains this string can exec-reload itself (v6.21+)
+RELOAD_MARK = "/tmp/merakiplus_reload"     # a UI that contains this string can exec-reload itself
 
 # ---- device layout (vendor A/B scheme, see docs/boot.md) ----
 A_DIR, B_DIR = "/customer", "/new_customer"
@@ -116,10 +115,10 @@ BAK_B = BOOTDIR + "/demo_v9.vendor"                     # slot B's original bina
 BAK_B_ABSENT = BOOTDIR + "/demo_v9.vendor.absent"       # marker: slot B had no binary
 BAK_SH = BOOTDIR + "/demo.sh.bak"                       # original /customer/demo.sh
 STATE = BOOTDIR + "/merakiplus.state"
-SND_HELPER = OURDIR + "/merakiplus_snd"                 # v6.18: plays a sound via the display's own libmi_ao.so
-AUDIO_DIR = OURDIR + "/audio"                           # v6.18: start.wav, ready_extract.wav, ready_steam.wav
+SND_HELPER = OURDIR + "/merakiplus_snd"                 # plays a sound via the display's own libmi_ao.so
+AUDIO_DIR = OURDIR + "/audio"                           # start.wav, ready_extract.wav, ready_steam.wav
 SWITCHER, SHIM = BOOTDIR + "/switcher", BOOTDIR + "/grab_shim.so"
-# v6.21 (docs/ota-plan.md §5.2): release directories + the launcher's state
+# release directories + the launcher's state (docs/ota-plan.md §5.2)
 NFC_KEY = OURDIR + "/nfc.key"                           # CoffeeSense NFC: an optional user-supplied key file (never shipped); revert removes it
 REL_DIR = OURDIR + "/rel"                               # rel/<version>-<sha8>/{demo_v9, merakiplus_snd, audio/, MANIFEST}
 OTA_DIR = OURDIR + "/ota"
@@ -567,7 +566,7 @@ def repo_root():
 
 def get_binary(name, args, out, sub="bin"):
     """Local bin/<name> (git clone) or download from GitHub raw; md5-verified either way.
-    sub="audio": the same for audio/<name> (v6.18), gated by AUDIO_MD5."""
+    sub="audio": the same for audio/<name>, gated by AUDIO_MD5."""
     want = (AUDIO_MD5 if sub == "audio" else BIN_MD5)[name]
     want256 = (AUDIO_SHA256 if sub == "audio" else BIN_SHA256)[name]
     cands = []
@@ -604,7 +603,7 @@ def check_arm_elf(data, name, shared=False):
         raise Abort(f"{name}: unexpected ELF type {et}")
 
 
-# ============================================================ signed release manifests (docs/signing.md, OTA phase 2)
+# ============================================================ signed release manifests (docs/signing.md)
 # A release carries manifest.json (every asset with size + SHA-256, a monotonic `seq`) and manifest.sig (Ed25519 over the
 # exact manifest bytes, signify format). It is signed OFFLINE by the maintainer (tools/sign_release.py); CI cannot sign.
 # The trusted public keys are pinned here, in src/merakiplus_upd_keys.h and in keys/ (tests/hygiene.py keeps them equal).
@@ -961,7 +960,7 @@ def cmd_verify_release(o, args):
     o.say(f"VERIFIED: {len(m['assets']) - len(missing)} file(s) match the signed manifest of v{m['version']}.")
 
 
-# ============================================================ release directories (v6.21, docs/ota-plan.md §5)
+# ============================================================ release directories (docs/ota-plan.md §5)
 def rel_name(version, ui_bytes):
     """Release directory name: <version>-<first 8 hex of the UI's SHA-256> (content-addressed: never rewritten)."""
     return f"{version}-{sha256b(ui_bytes)[:8]}"
@@ -1046,7 +1045,7 @@ def inspect(dev):
     running = {e for _, e in st["procs"]}
     st["stray"] = [f for f in (l[2:][len(dev.p):] for l in sb.splitlines() if l.startswith("S "))
                    if f != STAGE and f not in running]
-    # v6.21: launcher + release directories + the launcher's state and this boot's counters
+    # launcher, release directories, the launcher's state and this boot's counters
     st["launcher"] = st["b_exists"] and dev.sh(f"grep -q -F '{LAUNCHER_MARK}' {dev.d(B_EXE)} 2>/dev/null && echo Y || echo N",
                                                check=False)[1].strip().endswith("Y")
     _, rl = dev.sh(f"for d in {dev.d(REL_DIR)}/* {dev.d(REL_DIR)}/.stage-* {dev.d(REL_DIR)}/.damaged-*; do [ -d \"$d\" ] && echo \"R ${{d##*/}}\"; done; true",
@@ -1201,7 +1200,7 @@ def live_exe(dev, pid):
 
 
 def ui_can_reload(dev, pid):
-    """v6.21+: the UI execs the launcher itself when idle (same PID, no signal, never during an activity)."""
+    """The UI execs the launcher itself when idle (same PID, no signal, never during an activity)."""
     return dev.sh(f"grep -q -F '{RELOAD_MARK}' {dev.d('/proc')}/{pid}/exe 2>/dev/null && echo Y || echo N",
                   check=False)[1].strip().endswith("Y")
 
@@ -1308,9 +1307,9 @@ def controller_link(dev, pid):
 
 
 def health_check(dev, o, pid, seconds, ip, trial_note=""):
-    """Phase 1b 'healthy' (docs/ota-plan.md §5.4): the UI writes /tmp/merakiplus_healthy (boot_id + its PID) once it has
+    """'healthy' (docs/ota-plan.md §5.4): the UI writes /tmp/merakiplus_healthy (boot_id + its PID) once it has
     run 60 s with the controller answering for 30 s. The same process must stay alive until then (no crash, no
-    restart). Without the marker, the controller link is measured from outside (1a: tty atime) to say why."""
+    restart). Without the marker, the controller link is measured from outside (tty atime) to say why."""
     def fail(why):
         health_fail(why, ip, trial_note)
     limit = seconds + (30 if seconds >= 20 else 3)
@@ -1357,13 +1356,13 @@ def cmd_install(dev, o, args):
     merakiplus = get_binary("merakiplus", args, o)
     check_arm_elf(merakiplus, "merakiplus")
     want = BIN_MD5["merakiplus"]
-    snd = get_binary("merakiplus_snd", args, o)                  # v6.18: sound helper + our own sounds
+    snd = get_binary("merakiplus_snd", args, o)                  # sound helper + our own sounds
     check_arm_elf(snd, "merakiplus_snd")
-    upd = get_binary("merakiplus_upd", args, o)                  # OTA phase 3: the on-device updater (SYSTEM > UPDATES)
+    upd = get_binary("merakiplus_upd", args, o)                  # the on-device updater (SYSTEM > UPDATES)
     check_arm_elf(upd, "merakiplus_upd")
     nfc = get_binary("merakiplus_nfc", args, o)                  # CoffeeSense NFC: the tag reader (SYSTEM > NFC TAGS)
     check_arm_elf(nfc, "merakiplus_nfc")
-    boot = get_binary("merakiplus_boot", args, o)                # v6.21: the launcher (/new_customer/demo_v9)
+    boot = get_binary("merakiplus_boot", args, o)                # the launcher (/new_customer/demo_v9)
     check_arm_elf(boot, "merakiplus_boot")
     sounds = {n: get_binary(n, args, o, sub="audio") for n in AUDIO_MD5}
     extra = {}
@@ -1373,7 +1372,7 @@ def cmd_install(dev, o, args):
         check_arm_elf(extra["switcher"], "switcher")
         extra["grab_shim.so"] = get_binary("grab_shim.so", args, o)
         check_arm_elf(extra["grab_shim.so"], "grab_shim.so", shared=True)
-    # OTA phase 2: the release's signed manifest (Ed25519, offline key) must list every file we install
+    # the release's signed manifest (Ed25519, offline key) must list every file we install
     max_seq = ota_max_seq(st["ota"])
     signed = check_signed_release(args, o, {"merakiplus": merakiplus, "merakiplus_snd": snd, "merakiplus_upd": upd, "merakiplus_nfc": nfc, "merakiplus_boot": boot,
                                             **sounds, **extra}, max_seq)
@@ -1467,7 +1466,7 @@ def cmd_install(dev, o, args):
         o.ok(f"state: current {new_ota.get('current') or '-'}, previous {new_ota.get('previous') or '-'}, "
              f"trial {new_ota.get('pending') or '-'}")
     install_launcher(dev, o, st, boot)
-    if dev.exists(STAGE):                                         # the v6.15..v6.20 staged copy is not used any more
+    if dev.exists(STAGE):                                         # staged copy from before release directories
         dev.w(f"rm -f {dev.d(STAGE)} && sync")
         o.ok(f"{STAGE} removed (replaced by the release directory)")
 
@@ -1550,7 +1549,7 @@ def install_release(dev, o, name, files, man, src=None):
 
 
 def migrate_flat(dev, o, st, new_rel):
-    """First install with release directories: the Meraki+ build that slot B runs today (v6.17..v6.20 layout, the UI
+    """First install with release directories: the Meraki+ build that slot B runs today (the flat layout, the UI
     itself as /new_customer/demo_v9) becomes a release directory too, so it is the rollback target ('current' until the
     new version has proven itself). Copied on the display; the old files stay where they are."""
     if not (st["b_exists"] and st["b_ours"]) or st["launcher"]:
@@ -1608,7 +1607,7 @@ def install_launcher(dev, o, st, boot):
 
 
 def install_switcher(dev, o, st, extra):
-    """Switcher + shim up to date; a running switcher of an older build is restarted (v6.21: it must recognise a
+    """Switcher + shim up to date; a running switcher of an older build is restarted (it must recognise a
     release started by the launcher as Meraki+), with the same LD_PRELOAD the demo.sh guard line gives it."""
     changed = False
     for name, dest in (("switcher", SWITCHER), ("grab_shim.so", SHIM)):

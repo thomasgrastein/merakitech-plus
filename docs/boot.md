@@ -1,32 +1,24 @@
 # BOOT — boot persistence + on-device UI switching (MerakiTech Gen 1, Sanbon SAT62091M)
 
-> **Note (public edition):** Development notes written during development. Paths such as
-> `artifacts/…`, `boot_install.py` steps and md5 tables refer to the author's working environment; as
-> an end user, use `./install.sh` and `./revert.sh` (see the [README](../README.md)). The
-> manufacturer's files are not included; IP addresses and other personal data have been removed.
-> References to `FINDINGS`, `REVERT.md` and `GESTUS-FIX.md` are to the author's working notes; the
-> gesture fix is published as [gesture.md](gesture.md).
->
-> **Since v6.21** `/new_customer/demo_v9` is no longer the UI itself but Meraki+'s **launcher**
-> (`src/merakiplus_boot.c`): the watchdog and the gesture switcher start it, and it `exec`s (same PID) the UI from
-> `/new_customer/merakiplus/rel/<version>-<sha8>/demo_v9`, or — when no Meraki+ version works — the stock UI from slot A.
-> Where this document says "merakiplus = `/new_customer/demo_v9`", read "the launcher, then a release". The switcher
-> treats both paths as B mode. Details: [ota-plan.md phase 1b](ota-plan.md#phase-1b--implemented-2026-11-22).
+The display has two program slots: **slot A** (`/customer`, the stock UI) and **slot B** (`/new_customer`, Meraki+).
+A flag file decides which slot boots. A gesture on the stock screen switches to Meraki+ without a reboot; Meraki+
+switches back with a button.
 
-**Date:** 2026-11-17 · **Status:** PREPARATION — everything built and verified LOCALLY (self-tests +
-mock dry run). The device is offline; device runs happen later via `boot_install.py` when the user is
-at the machine. No contact with the device took place during preparation.
+Since v6.21, `/new_customer/demo_v9` is Meraki+'s **launcher** (`src/merakiplus_boot.c`): the watchdog and the gesture
+switcher start it, and it `exec`s (same PID) the UI from `/new_customer/merakiplus/rel/<version>-<sha8>/demo_v9`, or,
+when no Meraki+ version works, the stock UI from slot A. Where this document says "merakiplus = `/new_customer/demo_v9`",
+read "the launcher, then a release". The switcher treats both paths as B mode. Details: [ota-plan.md phase 1b](ota-plan.md#phase-1b--implemented-2026-11-22).
 
-**Ownership:** this directory (`workspace/boot/`) belongs to the boot work stream. The UI work
-stream owns `merakiplus.c`, `UI_v6.md`, `REVERT.md`, `round_v6/` — those files were NOT touched. The
-UI changes required from the UI work stream are specified in **§9 (UI requirements)** below.
+Evidence: the gesture switch A→B was verified on the device (see [gesture.md §6](gesture.md#6-on-device-verification-2026-11-18)).
+The power-button behaviour was measured on the device with v6.14 live in slot B ([power.md](power.md)).
+As of v6.21 the launcher's rollback and power-cut tests on hardware were still open (CHANGELOG 6.21).
 
 ---
 
 ## 1. The mechanism
 
 ### 1.1 Vendor A/B boot (unchanged, reused)
-`/customer/demo.sh` (the vendor boot script, copy: `artifacts/demo.sh`):
+`/customer/demo.sh` (the vendor boot script):
 1. PWM backlight + GPIO panel init + `pinit.sh`.
 2. Mounts the UBI volume `ubi0:new_customer` → `/new_customer` (**slot B**). `MOUNT_SUCCESS=1` on
    success.
@@ -41,11 +33,11 @@ UI changes required from the UI work stream are specified in **§9 (UI requireme
 other persistent state is required.
 
 ### 1.2 The watchdog — only the NAME is checked
-`/customer/test.sh` (copy: `artifacts/test.sh`) runs a 1 s loop: `ps -A | grep "demo_v9"` → empty? →
-`resetdemo <slot>` (cd + LD_LIBRARY_PATH + `./demo_v9 &`). It **only checks that a process name
-matches `demo_v9`** — no heartbeat, no exe path, no slot. Consequences (all used/deliberate):
+`/customer/test.sh` runs a 1 s loop: `ps -A | grep "demo_v9"` → empty? → `resetdemo <slot>` (cd + LD_LIBRARY_PATH +
+`./demo_v9 &`). It **only checks that a process name matches `demo_v9`** — no heartbeat, no exe path, no slot.
+Consequences (all used/deliberate):
 * Our UI installed as `/new_customer/demo_v9` satisfies the watchdog (the name is `demo_v9`).
-* A SIGSTOPped process counts as "alive" (the PID exists) — the phase 2 pattern.
+* A SIGSTOPped process counts as "alive" (the PID exists). The runtime switch relies on this.
 * **Watchdog race on a runtime switch:** if the PID disappears completely, the watchdog restarts
   *its own slot's* binary within ~1 s. A naive "kill A → wait → launch B" can therefore end with A on
   top of B (two UIs fighting over fb/UART). The solution is **SIGSTOP-first** (§3.2).
@@ -56,29 +48,26 @@ matches `demo_v9`** — no heartbeat, no exe path, no slot. Consequences (all us
 ### 1.3 The two switching directions
 | Direction | Who | How | Reboot? |
 |---|---|---|---|
-| A→B (stock→merakiplus) | **the switcher daemon** (this deliverable) | secret gesture (§2) → SIGSTOP-first switch (§3.2) | no |
-| B→A (merakiplus→stock) | **merakiplus itself** (UI work stream, §9) | "Switch to original NOW" button: launch A, exit | no |
-| Boot choice A/B | the user / `boot_install.py persist` | `touch`/`rm /customer/new` | yes (next boot) |
+| A→B (stock→merakiplus) | **the switcher daemon** | secret gesture (§2) → SIGSTOP-first switch (§3.2) | no |
+| B→A (merakiplus→stock) | **merakiplus itself** (§9) | "Switch to original NOW" button: launch A, exit | no |
+| Boot choice A/B | the user / BOOT UI toggle (§9.1) | `touch`/`rm /customer/new` | yes (next boot) |
 
-In B mode merakiplus grabs `/dev/input/event0` exclusively (`EVIOCGRAB`, cf. FINDINGS §5.10) → the
-switcher gets no events and idles. When merakiplus exits (the B→A button), the grab is released
-automatically (process death, also on `kill -9`), and the switcher observes again → the gesture can
-switch back to B. **Both directions work without a reboot, and the switcher never has to handle B→A
-itself.**
+In B mode merakiplus grabs `/dev/input/event0` exclusively (`EVIOCGRAB`), so the switcher gets no events and idles.
+When merakiplus exits (the B→A button), the grab is released automatically (process death, also on `kill -9`), and
+the switcher observes again → the gesture can switch back to B. **Both directions work without a reboot, and the
+switcher never has to handle B→A itself.**
 
 ---
 
 ## 2. Gesture specification
 
-**v6.12 ([gesture.md](gesture.md)): the default is now ONE continuous CENTER hold ≥ 5000 ms** within a
-radius of 40 px around (240,240) — triggered on release. The corner gesture below is kept as a
-fallback (`SWITCHER_GESTURE=corner`). The center is verified background on the stock home screen;
-radius 40 (not ~60) because the nearest button edge is ~45 px from the center (measured:
-measure_stock_home.py). Env: `SWITCHER_HOLD_MS`, `SWITCHER_CENTER_X/Y/R`. Grab bypass (the stock UI's
-EVIOCGRAB): multi-node read-only (a) + sysfs fallback (b) + LD_PRELOAD shim in the guard line (c) —
-see [gesture.md](gesture.md) §3.
+**The default is one continuous CENTER hold ≥ 5000 ms** within a radius of 40 px around (240,240), triggered on
+release. The corner gesture below is the fallback (`SWITCHER_GESTURE=corner`). The center is background on the stock
+home screen. The radius is 40 px (not ~60) because the nearest button edge is ~45 px from the center (measured:
+`measure_stock_home.py`). Env: `SWITCHER_HOLD_MS`, `SWITCHER_CENTER_X/Y/R`. Grab bypass (the stock UI's EVIOCGRAB):
+see [gesture.md §3](gesture.md#3-grab-bypass-priority-a--b--c-automatic-fallback-in-the-switcher).
 
-| Parameter (corner fallback, the legacy default before v6.12) | Value |
+| Parameter (corner fallback, `SWITCHER_GESTURE=corner`) | Value |
 |---|---|
 | Zone | top-left corner: **x < 90 and y < 90** (480×480 screen pixels) |
 | Recommended point | **(75,75)** — inside the round active area (distance to the center ≈ 233 < 240) and background on the stock home screen |
@@ -93,12 +82,11 @@ Details:
   ≥ 1.5 s. Short taps and presses outside the zone are ignored (they do not reset the sequence). If
   the window expires, counting starts over.
 * Coordinates are scaled from touch raw with the same formula as the inverse in tinj.c:
-  `screen = (raw−min)·480/(max−min+1)`. The switcher reads the axis range via `EVIOCGABS` when opening
-  (v6.12: fallback constant 0..480 = the device's actual range, not 4095; the SIM's streams pass
-  `SWITCHER_RAW_MAX=4095`).
+  `screen = (raw−min)·480/(max−min+1)`. The switcher reads the axis range via `EVIOCGABS` when opening.
+  The fallback range is 0..480 (the device's actual range); the SIM's streams pass `SWITCHER_RAW_MAX=4095`.
 * **Safety on the stock UI:** the zone is background on the home screen — the Grinder circle
   (center ≈ (155,155), radius ≈ 68) does not reach into x<90, y<90 (the nearest point (89,89) is ≈ 93
-  from the circle's center). Verified against `fb_after_revert.png`. On the sleep screen the zone is
+  from the circle's center). This was checked on a framebuffer capture of the stock home screen. On the sleep screen the zone is
   also background. The gesture should be performed from the home/sleep screen; on other stock pages
   the corner may contain navigation (harmless — actuators are only started from the four activity
   buttons with confirmation).
@@ -119,7 +107,7 @@ Details:
   `-Wall -Wextra -Werror`). No dependencies, no libc requirement beyond musl.
 * Started from demo.sh's guard line (§4) — in **both** boots. In B mode it idles (merakiplus's grab starves
   it of events, by design).
-* Input discovery (v6.12, grab bypass a): ALL touch nodes are opened read-only at the same time
+* Input discovery (grab bypass a): ALL touch nodes are opened read-only at the same time
   (event0..9 with `ABS_MT_POSITION_X`, names "TECHWIN"/"tw31xx" preferred) — a duplicate node that the
   stock UI does not grab delivers events. Override: `SWITCHER_INPUT=<node>`. Sysfs fallback (b):
   `lu_coordinate_x/y` + `point_num` polls if evdev is blind (`SWITCHER_SYSFS_DIR`, `SWITCHER_SOURCE`,
@@ -136,7 +124,7 @@ Details:
 * Gesture timing follows the **event timestamps** (kernel `input_event.time`), not the wall clock —
   robust against scheduling delays and makes file-mode testing possible.
 * Test hooks (env): `SWITCHER_INPUT_FILE` (raw evdev stream from a file/FIFO), `SWITCHER_RAW_MAX`
-  (file-mode default is now 480 = the device's range), `SWITCHER_LOG`, `SWITCHER_LOCK`,
+  (file-mode default is 480 = the device's range), `SWITCHER_LOG`, `SWITCHER_LOCK`,
   `SWITCHER_GESTURE`, `SWITCHER_HOLD_MS`, `SWITCHER_CENTER_X/Y/R`.
 
 ### 3.2 Mode check + SIGSTOP-first switch (A→B)
@@ -151,82 +139,45 @@ On a trigger:
 5. **SIGKILL A** + wait for exit (≤ 2 s). Log "switch A→B DONE" ("skift A→B FÆRDIG" in builds before the English log text).
 6. **Fallback if B did not come up:** SIGCONT A + kill the B fork → original UI back, no harm. (A held
    the fb/UART fds while stopped; B could therefore not own them alone until A was gone — but B
-   initializes fb/UART while A is stopped, exactly like the phase 2 pattern, and the MCU resyncs on the
-   UART header, cf. FINDINGS §5.7.)
+   initializes fb/UART while A is stopped, and the MCU resyncs on the UART header.)
 
 Worst case on a power loss in the middle of a switch: the flag is unchanged → the next boot follows the
 flag (A if not set). demo.sh's guard line is `[ -x … ] &&` → a missing binary = no switcher, the stock
 UI boots normally.
 
 ### 3.3 Self-test (locally, without the device)
-* `switcher_selftest` (host build of the same C file, `-DSWITCHER_SELFTEST`): **29 deterministic
-  checks** — gesture happy path, 2 holds, too short, outside the zone, too slow a window, finger leaving
-  the zone, limits (89/90), raw scaling, mode classification, decision logic ([A]→switch, [B]→idle,
-  [A,B]→idle, [A,A]→idle, []→idle), repeated trigger, window expiry, taps between holds, MT-only
-  stream. All green.
+* `switcher_selftest` (host build of the same C file, `-DSWITCHER_SELFTEST`, run by `build.sh`) covers: gesture happy
+  path, 2 holds, too short, outside the zone, too slow a window, finger leaving the zone, limits (89/90), raw scaling,
+  mode classification, decision logic ([A]→switch, [B]→idle, [A,B]→idle, [A,A]→idle, []→idle), repeated trigger, window
+  expiry, taps between holds, MT-only stream.
 * `test_switcher.py`: end-to-end through **the real daemon code** (`switcher_host`, file mode):
   synthetic 16-byte evdev stream (positive + 4 negative) → proves the trigger + that the mode check
-  executes and is safe without demo_v9 ("no demo_v9 → no action"). Evidence: `test-logs/`.
-* Known bug found and fixed by the self-test: the tracking ID arrives before the position in the same
-  batch → the corner position is now latched at the first `SYN_REPORT` after the down event.
+  executes and is safe without demo_v9 ("no demo_v9 → no action").
+* The tracking ID arrives before the position in the same batch, so the corner position is latched at the first
+  `SYN_REPORT` after the down event.
 
 ---
 
 ## 4. Installation procedure (when the device is online)
 
-**Prerequisites:** the device in **A mode** (stock UI running, cf. FINDINGS §5.8 status),
-`/new_customer` mounted, config at baseline (otherwise restore via REVERT.md first), and **OTA blocked
-or the risk accepted** (§7 — recommended: block `oss.sanbontft.com` on the firewall BEFORE the
-install). Run one step at a time; every step has gates and logs everything to `boot/install.log`.
-Error → automatic emergency (§5.3).
+Install with `./install.sh --ip ADDR --gesture` (add `--persist` to start Meraki+ at every boot). The installer backs up
+the vendor files first, installs the switcher and the guard line, and is idempotent. `./revert.sh --ip ADDR` undoes it
+(§5). See the [README](../README.md).
+
+**Prerequisites:** the device in **A mode** (stock UI running), `/new_customer` mounted, and **OTA blocked or the risk
+accepted** (§7 — recommended: block `oss.sanbontft.com` on the firewall BEFORE the install).
+
+The installer adds one guard line to `/customer/demo.sh`, before the slot branch and after the mounts and insmod:
 
 ```sh
-cd workspace/boot
-
-# 0. (optional, already done locally) dry run against a mock root:
-python3 boot_install.py mock-setup --mock-root mock_root
-python3 boot_install.py backup     --mock-root mock_root
-python3 boot_install.py install    --mock-root mock_root
-python3 boot_install.py boot-test  --mock-root mock_root
-python3 boot_install.py revert-test --mock-root mock_root
-python3 boot_install.py persist    --mock-root mock_root --default-boot A
-
-# 1. DEVICE — backup (md5 + copies, flag recorded, config baseline gate):
-python3 boot_install.py backup
-#    → /new_customer/merakiplus/boot/demo.sh.bak      (md5-verified copy of demo.sh)
-#    → /new_customer/merakiplus/boot/demo_v9.vendor   (md5-verified copy of B's vendor binary)
-#    → state.json with the flag state + config md5; local snapshots in boot/backups/
-
-# 2. DEVICE — install (upload + ONE line in demo.sh):
-python3 boot_install.py install
-#    → switcher, tinj_hold, fbpage → /new_customer/merakiplus/boot/
-#    → workspace/merakiplus_v6 (md5 READ AT RUN TIME → picks up the UI's v6.1)
-#      pushed as /new_customer/demo_v9 (md5 round trip via push_nc)
-#    → demo.sh: the guard line is inserted BEFORE the slot branch, AFTER mounts/insmod (v6.12:
-#      the shim export is combined into the SAME line — exactly ONE line kept):
-#        [ -x /new_customer/merakiplus/boot/switcher ] && { [ -f /new_customer/merakiplus/boot/grab_shim.so ] && export LD_PRELOAD=/new_customer/merakiplus/boot/grab_shim.so${LD_PRELOAD:+:$LD_PRELOAD}; /new_customer/merakiplus/boot/switcher & }
-#      (atomic: cp→/customer/.demo_sh.tmp, md5 gate, mv, chmod 755, sync;
-#       a legacy guard line from v6.11 is upgraded automatically to the new one)
-#    → the revert line is logged (REVERT_LINE in install.log + state.json)
-#    Idempotent: run again → the guard line is recognized, nothing is inserted twice.
-
-# 3. DEVICE — boot test (3 reboots + gesture; the machine is left in A, flag gone):
-python3 boot_install.py boot-test
-#    a) touch flag + reboot → verify B: exe link=/new_customer/demo_v9,
-#       pidof switcher, fb capture (test-logs/boot_B_merakiplus.png)
-#    b) rm flag + reboot → verify A: exe link=/customer/demo_v9 + fb capture
-#    c) gesture via tinj_hold (3×1.6 s at (75,75)) → verify the runtime switch to B
-#       WITHOUT a reboot: exe link + fb + /tmp/switcher.log saved
-#    d) switch back to A (SIGSTOP-first kill+launch; merakiplus's button can also be used)
-
-# 4. DEVICE — the user's persistence choice (applies at the NEXT boot, no reboot now):
-python3 boot_install.py persist --default-boot B   # our UI as the default
-python3 boot_install.py persist --default-boot A   # stock as the default (gesture switch still possible)
+[ -x /new_customer/merakiplus/boot/switcher ] && { [ -f /new_customer/merakiplus/boot/grab_shim.so ] && export LD_PRELOAD=/new_customer/merakiplus/boot/grab_shim.so${LD_PRELOAD:+:$LD_PRELOAD}; /new_customer/merakiplus/boot/switcher & }
 ```
 
-`--default-boot A|B` can also be given at the end of any other step (set/removed at the end, after the
-step has succeeded). `--force` overrides the config baseline gate (logged; only use it if the config
-drift is understood).
+The file is replaced atomically (copy to a tmp file, md5 gate, rename, sync). The `-x` and `-f` tests make a missing
+binary or shim harmless. A guard line from an older version is upgraded to this one.
+
+**Boot choice:** the BOOT UI toggle in SYSTEM (§9.1), or `./install.sh --persist`, which writes the flag `/customer/new`.
+Takes effect at the next boot.
 
 **Manual verification after install (telnet):**
 ```sh
@@ -244,15 +195,9 @@ cat /tmp/switcher.log
 > [README](../README.md#remove-meraki-revert)). The procedures below are the underlying manual steps.
 
 ### 5.1 Full revert test (one call, verified pattern)
-```sh
-python3 boot_install.py revert-test
-```
-Does, in order and with md5 gates: restores `demo.sh` from `.bak` (atomic tmp+mv, md5 == original) →
-kills the switcher → `rm /customer/new` + reboot → verifies that stock A is untouched (exe link, no
-switcher, demo.sh md5) → restores B's `demo_v9` from `demo_v9.vendor` (md5 == original) → cleans our
-own files out of `/tmp` → verifies that the config md5 is unchanged. The backups are left in
-`/new_customer/merakiplus/boot/` (harmless; they can be removed with `rm -rf` afterwards if desired — but
-then a full revert is no longer possible without a new backup).
+`./revert.sh` runs these steps, each with an md5 gate: restore `demo.sh` from `demo.sh.bak` (atomic tmp+mv, md5 equal to the
+original) → stop the switcher → remove the flag → restore B's `demo_v9` from `demo_v9.vendor` (md5 equal to the original)
+→ remove the files it installed from `/tmp` → check that the config md5 is unchanged. Slot A's stock UI is left untouched.
 
 ### 5.2 Manual revert (telnet, if the script cannot run)
 ```sh
@@ -275,42 +220,26 @@ pattern with an edited copy) or `rm /new_customer/merakiplus/boot/switcher` — 
 makes the line harmless.
 
 ### 5.3 Emergency (automatic on any error in a device step)
-`boot_install.py emergency` (also run automatically when a device step fails): restores `demo.sh` from
-`.bak` if it differs → kills the switcher → secures A (SIGCONT if stopped; SIGSTOP-first switch if B
-is running; manual launch if there is no demo_v9; kill B if mixed A+B) → `rm` flag → sync. Logs
-everything; unresolved errors are reported with a reference to §5.2. **The machine is always left in
-A.**
+If an installer step fails, it stops and asks you to run `./revert.sh`. Use §5.2 for the manual equivalent.
 
 ---
 
 ## 6. MD5 table (template + locally measured values 2026-11-17)
 
-The device values are verified by the script's gates at run time; deviations = stop. Fill in the
-device column during installation.
+The stock firmware checksums below are the reference for the §7 detection. Checksums of the shipped binaries are in
+[bin/MD5SUMS](../bin/MD5SUMS).
 
-| File | Local/artifact md5 | Device before install | Device after install | Device after revert |
-|---|---|---|---|---|
-| `/customer/demo.sh` (original) | `45b8f5d3f79b5eb5c5b405963426d9d4` | ______ | `53cfde05…` (with guard) | `45b8f5d3…` ✓ |
-| `/customer/demo.sh` (installed, +1 line) | `53cfde0510e4c2b8ad531516c64bf669` | — | ______ | — |
-| `/customer/demo_v9` (vendor A) | `d44c2414b2ac6f0c9370ed6c9f549903` | ______ | unchanged | unchanged |
-| `/new_customer/demo_v9` (vendor B) | `d44c2414b2ac6f0c9370ed6c9f549903` | ______ | merakiplus md5 ↓ | `d44c2414…` ✓ |
-| merakiplus binary `workspace/merakiplus_v6` (v6.2 at the time of writing; the installer reads the md5 at run time) | `0bb93da0ed0824c424f1e16530f07022` * | — | ______ | — |
-| `/new_customer/merakiplus/boot/switcher` | `6222d8c2236d1b27092ed345134ac9bb` | — | ______ | — |
-| `/new_customer/merakiplus/boot/tinj_hold` | `32d04919f700194df7e553776c38d385` | — | ______ | — |
-| `/new_customer/merakiplus/boot/fbpage` | `a1eefe6934067c280c2b44c4582c899a` | — | ______ | — |
-| `/customer/config.json` (baseline) | `<config-md5-redacted>` | ______ | unchanged | unchanged ✓ |
-
-\* The merakiplus md5 is read **at run time** by `boot_install.py install` — the UI's v6.1 rebuild is picked
-up automatically (proven during preparation: the md5 changed from `90bcf094…` to `4d927802…` between
-builds, and the script used the new one). State + snapshots: `boot/backups/state_snapshot.json`,
-`boot/backups/md5_history.json`, device: `/new_customer/merakiplus/boot/state.json`.
+| File | md5 (stock firmware) |
+|---|---|
+| `/customer/demo.sh` (vendor original) | `45b8f5d3f79b5eb5c5b405963426d9d4` |
+| `/customer/demo_v9` (vendor A) and `/new_customer/demo_v9` (vendor B) | `d44c2414b2ac6f0c9370ed6c9f549903` |
 
 ---
 
 ## 7. OTA interaction (IMPORTANT RISK)
 
-The vendor OTA (`/customer/temp.tar.gz`, an unsigned channel from `oss.sanbontft.com`, cf. FINDINGS
-§4.3/§6.6) is handled in demo.sh BEFORE the slot branch:
+The vendor OTA (`/customer/temp.tar.gz`, an unsigned channel from `oss.sanbontft.com`) is handled in demo.sh BEFORE the
+slot branch:
 
 | Flag at OTA time | The OTA does | Consequence for us |
 |---|---|---|
@@ -318,14 +247,13 @@ The vendor OTA (`/customer/temp.tar.gz`, an unsigned channel from `oss.sanbontft
 | no flag (A active) | unpacks into **/new_customer (B)**, **sets the flag** | next boot = **B = the vendor's new demo_v9 — our merakiplus is overwritten!** (the `demo_v9.vendor` backup and `merakiplus/boot/` survive, as the tar only touches its own paths). The machine boots vendor B without our knowledge. |
 | mount failed | only unpacks into A | like row 1 without a flag change. |
 
-In addition, the OTA strips `softversion` from `config.json` → the config md5 changes → our baseline
-gate will (correctly) refuse install/revert-test until the config is understood/restored.
+In addition, the OTA strips `softversion` from `config.json`, which changes the config md5.
 
 **Recommendation for persistence:** block `oss.sanbontft.com` (and optionally `pro.ip-api.com`) on the
 LAN firewall for as long as our UI should be persistent. Without blocking: accept that a vendor OTA can
 (a) remove the switcher line and (b) replace merakiplus in B + force a B boot. Detection:
 `md5sum /customer/demo.sh /new_customer/demo_v9` against the §6 table + `ls /customer/new`. Recovery:
-run `backup` (new baseline) + `install` again — the backups in `merakiplus/boot/` survive an OTA, but **the
+run `./install.sh` again (it backs up the current files before it changes them). The backups in `merakiplus/boot/` survive an OTA, but **the
 vendor OTA's new A demo.sh then becomes the new "original"** (the backup takes the current one as the
 truth; document the version change in the md5 table).
 
@@ -334,17 +262,16 @@ truth; document the version change in the md5 table).
 ## 8. Risks
 
 1. **`/customer/demo.sh` (slot A's boot script) is touched** — the only change in slot A: ONE guard
-   line, installed atomically, with an md5-verified backup (`.bak`) + revert test + emergency. The risk
+   line, installed atomically, with an md5-verified backup (`demo.sh.bak`). The risk
    of a corrupt demo.sh is minimized by tmp+mv on the same file system + an md5 gate before the mv.
    Power loss between cp and mv: either the old or the new file, never half (rename is atomic).
 2. **The switcher only observes input** (read-only, no grab, no writes to UART/fb/config). It cannot
    steal touches or affect the stock UI's queue. Worst case on a crash: no gesture switch (idle); the
    watchdog/stock UI are unaffected (the name `switcher` does not match the watchdog grep).
-3. **Accidental gesture triggering:** requires 3 stationary ≥ 1.5 s holds in a 90×90 px corner
-   (≈ 3.5 % of the square area, mostly outside the round active area) within 6 s. In normal use (taps
-   on the four activity buttons, swipes) the probability is **vanishingly small**; realistic
-   unintended sources are cleaning the screen with long presses in the corner or a child holding a
-   finger in the corner repeatedly. The consequence is mild: the UI switches to merakiplus (no actuator
+3. **Accidental gesture triggering:** the default needs one stationary ≥ 5 s hold within 40 px of the center, which is
+   background on the home screen. The corner fallback needs 3 stationary ≥ 1.5 s holds in a 90×90 px corner within 6 s.
+   Realistic unintended sources are a long press while cleaning the screen or a child holding a finger on the screen.
+   The consequence is mild: the UI switches to merakiplus (no actuator
    start; merakiplus never starts grind/brew without an explicit button + 650 ms hold), and the user can
    switch back with merakiplus's "Switch to original NOW" button (§9) or the kill+launch pattern (§5.2).
    The gesture only works A→B. **Disable:** remove the guard line via revert (§5.1/§5.2) or
@@ -353,32 +280,28 @@ truth; document the version change in the md5 table).
    restarts the boot slot's binary. A safe fallback, but surprising if you expect "stay in our UI".
    The next reboot normalizes it.
 5. **SIGSTOP in the middle of a UART write** (A is stopped before B starts): a partial frame to the MCU
-   — the MCU resyncs on the header (FINDINGS §5.7, low risk, accepted in phase 2).
-6. **merakiplus's own writes** (v6 SAVE → config.json + MCU registers) are unchanged and documented in
-   REVERT.md; the boot deliverable adds no new config writes. Note REVERT.md's OTA caveat on a demo_v9
-   restart.
+   — the MCU resyncs on the header (low risk, accepted).
+6. **merakiplus's own writes** (v6 SAVE → config.json + MCU registers) are unchanged (the save path: [dev/UI_v6.md §5](dev/UI_v6.md)); the boot deliverable adds no new config writes.
 7. **B boot with our UI = no stock sleep control:** merakiplus v6 has keep-awake (word1=0 every 30 s) and
    controls sleep itself; on a B boot the stock UI's sleep logic is not active. Expected behavior, but
    noted.
-8. **Root telnet open to the LAN** (FINDINGS §6.6) — unchanged by this deliverable; hardening is still
+8. **Root telnet open to the LAN** — unchanged by this deliverable; hardening is still
    recommended.
 
 ---
 
-## 9. UI requirements for the UI work stream (merakiplus v6.1+, SYSTEM page)
+## 9. UI requirements (SYSTEM page)
 
-The boot deliverable is ready; the following two controls had to be added to merakiplus (owner of
-`merakiplus.c`/`UI_v6.md`). Specification — implemented and tested by the UI work stream, not by the
-boot work stream:
+These controls are implemented in merakiplus (`src/merakiplus.c`, SYSTEM page). This section is the specification they follow.
 
 ### 9.1 Boot UI toggle (persistence choice)
-* Placement: the SYSTEM page, a new row "BOOT UI" with a toggle/button pair.
+* Placement: the SYSTEM page, a row "BOOT UI" with a toggle/button pair.
 * Shows the current state: check whether `/customer/new` exists (`access()`/`stat()`): exists →
   "Our UI (B) at boot"; does not exist → "Original (A) at boot".
 * On a switch to B: `open("/customer/new", O_CREAT|O_WRONLY, 0644); close(); sync();`
   On a switch to A: `unlink("/customer/new"); sync();`
-* Takes effect at the NEXT boot (no reboot from the button). Show a help text: "Applies at the next
-  restart. An OTA can overwrite this choice — see BOOT.md §7."
+* Takes effect at the NEXT boot (no reboot from the button). Help text: applies at the next restart; an OTA can
+  overwrite this choice (§7).
 * Must NOT touch demo.sh or other files. Error (read-only fs) → show the error, keep the old state in
   the UI.
 
@@ -394,43 +317,33 @@ The order is critical because of the watchdog race (§1.2) and fb/UART ownership
    overlap merakiplus must NOT read the UART or render the fb (fds closed in step 1). The watchdog now sees
    A's PID → no restart.
 4. **Do NOT touch the flag** (`/customer/new`) — a runtime switch ≠ a boot choice. **Do not kill
-   demo_v9** — launch + our own exit is enough (the existing guarantee "merakiplus never kills demo_v9" is
-   kept).
+   demo_v9** — launch + our own exit is enough (merakiplus never kills demo_v9).
 5. The exit automatically releases `EVIOCGRAB` on event0 → the switcher observes again and the
    gesture (A→B) is available immediately.
 6. Log the switch (merakiplus's own log) with time + reason ("user button").
-* Known consequence (documented in UI_v6.md): if we booted B, the watchdog is `test.sh new_customer`
+* Known consequence (documented in [UI_v6.md](dev/UI_v6.md)): if we booted B, the watchdog is `test.sh new_customer`
   → if A crashes later, B is restarted. The next reboot follows the flag. Acceptable; no action
   required.
 
 ### 9.3 General requirements (unchanged guarantees)
 * merakiplus must never write to `/customer/demo.sh`, `/customer/demo_v9`, `test.sh`, pinit or libs.
-* Config writes only via the established v6 pattern (REVERT.md: tmp+rename, cfgbak, md5 log) — the
-  boot deliverable only reads the config md5 as a gate.
-* On a B boot (merakiplus as `/new_customer/demo_v9`) merakiplus must run without the `run.sh` wrapper (it is
-  phase 2 only; run.sh SIGCONTs a stock process that does not exist on a B boot). Run the binary
-  directly; exit codes are logged to `/tmp/merakiplus_boot.log` if started by the switcher.
+* Config writes only via the established v6 pattern ([dev/UI_v6.md §5](dev/UI_v6.md): tmp+rename,
+  cfgbak, md5 log) — the boot deliverable only reads the config md5 as a gate.
+* On a B boot merakiplus runs the binary directly, without a stock process to resume. Exit codes are logged to
+  `/tmp/merakiplus_boot.log` if started by the switcher.
 
 ---
 
 ## 10. Local verification (deliverable 4) — evidence
 
-| Check | Result | Evidence |
-|---|---|---|
-| ARM build, static, 0 warnings (`-Wall -Wextra -Werror`) | ✓ | `build.sh` output; `file switcher tinj_hold` = "statically linked" ARM EABI5 |
-| C self-test (gesture/scaling/mode logic) | **29/29** | `test-logs/selftest.log` |
-| End-to-end file mode (positive + 4 negative streams) | **5/5** | `test-logs/e2e_*.switcher.log` |
-| Mock backup (md5 + copies, flag, config gate) | ✓ | `install.log` + `backups/md5_history.json` |
-| Mock install: exactly ONE guard line, correct placement, atomic, idempotent | ✓ | `diff mock_root/customer/demo.sh artifacts/demo.sh` = only line 136 added |
-| Mock boot test (B boot/A boot/gesture runtime/back, simulated boot + REAL gesture code) | ✓ | `install.log`, `test-logs/mock_*` |
-| Mock revert test: demo.sh + vendor B + config byte-identical to the originals; /tmp clean | ✓ | independent `diff`/`md5` against the artifacts (run 2026-11-17) |
-| Mock emergency (restore demo.sh, kill switcher, A secured, flag gone) | ✓ | `install.log` |
-| merakiplus md5 read at run time (v6.1 pickup) | ✓ | the md5 changed during preparation; the install used the new one |
+| Check | Result |
+|---|---|
+| ARM build, static, 0 warnings (`-Wall -Wextra -Werror`) | ✓ (`build.sh`; `file switcher tinj_hold` = "statically linked" ARM EABI5) |
+| C self-test (gesture/scaling/mode logic) | passes (`build.sh host`) |
+| End-to-end file mode (`test_switcher.py`) | passes |
 
-**The rest requires the device (online, user at the machine):** the device steps in §4 (real reboot,
-fb captures, the gesture on physical touch, the watchdog race in practice, merakiplus v6.1 as the B
-binary). The §9 buttons had to be implemented before the B→A button could be tested; the boot test's
-switch back, however, uses kill+launch and is independent of the UI work stream.
+The device checks are recorded in [gesture.md §6](gesture.md#6-on-device-verification-2026-11-18)
+(gesture A→B, B→A) and [power.md](power.md) (power button, v6.14 in slot B).
 
 ---
 
@@ -439,17 +352,9 @@ switch back, however, uses kill+launch and is independent of the UI work stream.
 | File | Purpose |
 |---|---|
 | `switcher.c` | daemon source (gesture + mode check + SIGSTOP-first switch) |
-| `switcher` | static ARM binary (installed as `/new_customer/merakiplus/boot/switcher`) |
-| `switcher_selftest`, `switcher_host` | host builds for local tests |
-| `tinj_hold.c`, `tinj_hold` | touch injector with long press + `gesture` (boot test) |
-| `boot_install.py` | step script (device + mock backends, gates, emergency) |
-| `build.sh` | all builds + self-test |
-| `test_switcher.py` | end-to-end file-mode harness |
-| `BOOT.md` | this file |
-| `backups/` | local snapshots: `demo.sh.orig`, `demo.sh.installed`, state/md5 history |
-| `test-logs/` | self-test, e2e, mock and (later) device captures/logs |
-| `mock_root/` | local mock root (customer/new_customer/tmp/proc/dev) |
-| `install.log` | combined run log (all steps, both backends) |
-| `demo.sh.new` | the last installed demo.sh content (md5 evidence) |
-
-*— boot work stream, 2026-11-17. No device contacted; the UI files untouched.*
+| `tinj_hold.c` | touch injector with long press + `gesture` (tests) |
+| `grab_shim.c` | LD_PRELOAD shim for the EVIOCGRAB bypass (fallback c) |
+| `evprobe.c` | touch node and raw range probe |
+| `test_switcher.py` | end-to-end file-mode test harness |
+| `measure_stock_home.py` | geometry of the stock home screen (radius rationale) |
+| `dev/` | helper scripts from development; the installer is `../install.sh` (implemented in `../tools/merakiplus.py`) |

@@ -1,9 +1,7 @@
 # PLAY.md — interactive play mode for the SIM environment (Meraki+ / merakiplus)
 
-**Date:** 2026-11-17 · **Owner:** the test work stream · **Files:** `sim/play.py` + `sim/play_viewer.html`
-**Policy:** local development only — **no contact with the physical device**. Python standard library
-only. The UI files were not touched. Backward compatible with `run_e2e.py` (same sandbox layout, same
-contract `CONTRACT.md`).
+Files: `sim/play.py` + `sim/play_viewer.html`. Python standard library only. Play mode uses the same
+sandbox layout and the same contract as `run_e2e.py` (see [CONTRACT.md](CONTRACT.md)).
 
 With play mode you can start the whole sim environment with one command and **click around the UI in
 a browser** with a simulated MCU and data: live framebuffer, state panel, protocol log, touch
@@ -25,7 +23,7 @@ python3 sim/play.py --port 9000 --lang en          # another port + English UI l
 python3 sim/play.py --scenario steam_auto          # the scenario's config/sim as the starting point
 python3 sim/play.py --ack observed_v3              # ACK profile at start
 python3 sim/play.py --ui-bin /path/to/merakiplus_sim    # explicit UI binary
-python3 sim/play.py --nfc-images DIR               # bean pictures (PNG named 2.1.3 or 2.1.3.png; not in this repository)
+python3 sim/play.py --nfc-images DIR               # bean pictures (PNG named 2.1.3 or 2.1.3.png; not part of this repository)
 python3 sim/play.py --no-browser                   # do not open a browser
 python3 sim/play.py --keep                         # keep the sandbox on exit (troubleshooting)
 python3 sim/play.py --smoke --no-browser           # headless smoke test (see §7)
@@ -60,9 +58,7 @@ measured grind size (word 37).
 | **merakiplus SIM build** (full visual play) | `build/merakiplus_sim` exists (`./build.sh host`), or `--ui-bin`/`MERAKIPLUS_SIM_BIN` points to a binary | The real Meraki+ UI rendered to the fb file; clicks hit the real buttons |
 | **Reference client** (protocol/state play) | when no SIM build is found, or with `--force-reference` | A simple fb emulation (phase ring + four buttons + toast region) = **placeholder graphics**, but full protocol, state and interaction. The viewer shows a blue banner about this. |
 
-Auto-detection happens at startup. **Status 2026-11-17:** the v6.4 binary landed at 16:04
-(`build/merakiplus_sim`) and is now auto-detected — full visual play is active and verified (§7). The
-reference mode is still available with `--force-reference`.
+Auto-detection happens at startup.
 
 ---
 
@@ -99,10 +95,10 @@ last toast, **config md5** (updated live and logged on every change), MCU mode/t
 | Group | Controls |
 |---|---|
 | **Activities** | Grind/Brew/Water/Steam + Stop steam. **Simulated touch hold (750 ms)** on the button's touch target — the reference layout against ref_client, the SIM build's ctrl `layout` against the real UI. Ctrl `action` (contract hook) as a fallback if the target is not found, and always for `steam_stop`. You can also click/hold directly on the fb. |
-| **Page** | ctrl `page` home/grind/brew/water/steam/system/detail/sys/diag (v6.17: one page per feature + SYSTEM) |
+| **Page** | ctrl `page` home/grind/brew/water/steam/system/detail/sys/diag (one page per feature + SYSTEM) |
 | **Settings SAVE** | choose a parameter (brew_temp, grind_weight, …) + value → ctrl `save` (parity write + config persistence). See the `save` state, toast, config md5 and the protocol log's `WRITE sub11=[880]` + `CONFIG md5 …`. |
-| **Faults & link** | Fault cycle (none→E1→E2→E3→none), CRC garbage (2 s), Offline (link silent)/Back online, Close pty (closed → a new pty on reopen + automatic UI restart). Wand on/off (v6.6: the flush path, also during a brew) + legacy "require wand for steam" (no-op). |
-| **Audio (v6.18)** | The UI's sound log (`state.audio.log`, newest first — *played* green, *muted*/*suppressed* amber), mode · ready tones · volume · armed/ready per boiler · words 62/63. *Cold boilers (heat up)* = `boilers` e 55 °C / s 70 °C with the heat model on; *Cool brew boiler* = e 65 °C (re-arms its tone); *Hot (model off)*. The SIM plays nothing — it shows what the speaker would get. |
+| **Faults & link** | Fault cycle (none→E1→E2→E3→none), CRC garbage (2 s), Offline (link silent)/Back online, Close pty (closed → a new pty on reopen + automatic UI restart). Wand on/off (the flush path, also during a brew) + legacy "require wand for steam" (no-op). |
+| **Audio** | The UI's sound log (`state.audio.log`, newest first — *played* green, *muted*/*suppressed* amber), mode · ready tones · volume · armed/ready per boiler · words 62/63. *Cold boilers (heat up)* = `boilers` e 55 °C / s 70 °C with the heat model on; *Cool brew boiler* = e 65 °C (re-arms its tone); *Hot (model off)*. The SIM plays nothing — it shows what the speaker would get. |
 | **ACK profile** | normal/observed_v3/slow/lossy/no_ack — switched **live** (mcu_sim ctrl `ack_profile`). `no_ack` blocks SAVE (retransmit→FAIL, config unchanged). |
 | **System & time** | Speed 1×/2×/8×, pause/resume, UI language Danish/English (lang file), stock language (config index 0..10), boot flag toggle, runtime switch (dry: bye view), MCU restart (boot push), Restart UI, Reset sandbox. |
 | **Snapshot** | Export PNG + state (+ a config copy) to `sim/reports/play-exports/<ts>_<label>/`. The latest exports are listed with links. |
@@ -146,7 +142,7 @@ curl -s -XPOST localhost:8765/api/reset                     # fresh sandbox
 ```
 
 Others: `/api/garbage`, `/api/link {state:silent|up|closed}`, `/api/wand {on}`,
-`/api/require_wand {value}`, `/api/boilers {e,s,e_rate,s_rate,model}` (v6.18), `/api/scale {g}` (word 39 at rest: the
+`/api/require_wand {value}`, `/api/boilers {e,s,e_rate,s_rate,model}`, `/api/scale {g}` (word 39 at rest: the
 rest face's scale weight; buttons *Cup on scale* / *Empty scale*), `/api/boot_flag {value}`, `/api/runtime_switch`, `/api/page {name}`,
 `/api/stock_lang {value}`, `/api/config {field,value,reload}`, `/api/layout` (the real touch targets
 in the current view), `/api/scenarios`, `/exports/<file>` (snapshot files).
@@ -163,8 +159,7 @@ in the current view), `/api/scenarios`, `/exports/<file>` (snapshot files).
 * **Close pty** → OFFLINE; **Back online** opens a new pty and automatically restarts the UI with the
   new pty path (a client cannot switch pty while running).
 * **MCU restart** → the sim reboots (registers are reset, the version handshake + boot push are
-  expected again). The reference client detects 0x89 again and re-handshakes + re-pushes (a small
-  backward-compatible addition to `ref_client.py`; the scenarios are unchanged).
+  expected again). The reference client detects 0x89 again and re-handshakes + re-pushes.
 * **Exit (Ctrl-C/SIGTERM)** → ctrl `exit` to the UI + sim, process wait/terminate, sockets, FIFO, pty
   and sandbox are cleaned up. `--keep` keeps the sandbox for troubleshooting.
 * **Writes** only happen in the sandbox (`sim/reports/play-*/`), the designated exports
@@ -178,14 +173,13 @@ in the current view), `/api/scenarios`, `/exports/<file>` (snapshot files).
 
 ## 5. What was added to the sim environment (backward compatible)?
 
+Play mode relies on these additions to the other sim files (all backward compatible):
+
 | File | Addition |
 |---|---|
-| `mcu_sim.py` | ctrl `speed {factor}`, `pause {value}`, `require_wand {value}`; `ping` now also returns speed/paused/profile/require_wand. Live speed/pause in the main loop (1×/unpaused = byte-identical behavior). The keep-awake threshold scales with the speed (1× unchanged). `do_reboot` resets the boot push detection + first RX, so the boot push/version handshake are expected again after a reboot. |
-| `ref_client.py` | 0x89 received *after* a completed handshake = MCU restart → re-handshake + re-boot-push (as on a new connect, PARITY §1.4). Does not affect the scenarios (no reboot in the scenarios). |
-| `run_e2e.py` | `start_ui()` sets `MERAKIPLUS_LANGFILE=<sandbox>/new_customer/merakiplus/lang` (the v6.3+ language file; a missing file = fallback EN, unchanged behavior for older builds). |
-| `play.py`, `play_viewer.html`, `PLAY.md` | The play mode deliverable itself (new files). |
-
-`selftest.py` and all scenarios were rerun after the changes — see §7.
+| `mcu_sim.py` | ctrl `speed {factor}`, `pause {value}`, `require_wand {value}`; `ping` also returns speed/paused/profile/require_wand. Live speed/pause in the main loop (1×/unpaused = byte-identical behavior). The keep-awake threshold scales with the speed (1× unchanged). `do_reboot` resets the boot push detection + first RX, so the boot push/version handshake are expected again after a reboot. |
+| `ref_client.py` | 0x89 received *after* a completed handshake = MCU restart → re-handshake + re-boot-push (as on a new connect, `docs/dev/PARITY.md` §1.4). Does not affect the scenarios (no reboot in the scenarios). |
+| `run_e2e.py` | `start_ui()` sets `MERAKIPLUS_LANGFILE=<sandbox>/new_customer/merakiplus/lang` (the language file; a missing file = fallback EN). |
 
 ---
 
@@ -197,16 +191,15 @@ in the current view), `/api/scenarios`, `/exports/<file>` (snapshot files).
 * **The reference client's button layout** is not merakiplus's real layout. Against the SIM build, play
   uses the real touch targets from ctrl `layout`; against the reference client its own layout. Direct
   click/hold on the fb always works (it is just touch coordinates).
-* **Language:** merakiplus's UI language (v6.3+) lives in its own file (`"en"`/`"da"`, `MERAKIPLUS_LANGFILE`),
+* **Language:** merakiplus's UI language lives in its own file (`"en"`/`"da"`, `MERAKIPLUS_LANGFILE`),
   not in config.json. Play writes the file; against the SIM build the UI is restarted automatically
   (the file is loaded at boot). **Danish is not among the stock UI's 11 languages** (config index
   0..10 = EN/DE/FR/IT/ES/PL/AR/简中/繁中/KO/JA) — the stock language row is config-only and does not
   affect merakiplus's labels. The reference client has no i18n (only the config index in the state).
-* **Steam has two paths (v6.6, STEAMLIVE §5-6).** Display steam (the UI button / word24=1) runs
-  **without** the wand switch and auto-stops at the milk setpoint. The wand switch (PE.2, "Wand
-  on/off") starts a **flush** (word24=0, no auto-stop) — also on top of a brew (work_sta 0x5327) —
-  and stops when the wand is released. The "require wand for steam" button is a legacy no-op since
-  v6.6 (display steam is no longer gated; SESSION §5.2's wand requirement was disproven live).
+* **Steam has two paths.** Display steam (the UI button / word24=1) runs **without** the wand switch and
+  auto-stops at the milk setpoint. The wand switch (PE.2, "Wand on/off") starts a **flush** (word24=0,
+  no auto-stop) — also on top of a brew (work_sta 0x5327) — and stops when the wand is released. The
+  "require wand for steam" button is a legacy no-op: display steam is not gated by the wand.
 * **Pause/offline:** the UI shows OFFLINE when the MCU time is frozen or the link is closed — that is
   correct behavior (link timeout 1.5 s), not a bug.
 * **The gesture test** runs `switcher_host` in file mode against a synthetic stream (the same method
@@ -243,14 +236,13 @@ injects touch via the API and asserts state changes in the JSONL:
 7. Language file = "da", boot flag toggle in the state, pause/resume, gesture (triggers the switcher),
    touch tap raw mapping (240→2048), snapshot export (PNG + state exist), reset → fresh session.
 
-### Full visual smoke (against the SIM build — landed 2026-11-17 16:04)
+### Smoke against the SIM build
 
-**The same command** — `--smoke` auto-detects the binary and runs the same checks against the real UI:
+The same command runs the same checks against the real UI when a SIM build is found:
 
 ```sh
 python3 sim/play.py --smoke --no-browser
-# → [smoke] 30/30 PASS · client=sim-build   (2026-11-17 16:08)
-#   binary: build/merakiplus_sim · md5 354976e839a26663310493446c7a3f97
+# → [smoke] 30/30 PASS · client=sim-build
 ```
 
 The visually relevant checks against the real UI:
@@ -261,13 +253,10 @@ The visually relevant checks against the real UI:
 * **Settings SAVE → the config in the sandbox changes (brewTemper=880) + md5 log** + word-for-word MCU
   write sub11=[880].
 
-In addition verified in a **real browser** (headless Chromium against a live play session): the
-viewer renders the real Meraki+ UI (Danish labels, gauges, READY badge); a real mouse hold ≥ 650 ms on
-the BREW button in the fb image → **EXT phase**; right-click → **gesture triggered** (the real
-switcher_host); keyboard `e` → ERROR → clear → READY; button zones/touch target overlay + coordinate
-overlay live. Screenshots + smoke log: `sim/reports/play-exports/verification-20261117/`
-(`play_real_ui.png`, `play_real_brew.png`, `play_viewer_top.png`, `smoke_simbuild.log`; not tracked in
-git).
+In addition the viewer was checked in a **real browser** (headless Chromium against a live play session):
+it renders the real Meraki+ UI (Danish labels, gauges, READY badge); a real mouse hold ≥ 650 ms on the
+BREW button in the fb image → **EXT phase**; right-click → **gesture triggered** (the real switcher_host);
+keyboard `e` → ERROR → clear → READY; button zones/touch target overlay + coordinate overlay live.
 
 Also run the whole E2E suite against the binary for full contract coverage:
 
@@ -275,17 +264,16 @@ Also run the whole E2E suite against the binary for full contract coverage:
 python3 sim/run_e2e.py --all --ui-bin build/merakiplus_sim
 ```
 
-### Backward compatibility (run after the changes)
+### Backward compatibility
 
 ```sh
 python3 sim/selftest.py                 # all PASS
 python3 sim/run_e2e.py --all            # all scenarios
 ```
 
-An interactive server test (28 checks: touch→JSONL, MCU reboot→re-handshake + boot push, pty
-close→OFFLINE→reopen + UI restart, UI crash→banner→restart, speed/pause/ACK live, language file,
-snapshot serving, Ctrl-C/SIGTERM cleanup) was run green against a live play session during
-development.
+The interactive server behaviour (touch → JSONL, MCU reboot → re-handshake + boot push, pty close →
+OFFLINE → reopen, UI crash → banner → restart, speed/pause/ACK live, language file, snapshot serving,
+Ctrl-C/SIGTERM cleanup) was checked against a live play session (28 checks).
 
 ---
 
@@ -300,5 +288,3 @@ development.
 | Steam does not start | "require wand for steam" is enabled and the wand is off — turn the wand on or the requirement off. |
 | Everything feels sluggish at 8× | The MCU time is 8× faster, but the UI polls/render are wall-clock — expected. |
 | Sandbox gone after exit | Ctrl-C cleans up by design; use `--keep` to keep it, or a snapshot export before exit. |
-
-*— test work stream, 2026-11-17. Everything run locally; the device was not touched.*

@@ -1,10 +1,9 @@
 # REGISTERMAP — MerakiTech Gen 1 powerMcu (Nuvoton M451, RT-Thread 5.1.4)
 
-> **Note (public edition):** This document consists of development notes from reverse engineering a MerakiTech Gen 1 owned by the author. The manufacturer's firmware, binaries and scripts referred to (e.g. `demo_v9`, `MEM03_V514_260923.bin`, `demo.sh`, `test.sh`) are **not** included in the repository. Addresses and short excerpts are included solely for interoperability. IP addresses and other personal data have been removed. See [README → Disclaimer](../README.md#️-disclaimer--read-this-before-you-do-anything). References to `HOTWATER.md`, `BREW.md`, `SESSION.md`, `STEAMLIVE.md` and `PARITY.md` are to the author's capture/analysis notes; their results are summarized inline.
+The manufacturer's firmware, binaries and scripts (e.g. `demo_v9`, `MEM03_V514_260923.bin`) are not in the repository; addresses and short excerpts are given for interoperability only. See [README → Disclaimer](../README.md#️-disclaimer--read-this-before-you-do-anything).
 
-**Date:** 2026-11-16 · **Method:** purely STATIC reverse engineering of `artifacts/MEM03_V514_260923.bin` (63,460 bytes, MD5 `e96155dad2443063acb9ecea959854a3`, flash base `0x0`, RAM 32 KB `0x20000000`). No network devices touched.
-**Tools:** capstone 5.0.7 (recursive Thumb-2 disassembly + TBB/TBH jump tables + constant propagation), pyelftools. All addresses below are flash offsets in the MCU binary and can be verified with `artifacts/mcu_analysis/dump.py <start> <end>`.
-**Prerequisite:** read [protocol.md](protocol.md) first (frame format `AA 55`, CRC-16/MODBUS, chip ID M451). This report **maps the register file** and **corrects** two errors in protocol.md (see §7).
+**Method:** static reverse engineering only, of the MCU image `MEM03_V514_260923.bin` (63,460 bytes, MD5 `e96155dad2443063acb9ecea959854a3`, flash base `0x0`, RAM 32 KB at `0x20000000`). The device was not contacted. All addresses below are flash offsets in the MCU binary.
+**Prerequisite:** read [protocol.md](protocol.md) first (frame format `AA 55`, CRC-16/MODBUS, chip ID M451). This file maps the register file.
 
 ---
 
@@ -13,8 +12,8 @@
 * The register file ("APP Param") = **129 × 16-bit words in RAM at `0x20000F96`** (index 0..128). Initialized @ `0x9966` (`memset` 256 bytes + defaults). The MCU additionally uses **internal words 128..131** (temperature array) right after the table.
 * **Architecture:** the display writes *targets/recipes* (cmd 6, words 0..31 + 112..114). The MCU's control tasks read these and set **`work_sta` = word 33** (actuator bit field). A separate **"run" task (`0x2782`) mirrors word 33's bits to physical GPIO relays**. Sensor tasks write temperatures/weights/errors back to words 32..111, which are broadcast (cmd `0x83`, sub 32, len 80).
 * **A cmd 6 write = a plain `memcpy` + ACK** (`0x99C6`): no value range checks; it writes the words and echoes them. Side effects are *indirect*: control tasks poll trigger words (tare, calibration, reboot) and react asynchronously.
-* **UART3 is NOT `@C/@R/@W` ASCII** (a protocol.md error): it is a **binary `AA BB CMD LEN payload CRC16`** protocol (parser `0x43CC`, payload words **big-endian**). Used for a scale/control module (grind/brew/steam/hot water start/stop + calibration + identity).
-* **Words 112..114 are NOT OTA control** (a protocol.md error): they are **head temperature/product setpoints** (`word114=head_set_temp`, `word112=pro_sw`). OTA runs **exclusively** via the `CC DD` protocol (see §5).
+* **UART3 is a binary `AA BB CMD LEN payload CRC16`** protocol (parser `0x43CC`, payload words **big-endian**), not `@C/@R/@W` ASCII. Used for a scale/control module (grind/brew/steam/hot water start/stop + calibration + identity).
+* **Words 112..114 are not OTA control**: they are **head temperature/product setpoints** (`word114=head_set_temp`, `word112=pro_sw`). OTA runs **exclusively** via the `CC DD` protocol (see §5).
 * **OTA (`CC DD`):** request → validate version/size → erase staging → ACK `0x81` → start the "updata" task → sequential 256-byte data packets to fragmented flash staging → checksum → write magic `0x87654321` + size + check @ `0x19800` → reboot. The bootloader copies staging → app.
 
 ---
@@ -62,7 +61,7 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | n | Name | Direction | Evidence (address + excerpt) | Conf. |
 |---|---|---|---|---|
 | 0 | **power** (1=on, 0=off) | setup | init `0x9978` sets it to 1; status `0x29D4` reads it→if 0 start "sleep"; protocol `PowerOn/Off` cmd6 sub0 | high |
-| 1 | **sleep/drain state** (1=sleep/drain, 0=awake/normal) | setup | status `0x29DE` reads it; if 1 → start "drain" (`0x29E4`); protocol `MachSleep/Awaken` cmd6 sub1. *(Live 2026-11-17: v2/v3 active phases=0; sleep session=1. merakiplus v3/v4 keep-awake=1 is a BUG (sends the MCU to sleep); v5 writes 0.)* | high |
+| 1 | **sleep/drain state** (1=sleep/drain, 0=awake/normal) | setup | status `0x29DE` reads it; if 1 → start "drain" (`0x29E4`); protocol `MachSleep/Awaken` cmd6 sub1. *Live: active phases read 0; a sleep session reads 1. A keep-awake write must be 0 (1 sends the MCU to sleep).* | high |
 
 ### 2.2 Grinder (2..8)
 | n | Name | Direction | Evidence | Conf. |
@@ -82,7 +81,7 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | 10 | *(reserved recipe field)* | internal | **no individual MCU access** found (neither read nor write); in the display write band. Part of the recipe block sub4/sub5 | low |
 | 11 | **brew set_temp** (0.1 °C) | setup | debug `0x9942` "extract: set_temp=%d" (read as a signed word); init `0x998C`=920; boiler_heat `0x3502` reads it 9× | high |
 | 12 | *(reserved recipe field)* | internal | no individual MCU access; in the write band | low |
-| 13 | **brew time limit** (s) | setup | init `0x999A`=60; brew ctl `0x1FD4`: the brew stops once its timer reaches word 13 + word 113 lo (the pre-inf. time). Not written by the MCU: the 440/340 stores at `0x1E6E/0x1E7E` go to RAM `0x20000042`, not word 13 (PARITY §4) | med |
+| 13 | **brew time limit** (s) | setup | init `0x999A`=60; brew ctl `0x1FD4`: the brew stops once its timer reaches word 13 + word 113 lo (the pre-inf. time). Not written by the MCU: the 440/340 stores at `0x1E6E/0x1E7E` go to RAM `0x20000042`, not word 13 | med |
 | 22 | **brew recipe param** (time/quantity) | setup | brew ctl `0x1E9C` RW (`0x1EF2`: returns while word 20 ≠ 0, the cleaning lock-out) | med |
 | 23 | **brew auto_weight** (0.1 g) | setup | debug `0x993C` "auto_weight=%d" (byte offset `0x2e`); init `0x9998`=360; brew ctl reads | high |
 
@@ -92,7 +91,7 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | 14 | **steam gear** (MCU debug name; NFC writes temperature-like values) | setup | debug `0x995A` "steam: gear=%d" (byte offset `0x1c`); init `0x999E`=4; boiler_heat reads it 4×; NFC `0x1E74` writes 460/360/320 | med |
 | 15 | **steam recipe param** (time/quantity) | setup | init `0x99A0`=60; steam ctl `0x210E` reads; NFC `0x1E52/0x1E8E` writes 350/300 | med |
 | 18 | **steam set_temp / recipe** | setup | steam ctl `0x210E` RW; NFC `0x1E4C/0x1E88` writes 870 | med |
-| 24 | **steam switch** (word24=1 start, 0 stop) | trigger | steam ctl `0x210E` RW (9 writes); **start write = cmd6 sub24 len8 word24=1** (`AA 55 06 18 08 01 00 8A 02 … CD 67`); manual stop = sub24 len8 word24=0; **AUTO-STOP: word48 ≥ word25 (milk temp ≥ setpoint) → resets word24 + clears work_sta bits 5+14 (0x4020)** — no stop write needed. *(Static code evidence [SESSION.md §10]; live verification pending a session with actual steaming. The first guess "steam recipe param/sub18 len14" was wrong: sub18 len14 = mirror sync.)* | high (static) |
+| 24 | **steam switch** (word24=1 start, 0 stop) | trigger | steam ctl `0x210E` RW (9 writes); **start write = cmd6 sub24 len8 word24=1** (`AA 55 06 18 08 01 00 8A 02 … CD 67`); manual stop = sub24 len8 word24=0; **AUTO-STOP: word48 ≥ word25 (milk temp ≥ setpoint) → resets word24 + clears work_sta bits 5+14 (0x4020)** — no stop write needed. Verified live (steaming session). Sub 18 len 14 is a mirror sync, not steam. | high |
 | 25 | **steam milk_set_temp** (0.1 °C) | setup | debug `0x9958` "milk_set_temp=%d" (byte offset `0x32`); init `0x99A6`=550; steam ctl reads | high |
 
 ### 2.5 Hot water (16, 17, 19, 20, 21)
@@ -101,7 +100,7 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | 16 | **hot water auto** (flag) | setup | debug `0x9950` "hot: auto=%d" (byte offset `0x20`); hot water ctl `0x1B8C` RW; NFC writes 370/320 | high |
 | 17 | **hot water weight** (0.1 g) | setup | debug `0x994E` "weight=%d" (byte offset `0x22`); init `0x99A8`=360; hot water ctl reads | high |
 | 19 | **hot water sw** (start/stop) | setup/trigger | debug `0x994C` "sw=%d" (byte offset `0x26`); hot water ctl `0x1B8C` RW | high |
-| 20 | **cleaning armed** (back-flush; 1 = armed, 0 = off) | setup/trigger | cleaning routine `0x1AE0` reads it and clears it itself at the end / on lever back; while ≠ 0 the brew ctl (`0x1EF2`), steam ctl (`0x2138`), hot water (`0x1BC6`) and add_water (`0x22AC`) return. *Corrected (issue #25): this is not a water target.* [protocol.md §5.3](protocol.md) | high (static) |
+| 20 | **cleaning armed** (back-flush; 1 = armed, 0 = off) | setup/trigger | cleaning routine `0x1AE0` reads it and clears it itself at the end / on lever back; while ≠ 0 the brew ctl (`0x1EF2`), steam ctl (`0x2138`), hot water (`0x1BC6`) and add_water (`0x22AC`) return. *Not a water target.* [protocol.md §5.3](protocol.md) | high (static) |
 | 21 | *(reserved recipe field)* | internal | no individual MCU access; in the write band | low |
 
 ### 2.6 Calibration & system (26..32)
@@ -120,7 +119,7 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 |---|---|---|---|---|
 | 33 | **work_sta** (actuator bit field, see §2.9) | actuator | debug `0x448` "work_sta=%x" (byte offset `0x42`); run task `0x27E6..` mirrors bits→GPIO; all control tasks write it | high |
 | 34 | **E1 error code** | error | debug `0x3DA` "E1=%x" (byte offset `0x44`); error detector `0xA5C2` sets bit 5 (`0x20`, head>110 °C); voltage error `0xA94E` sets bit 0 | high |
-| 35 | **E2 error code** (sensor faults) | error | debug `0x3D6` "E2=%x" (byte offset `0x46`); error detector: bit0=e boiler NTC (`0xA4B8`), bit1=head NTC (`0xA5E4`), bit3=s boiler NTC (`0xA57E`), bit4=milk NTC (`0xA44E`); bit 15 (`0x8000`) = **pump ran with no flow-meter pulses** (`0xB218`, cleared by `0xB268` when the tank is removed; stock icon `lackWater`; Meraki+ v6.24 *NO WATER FLOW*) | high |
+| 35 | **E2 error code** (sensor faults) | error | debug `0x3D6` "E2=%x" (byte offset `0x46`); error detector: bit0=e boiler NTC (`0xA4B8`), bit1=head NTC (`0xA5E4`), bit3=s boiler NTC (`0xA57E`), bit4=milk NTC (`0xA44E`); bit 15 (`0x8000`) = **pump ran with no flow-meter pulses** (`0xB218`, cleared by `0xB268` when the tank is removed; stock icon `lackWater`; shown in Meraki+ as *NO WATER FLOW*) | high |
 | 36 | **E3 error code** (overheating) | error | debug `0x3D2` "E3=%x" (byte offset `0x48`); error detector: bit4=e boiler>120 °C (`0xA49A`), bit5=s boiler>160 °C (`0xA4FE`); **water tank** (`0xB268`, two debounced tank-switch inputs added up): sum 0 → bit 15 (`0x8000`, **tank missing**, stock icon `lackWaterTank`), sum 2 → bit 0 (`0x0001`, **tank low**, stock text "Water tank is low"), sum 1 → both cleared (ui-guide.md §22) | high |
 | 37 | **grinder gear** (1..30, computed) | sensor | grind gear `0x181E` returns gear→`0x19EE`/`0x4EFC` stores it; piecewise interpolation of word 69 against the gears config | high |
 | 38 | **grind weight, calibrated** (0.1 g) | sensor | weight conversion `0xAebc`→grind box `0x65EA`/product `0x56A4` stores it; tare `0xAFBE` resets | high |
@@ -130,13 +129,13 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | 42 | **e head temp** (0.1 °C) | sensor | ADC temp `0xA3AC` stores it→word42 (from word 128); error detector `0xA588` >110 °C→E1 | high |
 | 43 | **self_inspection sta** (state bits) | sensor/internal | debug `0x484` "self:...sta=%x" (byte offset `0x56`); self-insp `0x2494` writes it 21× (state machine 0→1→3→7→0xF…) | high |
 | 44 | **input bits** (e,s,power,c1,c2; see §2.9) | sensor | status `0x299C` stores it = 5 GPIO bits (`0x2970..0x299A`) | high |
-| 45 | **extraction lever** (debounced "e" switch, 0/1) | sensor | brew ctl writes it at `0x1ECE` from the debounced PA.15 input (four equal samples, ignored at power-up until released once); the cleaning routine `0x1AE0` reads it as its start/stop. *Corrected (issue #25): this is not a flow meter; every capture so far shows 0 because the lever was never used.* | high (static) |
+| 45 | **extraction lever** (debounced "e" switch, 0/1) | sensor | brew ctl writes it at `0x1ECE` from the debounced PA.15 input (four equal samples, ignored at power-up until released once); the cleaning routine `0x1AE0` reads it as its start/stop. Not a flow meter; every capture so far shows 0 because the lever was never used. | high (static) |
 | 46 | **flow meter steam** (pulse counter) | sensor | steam ctl `0x2134` stores it = flow meter PE.2 (`0x17D0`) | med |
 | 47 | **s boiler temp** (0.1 °C) | sensor | ADC temp `0xA3AA` stores it→word47 (from word 130=s_boilert); error detector >160 °C→E3 | high |
 | 48 | **milk temp** (0.1 °C) | sensor | ADC temp `0xA39A` stores it→word48 (from word 131=milk); error detector range check→E2 bit4 | high |
 | 49 | **mains voltage** (V, measured) | sensor | SPI2 ADC `0xA89E` stores it = ADC reg8/3178; debug `0xF694` "vol=%d"; voltage check `0xA8F6` | high |
 | 50 | **current channel 1** (cur_ch1) | sensor | SPI2 ADC `0xA8A4` stores it = ADC reg6/87; debug "cur_ch1=%d" | high |
-| 51 | **SPI2 ADC ch 0xA — pressure candidate OR pump drive level** | sensor | SPI2 ADC `0xA8EE`/`0xA8AC` stores it; self-insp compares against 8000 (`0x26E4`); grind box reads. **Live evidence:** v2 [HOTWATER.md]: ~0–1 idle, ~1300 during free dispensing, spikes of 16670 when pumping against a closed valve (flow=0). v3 [BREW.md]: two sharp plateaus during brewing — pre-infusion **358 (σ9) for 6.06 s ≈ preInfusionTime=6 ✓**, extraction **1346 (σ15) for 21.35 s**; ratio 3.76. **Calibration unresolved:** anchor pre=4 bar → ext≈15 bar (fails the 9-bar sanity check, but possible for a vibration pump without an OPV); anchor ext=9 bar → pre≈2.4 bar (below the setpoint). The extraction level (~1346) ≈ the hot water level (~1300) despite very different back pressure → **alternative interpretation: pump drive level (PWM/phase angle feedback), not pressure**. The plateaus + 6 s timing + ratio are robust; an absolute bar scale requires physical verification (sensor ID on the board or a blind-basket test with a pressure gauge). | med |
+| 51 | **SPI2 ADC ch 0xA — pressure candidate OR pump drive level** | sensor | SPI2 ADC `0xA8EE`/`0xA8AC` stores it; self-insp compares against 8000 (`0x26E4`); grind box reads. **Live evidence:** hot-water capture: ~0–1 idle, ~1300 during free dispensing, spikes of 16670 when pumping against a closed valve (flow=0). Brew capture: two sharp plateaus during brewing — pre-infusion **358 (σ9) for 6.06 s ≈ preInfusionTime=6 ✓**, extraction **1346 (σ15) for 21.35 s**; ratio 3.76. **Calibration unresolved:** anchor pre=4 bar → ext≈15 bar (fails the 9-bar sanity check, but possible for a vibration pump without an OPV); anchor ext=9 bar → pre≈2.4 bar (below the setpoint). The extraction level (~1346) ≈ the hot water level (~1300) despite very different back pressure → **alternative interpretation: pump drive level (PWM/phase angle feedback), not pressure**. The plateaus + 6 s timing + ratio are robust; an absolute bar scale requires physical verification (sensor ID on the board or a blind-basket test with a pressure gauge). | med |
 | 52 | **flow velocity** (flow_velocity) | sensor | `0x933C` computes 125000/period→`0x2950` stores it; debug "flow_velocity=%d" | high |
 | 53 | **grind weight raw** (raw/10000, g) | sensor | weight conversion `0xAEE8` stores it (ch0); the UART3 cmd2 report reads it | high |
 | 54 | **grind_k** (calibration factor) | setup/internal | config load `0x9C4`/save `0x80C` write it (config[2]); UART3 reads; debug "grind_k=%d" | high |
@@ -147,8 +146,8 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | 59 | **gears_min** (grinder calibration) | setup/internal | config load/save (config[4]); debug "min=%d"; grind gear interpolation | high |
 | 60 | **gears_5** (grinder calibration) | setup/internal | config (config[6]); debug "5=%d" | high |
 | 61 | **mains frequency** (50/60 Hz) | sensor | SPI2 ADC `0xA8AC`→`0xA880` range check 48..52/58..62 → snap to 50/60; debug "hz=%d" | high |
-| 62 | **e boiler heat STAGE** 0/30/60/100 (v6.18 correction: not a power) | sensor/state | boiler_heat `0x35EE…0x3672` stores it: e boiler < 40.0 °C → 0, < 60.0 → 30, < word 11 → 60, else 100; 100 while work_sta bit 12. The stock UI's "pre-heat complete" needs 62 **and** 63 > 99 ([audio.md](audio.md)) | high |
-| 63 | **s boiler heat STAGE** 0/30/60/100 (v6.18 correction: not a power) | sensor/state | boiler_heat `0x358E/0x37E4…0x3820` stores it: s boiler < 50.0 °C → 0, < 80.0 → 30, < steam target − 10.0 °C → 60, else 100 (target by gear word 14: 120/125/130/135 °C); 100 while bit 5 | high |
+| 62 | **e boiler heat STAGE** 0/30/60/100 (not a power) | sensor/state | boiler_heat `0x35EE…0x3672` stores it: e boiler < 40.0 °C → 0, < 60.0 → 30, < word 11 → 60, else 100; 100 while work_sta bit 12. The stock UI's "pre-heat complete" needs 62 **and** 63 > 99 ([audio.md](audio.md)) | high |
+| 63 | **s boiler heat STAGE** 0/30/60/100 (not a power) | sensor/state | boiler_heat `0x358E/0x37E4…0x3820` stores it: s boiler < 50.0 °C → 0, < 80.0 → 30, < steam target − 10.0 °C → 60, else 100 (target by gear word 14: 120/125/130/135 °C); 100 while bit 5 | high |
 | 64 | **gears_25** (grinder calibration) | setup/internal | config (config[8]); debug "25=%d" | high |
 | 65 | **gears_max** (grinder calibration) | setup/internal | config (config[0xA]); debug "max=%d" | high |
 | 66 | **brew counter/timer** | sensor/internal | brew ctl `0x1F9E/0x2086` stores it (RW many times) | med |
@@ -166,7 +165,7 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | n | Name | Direction | Evidence | Conf. |
 |---|---|---|---|---|
 | 76..79 | *(reserved)* | internal | no MCU write/read found (between the gears config and the firmware version block) | low |
-| 80..87 | **controller firmware version** (16 bytes ASCII, e.g. `"V5.1.4"`; earlier read as a UID) | status (read via `sub56 len56`) | init `0x99B0` `memcpy(table+0xA0, 0x20000000, 16)`; `0x20000000` is the version the OTA compare `0xB51C` uses; live `56 35 2E 31 2E 34` at word 80; stock reads it as "MCU Version" (`app+0x1088`) and gates hot water weighing on it — [water-dosing-compat.md](water-dosing-compat.md) | high |
+| 80..87 | **controller firmware version** (16 bytes ASCII, e.g. `"V5.1.4"`) | status (read via `sub56 len56`) | init `0x99B0` `memcpy(table+0xA0, 0x20000000, 16)`; `0x20000000` is the version the OTA compare `0xB51C` uses; live `56 35 2E 31 2E 34` at word 80; stock reads it as "MCU Version" (`app+0x1088`) and gates hot water weighing on it — [water-dosing-compat.md](water-dosing-compat.md) | high |
 | 88..95 | **controller firmware version, copy** (16 bytes) | status | init `0x99BC` `memcpy(table+0xB0, 0x20000000, 16)`; live identical to 80..87 | high |
 | 96..111 | **serial number/product block** (32 bytes ASCII) | internal | config load `0x9F4` `memcpy(table+0xC0, config+0x1C, 32)`; default "B000000-0000-0000" (`0xCC8`); chip info `0x8B6` prints "\nSerial:%s" from table+0xC0; the cmd9/OTA version parser reads words 96/98 (`0x9E2A`, `0xB490`) | high |
 | 97,99..111 | *(part of the 32-byte serial number block)* | internal | only bulk-copied (see 96..111); no individual access | high |
@@ -195,13 +194,13 @@ Defaults from init `0x9966` (non-zero only): word 0=1, 2=1, 4=180, 5=60, 11=920,
 | 11 | 0x0800 | `0x40004888` | PC.2 |
 | 13 | 0x2000 | `0x4000481C` | PA.7 |
 
-Known bit assignments from the control tasks: bit6=grind active (`0x5006`), bit8=grinder running (`0x1A22`), bit1+9=brew (`0x505C` sets `0x202`), bit4+9=hot water (`0x238C` sets `0x210`), bit1+3=steam (`0x479E` clears `0x210`), bit0=OTA active (`0x276E`).
+Known bit assignments from the control tasks (static): bit6=grind active (`0x5006`), bit1+9=brew (`0x505C` sets `0x202`), bit4+9 = add_water/hot water as set by the control task (`0x238C` sets `0x210`), bit 5+14 (`0x4020`) = steam (see §2.4 and §2.9 notes below), bit8=grinder running (`0x1A22`) and bit0=OTA active (`0x276E`).
 
-> **Live correction 2026-11-16 (`HOTWATER.md`):** during actual hot water dispensing **bits 1+3+9 (`0x20A`)** are set — *not* bit4+9. **Bit 4 was never set** in any frame (6305 frames, two complete events). "bit0=OTA" and "bit8=grinder running" are furthermore **always set at idle** → the static labels are rejected as runtime semantics. `0x20A` is exactly the mask UART3 cmd 7 clears (see §4) → **cmd 7 is presumably hot water** (upgraded from low confidence); cmd 8's "bits 4,9 = hot water" association is therefore also uncertain.
+> **Live:** during actual hot water dispensing **bits 1+3+9 (`0x20A`)** are set, **not** bit 4+9. **Bit 4 was never set** in any frame (6305 frames, two complete events). Bit 0 (OTA) and bit 8 (grinder) are **always set at idle**, so those static labels are rejected as runtime semantics. `0x20A` is exactly the mask UART3 cmd 7 clears (see §4), so **cmd 7 is presumably hot water** (med confidence); the "bits 4,9 = hot water" association of cmd 8 is therefore uncertain.
 
-> **Parity spec corrections 2026-11-17 (`PARITY.md`):** (a) **word 40** is also the "hot water temperature" shown in the original UI — a **read-only sensor**; no temperature setting for water exists. (b) **Words 112/113 are byte-packed:** 112=(preInfSwitch<<8)|pressure, 113=(preInfTime<<8)|breakTime, 114=headTemper (whole °C, MCU ×10). (c) **breakTime quirk:** the recipe function `0x1E10` only handles pressure 3/4 and replaces breakTime with preInfTime → a separate breakTime has no effect in a standard brew. (d) **Safety:** trigger words **26/27/30 = 0** in normal blocks; **word30=1 reboots the MCU** (`0x2A06`). (e) brewMode is vestigial; sleepMode/sleepModeSetting have no UI editor. (f) boot push: sub1 len30 + sub112 len3 at app startup.
+> **Parity spec:** (a) **word 40** is also the "hot water temperature" shown in the original UI — a **read-only sensor**; no temperature setting for water exists. (b) **Words 112/113 are byte-packed:** 112=(preInfSwitch<<8)|pressure, 113=(preInfTime<<8)|breakTime, 114=headTemper (whole °C, MCU ×10). (c) **breakTime quirk:** the recipe function `0x1E10` only handles pressure 3/4 and replaces breakTime with preInfTime → a separate breakTime has no effect in a standard brew. (d) **Safety:** trigger words **26/27/30 = 0** in normal blocks; **word30=1 reboots the MCU** (`0x2A06`). (e) brewMode is vestigial; sleepMode/sleepModeSetting have no UI editor. (f) boot push: see [protocol.md §6](protocol.md).
 
-> **STEAMLIVE corrections 2026-11-17 (`STEAMLIVE.md`, proven live):** **Two steam paths with latch gating:** (1) UI start = cmd6 sub24 len8 word24=1 → the MCU latches and **auto-stops at word48 ≥ word25** (clears bits 5+14 + resets word24 itself; no stop write); (2) **physical wand/flush** = the PE.2 switch → word44 bit0=1 + word46 (flow meter steam) counts → the MCU sets `work_sta |= 0x4020` **WITHOUT word24=1** and does **NOT auto-stop**, even above 650 (momentary; stops when the wand is released). A flush sends **no UART frames**. Concurrent phases: brew+steam = work_sta **0x5327** (bits 1+2+9+12 ∪ 5+14); brew weight/flow undisturbed. Milk ramp 1.40 °C/s; overshoot +3.9 °C (~11 s of thermal inertia after the stop).
+> **Steam, verified live:** **Two steam paths with latch gating:** (1) UI start = cmd6 sub24 len8 word24=1 → the MCU latches and **auto-stops at word48 ≥ word25** (clears bits 5+14 + resets word24 itself; no stop write); (2) **physical wand/flush** = the PE.2 switch → word44 bit0=1 + word46 (flow meter steam) counts → the MCU sets `work_sta |= 0x4020` **WITHOUT word24=1** and does **NOT auto-stop**, even above 650 (momentary; stops when the wand is released). A flush sends **no UART frames**. Concurrent phases: brew+steam = work_sta **0x5327** (bits 1+2+9+12 ∪ 5+14); brew weight/flow undisturbed. Milk ramp 1.40 °C/s; overshoot +3.9 °C (~11 s of thermal inertia after the stop).
 
 **Word 44 input bits ← GPIO** (status task `0x2970..0x299C`; names from debug `0x5EF` "In:bean,e,s,power,c1,c2"):
 | Bit | GPIO | Name (debug) |
@@ -213,12 +212,10 @@ Known bit assignments from the control tasks: bit6=grind active (`0x5006`), bit8
 | 4 | PC.15 (`0x400048BC`) | c1 |
 | — | PD.5 (`0x400048D4`) | bean (not in word 44; read separately as a flow meter/grinder sensor) |
 
-> **Back-flush corrections (issue #25; static analysis, not yet measured on a machine):** word 44 bit 1 is the raw **extraction
-> lever**; its debounced state is **word 45** (0/1, written by the brew controller at `0x1ECE`) — word 45 is not a flow meter.
-> **Word 20** is the **cleaning arm word**, not a water target: with word 20 ≠ 0 and the lever on, the cleaning routine `0x1AE0`
-> holds work_sta bit 12 for 21 s and pulses the pump bits (`0x0206`) 3 s on / 3 s off, rests 8 s and then clears word 20 itself;
-> while word 20 ≠ 0 brew, steam, hot water and the boiler refill are held. The full description and the two display frames are in
-> [protocol.md §5.3](protocol.md).
+> **Back-flush (static analysis, not yet measured on a machine):** word 44 bit 1 is the raw **extraction lever**; its debounced
+> state is **word 45** (written by the brew controller at `0x1ECE`, not a flow meter). **Word 20** is the **cleaning arm word**,
+> not a water target: with word 20 ≠ 0 and the lever on, the cleaning routine `0x1AE0` holds work_sta bit 12 for 21 s and pulses the pump bits (`0x0206`) 3 s on / 3 s off, rests 8 s and then clears word 20 itself; brew, steam, hot water and the boiler refill are held. Full sequence and the two display
+> frames: [protocol.md §5.3](protocol.md).
 
 ---
 
@@ -241,13 +238,13 @@ else:
 * **Side effects:** the write does **not** drive the actuator directly. It only sets target/trigger words in the register file. The control tasks react asynchronously:
   * *Target values* (temperature, weight, gear): read continuously by the PID/control tasks.
   * *Trigger words* (consumed + reset): words 6/3 (grind tare), word 9 (brew tare), words 26/27 (calibration), word 30 (reboot).
-  * *Recipe blocks* (sub 4 len 21/22, sub 5 len 18): stored. (The recipe function `0x1E10` writes only word 113 lo; its other stores go to RAM — PARITY §4.)
+  * *Recipe blocks* (sub 4 len 21/22, sub 5 len 18): stored. (The recipe function `0x1E10` writes only word 113 lo; its other stores go to RAM.)
 
 ---
 
 ## 4. UART3 PROTOCOL — binary `AA BB` (NOT ASCII!)
 
-**Correction to protocol.md §1/§10:** UART3 (`0x40073000`, IRQ49, RX ring buffer `0x200002EC`) runs a **binary protocol**, not `@C/@R/@W`. The "ASCII parser @ ~0x2BC" was a misreading of Thumb instruction bytes (`40 57`=`@W`, `40 43`=`@C`, `40 52`=`@R` are random bytes in code @ `0x789B/0x82A5/0xBD71`). The real parser is **`0x43CC`** (called by the product task `0x4F16`).
+UART3 (`0x40073000`, IRQ49, RX ring buffer `0x200002EC`) runs a **binary protocol**, not `@C/@R/@W` ASCII: those byte pairs (`40 57`, `40 43`, `40 52`) are Thumb instruction bytes in code. The real parser is **`0x43CC`** (called by the product task `0x4F16`).
 
 **Frame format (both directions):**
 ```
@@ -269,8 +266,8 @@ AA BB CMD LEN PAYLOAD(LEN bytes) CRClo CRChi      (total LEN+7)
 | 4 | `0x45BA` | set byte param → `0x3E02` |
 | 5 | `0x45C6` | **grind start/stop**: payload[4]→state byte 5; =0 → word33 &= ~0x40 (stop grinder, bit6); reply builder `0x3E6C` (resp CMD5) |
 | 6 | `0x4616` | **brew/extract start/stop**: payload[4]→state byte 6; =0 → word33 &= 0xFDF9 (stop, bits 1,2,9); bytes 5,6,7,8 ×10 + BE words 9,11 ×10 → targets; reply `0x3ED4` (resp CMD6, tail `0x4704`) |
-| 7 | `0x470A` | **control mode** (clears word33 bits 1,3,9 = 0x20A; state byte 7; reply `0x3F9C` resp CMD7). *Live upgrade [HOTWATER.md]: 0x20A = exactly the mask set during hot water dispensing → **presumably hot water** (med conf.)* |
-| 8 | `0x476E` | **hot water start/stop**: payload[4]→state byte 8; =0 → word33 &= ~0x210 (stop, bits 4,9 = add_water bits); bytes/words ×10 → targets; reply `0x4004` (resp CMD8). *Live note: bit4 is never seen set during actual hot water → this association is uncertain; cmd7 (0x20A) is the better candidate.* |
+| 7 | `0x470A` | **control mode** (clears word33 bits 1,3,9 = 0x20A; state byte 7; reply `0x3F9C` resp CMD7). Live: 0x20A is exactly the mask set during hot water dispensing → **presumably hot water** (med conf.) |
+| 8 | `0x476E` | **hot water start/stop**: payload[4]→state byte 8; =0 → word33 &= ~0x210 (stop, bits 4,9 = add_water bits); bytes/words ×10 → targets; reply `0x4004` (resp CMD8). Live: bit 4 is never seen set during actual hot water → this association is uncertain; cmd 7 (0x20A) is the better candidate. |
 | 9 | `0x481A` | **steam start/stop**: payload[4]→state byte 9; =0 → word33=1 (standby); 6 BE words ×10 → targets; reads GPIO PE.2; reply `0x40C4` (resp CMD9) |
 | 16 | `0x48F4` | control (state byte 0xA) |
 | 17 | `0x49B0` | control |
@@ -279,7 +276,7 @@ AA BB CMD LEN PAYLOAD(LEN bytes) CRClo CRChi      (total LEN+7)
 | 20 | `0x4AAA` | control |
 | 10..15 | `0x4536` | default (no action) |
 
-> **Mode identification:** the reply templates in the `0xF158` region (`0xF1A0`=CMD5, `0xF1B0`=CMD6, `0xF1CC`=CMD7, `0xF1DC`=CMD8, `0xF1EC`=CMD9) echo the request CMD. The cmd→mode association is established via (a) which `work_sta` bits are cleared on stop, and (b) the state bytes `[0x2000090B..0F]`. cmd8=hot water is unambiguous (clears bits 4,9 = exactly the add_water/hot water bits `0x238C`); cmd5=grind (bit6), cmd6=brew (bits 1,2,9) are unambiguous. cmd7/cmd9 are less clear-cut (see above).
+> **Mode identification:** the reply templates in the `0xF158` region (`0xF1A0`=CMD5, `0xF1B0`=CMD6, `0xF1CC`=CMD7, `0xF1DC`=CMD8, `0xF1EC`=CMD9) echo the request CMD. The cmd→mode association is established via (a) which `work_sta` bits are cleared on stop, and (b) the state bytes `[0x2000090B..0F]`. cmd5=grind (bit6) and cmd6=brew (bits 1,2,9) are unambiguous from the bits each clears on stop. cmd8 clears bits 4,9 (the add_water/hot water bits `0x238C`), but bit 4 is not seen set during live hot water, so the cmd 7 candidate above is preferred. cmd7/cmd9 are less clear-cut (see above).
 
 * **×10 conversion:** payload values are in 0.1 units (g/°C) and are multiplied by 10 into internal units (`0x466A..0x46C2`: computed as (x + 4·x)·2 = ×10).
 * **Responses:** built from templates @ `0xF158` (+ offsets) and sent via UART3 (`0x88B2`). ACK builder `0x4398`.
@@ -332,7 +329,7 @@ AA BB CMD LEN PAYLOAD(LEN bytes) CRClo CRChi      (total LEN+7)
 
 ## 6. Appendix — naming strings (dictionary for the register map)
 
-Full extract: `artifacts/mcu_analysis/strings.json` (230 strings) and `strings_appendix.json` (159 filtered). Key strings with address + xref:
+Key strings with address + xref:
 
 | Address | String | Associated register/function |
 |---|---|---|
@@ -375,10 +372,7 @@ Full extract: `artifacts/mcu_analysis/strings.json` (230 strings) and `strings_a
 
 ## 7. Corrections to protocol.md
 
-1. **UART3 protocol (§1, §10):** protocol.md stated "`@C`/`@R`/`@W` ASCII parser @ ~0x2BC". **Wrong.** UART3 runs a binary `AA BB CMD LEN payload CRC16` (parser `0x43CC`, payload words big-endian). "@C/@R/@W" were Thumb instruction bytes mistaken for ASCII. "presumably a weight/scale module" is partly confirmed: it is a scale/control module with grind/brew/steam/hot water control + calibration + identity.
-2. **Words 112..114 (§5.1):** protocol.md stated "OTA control". **Wrong.** They are **head temperature/product setpoints** (word 114=`head_set_temp` read by head_heat, word 112=`pro_sw`, word 113=brew switch). The cmd 6 special case `sub+len∈{113,114,115}` is the **extended write band** for these, not OTA. OTA runs exclusively via `CC DD` (§5).
-3. **Words 14/25 (§5.1):** protocol.md guessed "pre-infusion pressure" (word 14) and "steam target" (word 25). The MCU's own debug output (`0x9920`) calls word 14 **"steam gear"** and word 25 **"milk_set_temp"**. (An earlier note called word 14 multiplexed because `0x1E10` seemed to write temperature-like values to it; those stores go to RAM, not word 14 — PARITY §4.)
-4. **Register file size:** 129 protocol words (0..128), but the MCU uses **internal words 128..131** as a temperature array (word 128=e_head, 129=e_boiler, 130=s_boiler, 131=milk) — beyond the 129.
+The corrected readings are kept in place: UART3 protocol in §0 and §4, words 112..114 in §0 and §2.8 (the cmd 6 special case `sub+len∈{113,114,115}` is the extended write band for them, not OTA), words 14 and 25 in §2.4 (the MCU's own debug output at `0x9920` names them "steam gear" and "milk_set_temp"), and the register file size in §0 and §2.8 (internal words 128..131 are the temperature array).
 
 ---
 
@@ -395,21 +389,4 @@ Full extract: `artifacts/mcu_analysis/strings.json` (230 strings) and `strings_a
 | OTA staging → app copy | not in the app binary → bootloader (LDROM) | **med** (cannot be seen directly) |
 | Actuator GPIO map (word 33) | run task `0x2782` | **high** |
 
-**Intermediate artifacts (in `artifacts/mcu_analysis/`, not part of this repository):**
-* `disasm.py` / `disasm.pkl` — recursive disassembly (25,117 instructions, 19,855 reachable, 21 TBB/TBH tables, literal pool + MOVW/MOVT).
-* `regrefs.py` / `regrefs.pkl` / `byidx.json` — constant propagation, 1,763 register accesses, 78 indices resolved.
-* `regrefs2.py` / `regrefs2.pkl` — aggressive union scan (verification; false positives from writeback bases noted).
-* `dump.py` — annotated disassembly (`python dump.py <start_hex> <end_hex>`).
-* `register_evidence.txt` — per-index access summary.
-* `strings.json` / `strings_appendix.json` — all strings + xrefs.
-* `fn_*.txt`, `rx_parser.txt`, `product_task.txt`, `status_task.txt`, `tasks_init.txt`, `cal_writers.txt` — function dumps.
-
-**Reproduction:**
-```bash
-cd artifacts/mcu_analysis
-../../.venv/bin/python disasm.py        # builds disasm.pkl
-../../.venv/bin/python regrefs.py       # builds byidx.json
-../../.venv/bin/python dump.py 9966 9a3a  # register init + write handler
-```
-
-*— research sub-agent, 2026-11-16. Static analysis; no devices touched. All addresses can be verified in `MEM03_V514_260923.bin` (MD5 e96155dad2443063acb9ecea959854a3).*
+The disassembly and analysis scripts behind this table are not in the repository. Static analysis; no devices touched. The addresses can be checked against `MEM03_V514_260923.bin`.

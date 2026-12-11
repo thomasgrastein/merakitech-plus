@@ -30,8 +30,7 @@ Successfully decoding a card provides no proof of its writer or integrity.
 The stock parser expects all 17 properties. A missing property reaches the `json error` path.
 The table describes the types verified in Dial-In’s plaintext JSON. Its four recipe values are numbers.
 The other 13 fields are strings, including the numeric-looking codes. In the saved Paperbunker JavaScript,
-all 17 values are sent to its server as strings, along with a separate `format` option. The request body
-shows the form inputs. The server’s serialized tag payload remains encrypted in the saved exports.
+all 17 values are sent to its server as strings, along with a separate `format` option. The server’s serialized tag payload remains encrypted in the saved exports.
 
 | Key | JSON type | Values emitted or accepted by Dial-In | Meaning and stock use |
 |---|---|---|---|
@@ -61,9 +60,7 @@ attributes. Paperbunker’s server-side validation was unavailable for inspectio
 
 These limits come from the generator code or form. The valid range in the stock NFC reader remains unverified for
 each field. In particular, **0–100 is a generator input range for `gs`**. The stock preset format documents its own
-0–40 grind setting. The stock NFC values accepted at either end of the scale still need a tag test.
-[Stock preset capture](presets-spec.md)
-[Paperbunker NFC Tools](https://nfc-tools.paperbunker.cz/)
+0–40 grind setting ([stock preset format](presets-spec.md#2-stock-already-has-presets-reversed)). The stock NFC values accepted at either end of the scale still need a tag test.
 
 Name, origin and flavour text all count toward the [stock payload budget](#tag-layout-dump-format-and-stock-capacity).
 Stock display clipping and character support remain unverified.

@@ -1,36 +1,29 @@
 # Water dosing compatibility — controller firmware detection and UI gating (research + design)
 
-Status: **implemented in v6.22 (2026-11-22)** — gate + manual hot water, per the maintainer decisions in
-[§10](#10-decisions-resolved-by-the-maintainer); implementation, tests and deviations in [§11](#11-implementation-v622).
-**Installed and live-verified on the reference machine (2026-11-23, §11.5):** manual start/stop frames confirmed on
-controller 5.1.4, AUTO dose stopped by the controller at 40.4 g for a 40.0 g target. §1–§9 are the research as written
-before the decisions; where they differ (display-side limits, `T_MAN`, strings), §10/§11 win.
-Addresses are in the controller firmware `MEM03_V514_260923.bin` (powerMcu **5.1.4**, flash base `0x0`) and
-in the stock display app `demo_v9` (build **1.1.1-69**, symbols kept; VMA = file offset + 0x10000). Neither
-binary is in this repository. Register words are as in [registermap.md](registermap.md); frames as in
-[protocol.md](protocol.md).
+Status: **implemented in v6.22 (2026-11-22)**, per the maintainer decisions in [§10](#10-decisions-resolved-by-the-maintainer);
+implementation in [§11](#11-implementation-v622). **Verified on the reference machine (2026-11-23, §11.5):** manual start/stop
+frames confirmed on controller 5.1.4, AUTO dose stopped by the controller at 40.4 g for a 40.0 g target. §1–§9 are the
+research as written before the decisions; §10 and §11 win where they differ (display-side limits, `T_MAN`, strings).
+
+Addresses are in the controller firmware `MEM03_V514_260923.bin` (powerMcu **5.1.4**, flash base `0x0`) and in the stock
+display app `demo_v9` (build **1.1.1-69**, symbols kept; VMA = file offset + 0x10000). Neither binary is in this
+repository. Register words are as in [registermap.md](registermap.md); frames as in [protocol.md](protocol.md).
 
 ## 0. Summary
 
-* **What "water dosing" is:** hot water in AUTO mode, stopped **by the controller** when the brew scale
-  passes the target weight (word 17). Meraki+'s only water start today (`cmd6 sub9 len11`, word 16 = 1,
-  word 17 = target) relies on it; Meraki+ sends no stop for a normal dose.
-* **Which firmware has it:** the vendor release notes for controller **5.1.4** (and display 1.1.1-69) say
-  *"Added hot water weighing."* The stock UI shows the weight-dosed hot water UI only when the controller
-  reports a version **greater than 5.1.2**; every older controller gets a manual-only hot water page (§3.3).
-* **The controller reports its own version, read-only, in the normal status poll:** words **80..87** hold
-  the ASCII firmware string (`"V5.1.4"`), words 88..95 a copy. The stock UI reads it from the `sub56 len56`
-  poll — the same poll Meraki+ already sends every 200 ms. Confirmed in the 2026-11-16 capture (§3.1).
-  registermap.md called these words "UID block"; corrected in this commit (§3.1).
-* **Recommendation: mirror the stock gate exactly.** Dosing = version in words 80..87 parses and is
-  `> 5.1.2`. No version yet / empty / unparsable → **manual hot water only** (the stock UI does the same).
-  No owner confirmation, no file probes, no OTA traffic. Keep the stock runtime fallback too: a scale fault
-  forces manual.
-* **Prerequisite (done in v6.22):** Meraki+ had no manual hot water (WATER MODE = MANUAL only showed *"use stock UI"*).
-  Manual start/stop must land in the same release as the gate, or owners with older controllers lose hot
-  water in Meraki+ entirely (§5).
-* **The reference machine doses** — by version (`V5.1.4` in words 80..87) and by behaviour (two doses stopped
-  by the controller, §1.3).
+* **What "water dosing" is:** hot water in AUTO mode, stopped **by the controller** when the brew scale passes the target
+  weight (word 17). Meraki+'s AUTO start (`cmd6 sub9 len11`, word 16 = 1, word 17 = target) relies on that stop; Meraki+
+  sends no stop for a normal dose.
+* **Which firmware has it:** the vendor release notes for controller **5.1.4** (and display 1.1.1-69) say *"Added hot water
+  weighing."* The stock UI shows the weight-dosed hot water UI only when the controller reports a version **greater than
+  5.1.2**; every older controller gets a manual-only hot water page (§3.3).
+* **Where the version is read:** the controller reports it read-only in the normal status poll: words **80..87** hold the
+  ASCII firmware string (`"V5.1.4"`), words 88..95 a copy. The stock UI reads it from the `sub56 len56` poll, which Meraki+
+  already sends every 200 ms (§3.1). registermap.md's "UID block" label was wrong (corrected, §3.1).
+* **Decision (§10):** mirror the stock gate. Dosing = the version parses and is `> 5.1.2`, the copy matches, and there is
+  no scale fault. Anything else gives **manual hot water only**. No owner override, no file probes, no OTA traffic.
+* **Manual water ships with the gate:** manual start/stop is in the same release, so owners of older controllers keep hot
+  water in Meraki+ (§5).
 
 ## 1. What dosing requires in controller fw 5.1.4
 
@@ -102,12 +95,10 @@ the OTA receive state (`0xB7B6..0xB816`). Never use this to probe a version.
 
 ### 2.3 Vendor channel and older images
 
-`https://oss.sanbontft.com/ota/62091/powerMcu/release.json` lists only the latest firmware (5.1.4; re-checked
-2026-11-22). Bucket listing is denied (`AccessDenied`); file names carry a build date
-(`MEM03_V<ver>_<yymmdd>.bin`) and are not guessable, so no guessing was attempted. **No pre-5.1.3 image was
-obtained.** The reference machine's slot B still holds an older stock display app (June build, kept by the
-installer as `boot/demo_v9.vendor`); pulling it read-only (probe P9d) would show the previous display's hot
-water flow.
+`https://oss.sanbontft.com/ota/62091/powerMcu/release.json` lists only the latest firmware (5.1.4; checked
+2026-11-22). Bucket listing is denied, and file names carry a build date (`MEM03_V<ver>_<yymmdd>.bin`) that cannot be
+guessed, so no guessing was attempted. **No pre-5.1.3 controller image was obtained.** The reference machine's older
+stock display app was read back for analysis (§11.5, item 5); it would show the previous display's hot water flow.
 
 ## 3. How the stock UI knows the controller version
 
@@ -204,73 +195,40 @@ re-reads it every frame like any other register-derived state. Words 80..95 are 
 
 | Element | dosing | not dosing |
 |---|---|---|
-| WATER page row HOT WATER (S_HOTW, weight target) | shown | **hidden** (config value untouched) |
-| WATER page row WATER MODE (S_HOTMODE) | shown, AUTO / MANUAL | **hidden**; live line says *MANUAL* |
-| Start in AUTO | `sub9 len11`, word 16 = 1, word 17 = target (today) | **never sent** — `act_guard` refuses unless `dosing` |
-| Start in MANUAL | new: `sub19 len1`, word 19 = 1 (the stock legacy page's frame) | same — the only start |
-| STOP WATER | word 16 = 0 (+ word 19 = 0 when seen) — unchanged | word 19 = 0 (+ word 16 = 0 when seen) |
-| Display-side limit (new, both modes) | stop when weight > target + 10 g (never triggers on 5.1.4) | stop after `T_MAN` or when the scale passes 500 g |
-| HOME label under the water icon | target weight | *MANUAL* (running time while active) |
+| WATER page row HOT WATER (weight target) | shown | **hidden** (config value untouched) |
+| WATER page row WATER MODE | shown, AUTO / MANUAL | **hidden**; the page is manual only |
+| Start in AUTO | `sub9 len11`, word 16 = 1, word 17 = target | **never sent**; `frame_policy` rejects any frame with word 16 ≠ 0 |
+| Start in MANUAL | `sub19 len1`, word 19 = 1 (the stock legacy page's frame) | same — the only start |
+| STOP WATER | word 16 = 0 (+ word 19 = 0 when seen) | word 19 = 0 only (§11.1) |
+| HOME label under the water icon | target weight | *MAN.* (running time while active) |
 | Water temperature live line (word 40) | unchanged | unchanged |
-| DIAGNOSTICS | new line *CONTROLLER V5.1.4 · DOSING YES* | *CONTROLLER V4.x · DOSING NO* / *— · UNKNOWN* |
+| DIAGNOSTICS › CONTROLLER | firmware + *AUTO + MANUAL* | firmware + *MANUAL ONLY* |
 
-`hotWaterMode = 2` (MANUAL) on a dosing machine: Meraki+ starts manual water instead of the current
-*"use stock UI"* toast. `hotWaterMode = 1` on a non-dosing machine: ignored, exactly as the stock UI ignores it.
-No migration and no `config.json` write is needed.
+On a dosing controller with WATER MODE = MANUAL, Meraki+ starts manual water. On a non-dosing controller
+`hotWaterMode` is ignored, as the stock UI ignores it. The gate never writes `config.json` (§11.1).
 
-Manual time limit `T_MAN`: the stock UI has none and the controller has none (§1.1); a Meraki+ crash during
-manual water would leave it running until the watchdog restarts the UI. Proposal: `T_MAN` = 90 s (≈ 580 g at
-~6.5 g/s), and on start-up Meraki+ sends word 19 = 0 if it sees word 19 ≠ 0 with water bits active that it did
-not start (maintainer decision, §8).
+Manual water has no time limit and no display-side weight stop, as in the stock UI. §8 proposed a 90 s limit and a
+target + 10 g backstop; decision 2 (§10) dropped both. The crash risk that remains is in §6.
 
 ### 5.3 Presets
 
-Water group (`hw` = autoHotWaterTarget, `hm` = hotWaterMode, [presets-spec.md](presets-spec.md) §3): stored
-and applied to `config.json` as specified on every machine (they are config values), but on a non-dosing
-machine the WATER page does not show them and the apply toast adds *"WATER: MANUAL (CONTROLLER < 5.1.3)"*. A
-preset never changes the gate.
+Water group (`hw` = autoHotWaterTarget, `hm` = hotWaterMode, [presets-spec.md](presets-spec.md) §3): stored and applied
+to `config.json` on every machine, because they are config values. On a non-dosing machine the WATER page does not
+show them. A preset never changes the gate.
 
 ### 5.4 Strings (EN / DA drafts)
 
-| Key | EN | DA |
-|---|---|---|
-| TX_L_WATER_MANUAL | MANUAL | MANUEL |
-| TX_SN_WATER_NODOSE | CONTROLLER < 5.1.3: NO WEIGHT STOP | STYRING < 5.1.3: INGEN VÆGT-STOP |
-| TX_T_WATER_LIMIT | WATER STOPPED · TIME LIMIT | VAND STOPPET · TIDSGRÆNSE |
-| TX_T_WATER_OVER | WATER STOPPED · OVER TARGET | VAND STOPPET · OVER MÅL |
-| TX_T_WATER_SCALE | SCALE FAULT · MANUAL WATER | VÆGT-FEJL · MANUELT VAND |
-| TX_DV_MCU | CONTROLLER %s · DOSING %s | STYRING %s · DOSERING %s |
-
-Row and toast widths must be checked against the font budget when implemented. `TX_G_WATERMAN` ("use stock
-UI") goes away.
+The shipped strings are in [ui-guide.md §21](ui-guide.md#21-hot-water-dosing-gate--manual-water-v622). The drafts were
+shortened to fit the pixel budgets during implementation (§11.1).
 
 ### 5.5 Simulator, selftest, E2E
 
-* `sim/proto.py`: a `version_words("V5.1.4")` helper next to `serial_words()` that fills words 80..95; today the
-  sim leaves them 0, which the new gate would read as *not dosing*. Default **`V5.1.4`** so every existing
-  water scenario (`hotwater`, `stop_water`, `stop_control_auto`, `activity_takes_home`,
-  `concurrent_steam_blocked`, `replay_v2`, `settings_save_matrix`) keeps its meaning unchanged.
-* `sim/mcu_sim.py`: a scenario parameter `mcu_version` (string or empty) and a `legacy_word16` model for
-  ≤ 5.1.2 — `ignore` or `run` (no weight stop) — since the real behaviour is unknown. Additive only (`sim/` is
-  shared with the test agent).
-* New scenarios: `water_gate_old` (`V5.1.2` → WATER page manual, *no* `sub9 len11` frame with word 16 = 1 on
-  the wire, ever), `water_gate_empty` (no version → same), `water_manual` (sub19 start, STOP, `T_MAN` stop),
-  `water_scale_fault` (dosing machine, word 35 `0x1000` → manual, auto dose stopped), `water_gate_boundary`
-  (`V5.1.3` → dosing, `V5.1.2` → not).
-* Selftest: a version-parse table (`"V5.1.4"`, `"5.1.4"`, `"V5.1.2"`, `"V10.0.0"`, `""`, garbage, mismatched copy)
-  and a frame-policy check "no word 16 = 1 unless dosing". Previews: WATER page in both states, DIAGNOSTICS line.
-* Hardware: none needed for D1 itself (the reference machine already reports `V5.1.4`); a ≤ 5.1.2 machine
-  would be needed to verify the manual path on old firmware (§8).
+Implemented: see §11.2 (simulator) and §11.3 (tests).
 
 ### 5.6 Phasing and effort
 
-| Phase | Content | Effort | Ships? |
-|---|---|---|---|
-| 0 | Read-only probes P9a–P9d (§9) | 0.5 h on device | no |
-| 1 | Version read + gate + manual water + display-side limits + sim/selftest/E2E | 1.5–2 d | only with maintainer approval |
-| 2 (optional) | Owner override, issue-template field "controller version (SYSTEM › DIAGNOSTICS)" | 0.5 d | only with approval |
-
-Gate and manual water ship together; hiding auto must never ship before manual works.
+Phase 1 shipped as v6.22 (§11). Phase 2 (optional owner override) was not part of v6.22. Gate and manual water ship
+together; hiding auto must never ship before manual works.
 
 ## 6. Risks
 
@@ -280,7 +238,8 @@ Gate and manual water ship together; hiding auto must never ship before manual w
   every ≤ 5.1.2 controller, so it is the field-proven path; still unverified on hardware by this project.
 * **Gate threshold:** stock uses `> 5.1.2`, so a hypothetical 5.1.3 counts as dosing although the release note
   is on 5.1.4. Keeping stock parity is deliberate: a 5.1.3 controller behaves the same in both UIs.
-* **Crash during manual water:** see §5.2 (`T_MAN`, start-up cleanup).
+* **Crash during manual water:** there is no time limit and no start-up cleanup of a foreign word 19 (§5.2). A Meraki+
+  crash leaves manual water running until the watchdog restarts the UI.
 
 ## 7. Unchanged
 
@@ -288,26 +247,19 @@ WATER SHORTCUT (stock UI only), the water temperature line (word 40), grind/brew
 
 ## 8. Decisions for the maintainer
 
-1. Approve mirroring the stock gate (`> 5.1.2` from words 80..87, unknown → manual), with no owner override in
-   phase 1.
-2. `T_MAN` (proposal 90 s) and the over-target backstop in AUTO (target + 10 g).
-3. Manual water in Meraki+ at all (required for non-dosing owners) — and whether it also replaces the
-   *"use stock UI"* toast on dosing machines set to MANUAL (recommended: yes).
-4. registermap.md words 80..95 were corrected in the same docs commit as this file ("UID" → firmware version).
-5. Whether to ask other owners for their DIAGNOSTICS controller version (issue template) to learn which versions
-   exist in the field.
+Answered in §10, which cites each item below as "§8 item n".
+
+1. Mirror the stock gate (`> 5.1.2` from words 80..87, unknown → manual), with no owner override in phase 1.
+2. `T_MAN` (proposed 90 s) and the over-target backstop in AUTO (target + 10 g). Both dropped (§10 decision 2).
+3. Manual water in Meraki+ at all, and whether it replaces the *"use stock UI"* toast on dosing machines set to MANUAL.
+4. registermap.md words 80..95 correction. Done.
+5. Ask other owners for their DIAGNOSTICS controller version. Dropped (§10 decision 5).
 
 ## 9. Hardware probes (extends ota-plan.md P9)
 
-All read-only, only with the machine on and the maintainer's go-ahead. P9 itself is now answered statically:
-the controller reports its version in words 80..87 and Meraki+ already polls them.
-
-| # | Probe | Answers |
-|---|---|---|
-| P9a | Meraki+ UI log / a passive tap of one `0x83 sub56 len56` reply: words 80..95 | confirms `V5.1.4` + identical copy on the running controller (already seen in the 2026-11-16 capture) |
-| P9b | `ls -la /customer/ \| grep -i -E 'mcu\|tmp'; md5sum /customer/mcu.bin /customer/mcu_tmp.bin 2>&1` | for the record only (§3.5) |
-| P9c | `grep -o -E '"[A-Za-z]*([Vv]ersion\|[Mm]cu)[A-Za-z]*":[^,]*' /customer/config.json` (never print the whole file) | confirms no controller-version key in config (static analysis says none) |
-| P9d | pull `/new_customer/merakiplus/boot/demo_v9.vendor` (md5 `3b63e13f…`) to the dev workspace (never into this repo) | the previous stock display's hot water flow and version floors |
+Run on the reference machine on 2026-11-23; the results are in §11.5, items 2–5 (P9a–P9d). The probe commands were
+removed after they were run. P9 is also answered statically: the controller reports its version in words 80..87,
+which Meraki+ already polls.
 
 ## 10. Decisions (resolved by the maintainer)
 
@@ -321,67 +273,61 @@ Binding record (2026-11-22). Where a decision differs from the proposal in §5�
    MANUAL runs until STOP, as in the stock UI. (§8 item 2.)
 3. **Manual water start/stop ships in the same release** and replaces the *"use stock UI"* toast on dosing machines set
    to WATER MODE = MANUAL. (§8 item 3.)
-4. (§8 item 4: done in commit `fb55491`.)
+4. **Done:** registermap.md words 80..95 corrected ("UID" → firmware version) in commit `fb55491`. (§8 item 4.)
 5. **No survey of other owners.** (§8 item 5.) The README asks for the *DIAGNOSTICS → CONTROLLER* version in issues
    instead, without a template field.
-6. **Release v6.22 is pre-approved for exactly this scope** once all tests are green. **Install on the reference machine
-   is not approved in this round** — it waits for the next hardware session (§11.5).
 
 ## 11. Implementation (v6.22)
 
 ### 11.1 What changed in the UI (`src/merakiplus.c`)
 
 * **Version read** (`mcu_ver_read`, `ver_parse`): words 80..95 as ASCII, lo byte first; at most 6 letters, then
-  exactly `N.N.N` (1–4 digits each), then the NUL; the copy must match all 16 bytes. Stricter than stock's
-  `compare_versions` (which skips up to 6 *non-digits* and compares an empty string as equal) — a stricter parser can only
-  turn a dosing controller into a manual one, never the reverse. **No new UART traffic**: the words are in the existing
-  sub56 len56 poll; the UI never writes words 80..95.
-* **Gate** (`wd_dosing()` = version > 5.1.2 && no scale fault), evaluated every frame from the register mirror (so a
-  controller restart or a scale fault switches it at runtime). Not dosing →
-  the WATER page has no rows (HOT WATER and WATER MODE hidden), HOME shows *MAN.* under the water icon, a start is the
-  manual frame, and **`frame_policy` rejects any frame with word 16 ≠ 0** (the last line of defence, also against the
-  AUTO block with its own intent).
-* **Manual water** (`act_push(ACT_WATER)` when `water_manual()` = not dosing or WATER MODE = MANUAL): `cmd6 sub19 len1`
-  word 19 = 1 (`aa 55 06 13 01 01 00 c1 db`) — the stock legacy water page's frame (`set_manual_hot_water_switch`
+  exactly `N.N.N` (1–4 digits each), then the NUL; the copy must match all 16 bytes. This is stricter than stock's
+  `compare_versions` (which skips up to 6 *non-digits* and compares an empty string as equal). A stricter parser can
+  only turn a dosing controller into a manual one, never the reverse. **No new UART traffic**: the words are in the
+  existing sub56 len56 poll, and the UI never writes words 80..95.
+* **Gate** (`wd_dosing()` = version > 5.1.2 && no scale fault), evaluated every frame from the register mirror, so a
+  controller restart or a scale fault switches it at runtime. When not dosing, the WATER page has no rows (HOT WATER and
+  WATER MODE hidden), HOME shows *MAN.* under the water icon, a start is the manual frame, and **`frame_policy` rejects
+  any frame with word 16 ≠ 0** (the last line of defence, also against the AUTO block with its own intent).
+* **Manual water** (`act_push(ACT_WATER)` when `water_manual()` = not dosing or WATER MODE = MANUAL): `cmd6 sub19 len1`,
+  word 19 = 1 (`aa 55 06 13 01 01 00 c1 db`). This is the stock legacy water page's frame (`set_manual_hot_water_switch`
   `0x105118`, `usart_send(6,19,1)`, verified in `demo_v9` 1.1.1-69). New intent `I_WATERMAN` (word 19 is now a start
-  word: without the intent it is rejected). **Stop:** on a controller that is not known to be > 5.1.2: word 19 = 0 only
-  (`aa 55 06 13 01 00 00 c0 4b`); on a dosing controller unchanged since v6.13 (word 16 = 0, + word 19 = 0 when set).
-  No timeout, no display-side weight stop (decision 2). `act_guard`'s *WATER = MANUAL · USE STOCK UI* is gone.
-* **Scale fault** (`wd_step`): rising edge of word 35 & `0x1400` → a pending water start is dropped; on a > 5.1.2
-  controller whose word 16 is still ≠ 0, word 16 = 0 is sent once + toast *SCALE FAULT · WATER STOPPED* (stock
-  `hotWaterUpdate` `0x115B80..0x115BD8`). A manual run is not stopped (stock neither). HOME's error text for these bits is
-  now *SCALE FAULT* (code E2; v6.21: *UNKNOWN FAULT*, code `?`).
-* **DIAGNOSTICS › CONTROLLER** (a new block above ABOUT): *FIRMWARE* (the string as reported, upper case; *NOT
-  REPORTED*; amber *COPY DIFFERS* / unparsable) and *HOT WATER* (*AUTO + MANUAL* / *MANUAL ONLY* / *MANUAL (SCALE)*).
-* **config.json is never written by the gate**: `hotWaterMode = 1` on an old controller is simply not used (like stock);
-  the selftest checks md5 + write counter. The 0x89 answer stays the stock build string `"1.1.1-69"` (§1.5) — unchanged.
-* **Presets** (not implemented yet, [presets-spec.md](presets-spec.md)): the water group stays a config group on every
-  machine; applying it never changes the gate (§5.3 stands).
+  word: without the intent it is rejected). **Stop:** on a controller not known to be > 5.1.2, word 19 = 0 only
+  (`aa 55 06 13 01 00 00 c0 4b`); on a dosing controller, word 16 = 0 plus word 19 = 0 when set. No timeout and no
+  display-side weight stop (decision 2).
+* **Scale fault** (`wd_step`): on the rising edge of word 35 & `0x1400`, a pending water start is dropped; on a > 5.1.2
+  controller whose word 16 is still ≠ 0, word 16 = 0 is sent once, with the toast *SCALE FAULT · WATER STOPPED* (stock
+  `hotWaterUpdate` `0x115B80..0x115BD8`). A manual run is not stopped (stock does not stop it either). HOME's error text
+  for these bits is *SCALE FAULT* (code E2).
+* **DIAGNOSTICS › CONTROLLER** (a block above ABOUT): *FIRMWARE* (the string as reported, upper case; *NOT REPORTED*;
+  amber *COPY DIFFERS* / unparsable) and *HOT WATER* (*AUTO + MANUAL* / *MANUAL ONLY* / *MANUAL (SCALE)*).
+* **config.json is never written by the gate**: `hotWaterMode = 1` on an old controller is simply not used (as in stock);
+  the selftest checks the md5 and the write counter. The 0x89 answer stays the stock build string `"1.1.1-69"` (§1.5).
+* **Presets** are not implemented yet ([presets-spec.md](presets-spec.md)). The water group stays a config group on every
+  machine; applying it never changes the gate (§5.3).
 
-Strings (EN / DA): see [ui-guide.md §21](ui-guide.md#21-hot-water-dosing-gate--manual-water-v622); the drafts of §5.4
-were shortened to fit the pixel budgets (`TX_T_WATER_LIMIT` / `TX_T_WATER_OVER` dropped with decision 2; the icon
-label is *MAN.* — *MANUAL* is 63 px for a 52 px slot).
+Strings (EN / DA): see [ui-guide.md §21](ui-guide.md#21-hot-water-dosing-gate--manual-water-v622). The icon label is
+*MAN.*, because *MANUAL* is 63 px wide for a 52 px slot.
 
 ### 11.2 Simulator (`sim/`, additive)
 
-* Words 80..95 were already `"V5.1.4"` + copy in `SENSOR_BASELINE` (§5.5's "the sim leaves them 0" was wrong), so every
-  existing water scenario keeps its meaning.
-* `mcu_sim.py`: event `mcu_version` (`version`, `copy` — mismatch, `null` = leave 88..95; survives a reset); a write of
-  word 16 = 1 while the reported version is not > 5.1.2 is logged `legacy_word16`; **word 19 alone starts manual water**
-  (as hotwater-ctl `0x1B8C`: `active = word19 | word16`, no word 9), manual has no weight stop and no timeout; a scale
-  fault alone stops AUTO (word 16 = 0) but not MANUAL. `sim/selftest.py` T16 (9 checks) → 204/0.
-* State JSON `water` (`mcu_ver`, `ver_state`, `ver_dosing`, `dosing`, `scale_fault`, `start`, `run_manual`, `rows`,
-  `fault_n`, `fault_stops`, `diag_ver`, `diag_wd`); [sim/CONTRACT.md](../sim/CONTRACT.md) addendum v6.22.
-* Scenarios (all `ui_only`): `dosing_version_detect` (28 checks), `dosing_gated_old_mcu` (44), `dosing_scale_fault`
-  (34). All three fail against the v6.21 SIM build (20/28, 20/44, 20/34).
+* Words 80..95 are already `"V5.1.4"` + copy in `SENSOR_BASELINE`, so the existing water scenarios keep their meaning.
+* `mcu_sim.py`: event `mcu_version` (`version`, `copy` — a mismatch, or `null` to leave 88..95; survives a reset). A
+  write of word 16 = 1 while the reported version is not > 5.1.2 is logged `legacy_word16`. Word 19 alone starts manual
+  water (as hotwater-ctl `0x1B8C`: `active = word19 | word16`, no word 9). Manual has no weight stop and no timeout. A
+  scale fault alone stops AUTO (word 16 = 0) but not MANUAL.
+* The state JSON `water` fields and the v6.22 addendum are in [sim/CONTRACT.md](../sim/CONTRACT.md).
+* Scenarios (all `ui_only`): `dosing_version_detect`, `dosing_gated_old_mcu`, `dosing_scale_fault`. All three fail on
+  the v6.21 SIM build.
 
 ### 11.3 Tests
 
-UI selftest **582 checks** EN + DA and on ARMv7 (new section *v6.22 water dosing gate*, 13 checks: parser table, gate
-table incl. copy/empty/not-polled, manual frames byte for byte, policy rejects, the HOLD TO START → run → STOP path with
-120 s of silence, config untouched, MANUAL mode on V5.1.4, scale-fault stop once, DIAGNOSTICS texts, pixel budgets),
-sim selftest 204/0, full E2E 51/51 EN + 51/51 DA, quick E2E 5/5, installer suite 140/140, launcher tests, switcher 55/0,
-hygiene + bin/ drift OK; all built with the official zig 0.17.1 ([CHANGELOG](../CHANGELOG.md) entry for 6.22).
+UI selftest **582 checks** in EN and DA, also on ARMv7 (section *v6.22 water dosing gate*: parser table, gate table
+including copy / empty / not-polled, manual frames byte for byte, policy rejects, the HOLD TO START → run → STOP path with
+120 s of silence, config untouched, MANUAL mode on V5.1.4, scale-fault stop once, DIAGNOSTICS texts, pixel budgets).
+Also: sim selftest 204/0; full E2E 51/51 EN and 51/51 DA; quick E2E 5/5; installer suite 140/140; launcher tests;
+switcher 55/0; hygiene and bin/ drift OK. Built with zig 0.17.1 (see the CHANGELOG entry for 6.22).
 
 ### 11.4 Deviations and open points
 
@@ -394,7 +340,7 @@ hygiene + bin/ drift OK; all built with the official zig 0.17.1 ([CHANGELOG](../
   affect the UI.
 * **The manual frame on ≤ 5.1.2 is not hardware-tested.** It is the stock 1.1.1-69 legacy page's frame (the field-proven
   path for every older controller), but no ≤ 5.1.2 controller was available. Risk: if an old controller treated a lone
-  word 19 differently, manual water would not start (fail-safe: nothing runs) — STOP (word 19 = 0) is the stock stop.
+  word 19 differently, manual water would not start (fail-safe: nothing runs). STOP (word 19 = 0) is the stock stop.
 * **Manual on a 5.1.4 controller uses `sub19 len1`, not stock's new-panel frame — hardware-confirmed (2026-11-23).**
   The 1.1.1-69 hot water panel starts MANUAL on a > 5.1.2 controller with the whole `sub9 len11` block (word 9 = 1,
   word 16 = 0, word 19 = 1, `0x113D94`). Meraki+ sends the legacy page's `sub19 len1` on every controller (the decision's
@@ -402,33 +348,33 @@ hygiene + bin/ drift OK; all built with the official zig 0.17.1 ([CHANGELOG](../
   like the block does (work_sta `0x030B`, scale tared, ~6.1 g/s); STOP sent word 16 = 0 + word 19 = 0 (the dosing
   controller's stop path), both ACK'd, bits cleared. Both start paths work on 5.1.4, as the controller code predicts
   (`active = word19 | word16`, recomputed every 10 ms cycle).
-* **Scale fault blocks every start**, including manual: the error words (34/35/36) block starts since v6.0, and v6.22
-  keeps that (the stock legacy page would still offer manual water). Fail-safe; the page says *SCALE FAULT: NO WEIGHT
-  STOP* and the live line *ERROR*.
+* **Scale fault blocks every start**, including manual: the error words (34/35/36) block starts, and v6.22 keeps that
+  (the stock legacy page would still offer manual water). Fail-safe; the page says *SCALE FAULT: NO WEIGHT STOP* and the
+  live line *ERROR*.
 * **Stricter parser than stock** (letters-only prefix, exactly three parts, copy must match): a hypothetical
   `"V5.1.4a"` or a 4-part version would be manual-only in Meraki+ but dosing in the stock UI. Deliberate (decision 1:
   fail-safe).
 
 ### 11.5 Hardware session (2026-11-23, reference machine — done unless marked)
 
-Session report: `ONDEVICE-v622-HW-SESSION.md` in the development workspace (evidence `ondevice/v622_hw_session/`).
+Session notes are in the development workspace, not in this repository; the results below are the record.
 
-1. **Install v6.22 — done.** Real `install.sh --persist --gesture`: first `rel/`-layout install migrated the running
-   v6.20 into `rel/6.20-42cd7b9d` (rollback target), staged `rel/6.22-1e586718`, launcher selftest 8/8 on the display,
-   watchdog exec-reload (no reboot), healthy after 59 s, committed (`current=6.22`, `previous=6.20`). Sound helper
-   `--check` rc=0; slot A, demo.sh, config and backups untouched.
+1. **Install v6.22 — done.** `install.sh --persist --gesture`. The first install in the `rel/` layout kept the running
+   v6.20 as the rollback target; the launcher selftest passed 8/8 on the display, the watchdog exec-reloaded without a
+   reboot, the UI was healthy after 59 s and committed (`current=6.22`, `previous=6.20`). Sound helper `--check` rc=0;
+   slot A, demo.sh, config and backups untouched.
 2. **P9a — done.** Passive tap: 83/83 `sub56 len56` replies carry `V5.1.4` in words 80..87 and an identical copy in
    88..95 (0 CRC errors). *DIAGNOSTICS → CONTROLLER* shows *V5.1.4 · AUTO + MANUAL*.
 3. **P9b — done.** `/customer/mcu.bin` and `mcu_tmp.bin` are absent on the reference machine (download cache only, §3.5).
 4. **P9c — done.** Sanitized config grep: only asset versions + `softversion`; no controller-version key.
-5. **P9d — done.** The older stock display app (`boot/demo_v9.vendor`, md5 `3b63e13f…`) pulled to the development
-   workspace `artifacts/`, never into this repo.
+5. **P9d — done.** The older stock display app (`demo_v9`, June build) was copied to the development workspace for
+   analysis, never into this repository.
 6. **Manual + AUTO water live — done.** MANUAL: `sub19 len1 [1]` (`aa 55 06 13 01 01 00 c1 db`) started water on 5.1.4,
    work_sta `0x030B`, ~40 s run with no display stop or timeout (only keep-awake writes), STOP = word 16 = 0 + word 19 = 0,
-   bits cleared, E1/E2/E3 = 0. (The run was ~40 s by owner choice instead of >90 s; the absence of any timeout is
-   code-proven — decision 2 removed it and the selftest covers 120 s of silence.) AUTO: `sub9 len11` (word 16 = 1,
-   word 17 = 400) ACK'd, **controller self-stop after 6.65 s with no stop frame from the display**; final scale reading
-   **40.4 g for a 40.0 g target (+0.4 g)**, word 39 at stop 40.6 g (§11.4). Config restored byte-identical to the
-   pre-session baseline by the UI saves themselves (stock serialization round-trips exactly).
+   bits cleared, E1/E2/E3 = 0. (The run was ~40 s by owner choice; the absence of any timeout is code-proven, and the
+   selftest covers 120 s of silence.) AUTO: `sub9 len11` (word 16 = 1, word 17 = 400) ACK'd, **controller self-stop after
+   6.65 s with no stop frame from the display**; final scale reading **40.4 g for a 40.0 g target (+0.4 g)**, word 39 at
+   stop 40.6 g (§11.4). Config restored byte-identical to the pre-session baseline by the UI saves themselves (stock
+   serialization round-trips exactly).
 7. **OTA phase 1b — partial.** Ordinary update + trial rollback verified (see [ota-plan.md](ota-plan.md) phase 1b
    hardware results); the pre-Wi-Fi crash fallback and power-cut replays are **pending** a user-attended session.

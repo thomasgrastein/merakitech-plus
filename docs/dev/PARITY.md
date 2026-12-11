@@ -1,21 +1,19 @@
 # PARITY — complete feature parity specification for merakiplus (MerakiTech Gen 1, 480×480)
 
-> **Note (public edition):** This document consists of development notes from reverse engineering a MerakiTech Gen 1 owned by the author. The manufacturer's firmware, binaries and scripts referred to (e.g. `demo_v9`, `MEM03_V514_260923.bin`, `demo.sh`, `test.sh`) are **not** included in the repository. Addresses and short excerpts are included solely for interoperability. IP addresses and other personal data have been removed. See [README → Disclaimer](../../README.md#️-disclaimer--read-this-before-you-do-anything).
-
-**Date:** 2026-11-17 · **Method:** purely STATIC reverse engineering of `artifacts/demo_v9` (display app, ARMv7 ELF, not stripped, debug_info, MD5 `d44c2414…`) + `artifacts/MEM03_V514_260923.bin` (powerMcu 5.1.4). **No contact with the device** (offline). All addresses can be verified in `demo_v9.dis` / the MCU binary.
-**Prerequisites:** [protocol.md](../protocol.md) (frame/CRC), [registermap.md](../registermap.md) (129-word map), `BREW.md`/`HOTWATER.md`/`SESSION.md` (live-verified writes), `WRITETEST.md` (config persistence) — the latter are the author's capture notes.
-**Machine-readable counterpart:** `parity_spec.json` (in this repo: `sim/fixtures/parity_spec.json`). **Analysis tools:** `parity_analysis.py` (resolves all `usart_send` calls, config accessors and mirror writes), `sdump.py` (annotated disassembly). Intermediate lists: `parity_accessors.json`, `parity_calls.json`, `parity_funcs.json`.
+**Method:** static reverse engineering of the display app `demo_v9` (ARMv7 ELF, not stripped, with debug info) and the MCU image `powerMcu` 5.1.4. The device was not contacted. The firmware files are not in the repository, so addresses can only be checked against them.
+**Prerequisites:** [protocol.md](../protocol.md) (frame/CRC), [registermap.md](../registermap.md) (129-word map). "live-verified" marks writes observed on the device.
+**Machine-readable counterpart:** `sim/fixtures/parity_spec.json`.
 
 ---
 
 ## 0. TL;DR — the most important parity facts
 
 1. **Two parallel truths:** the original UI keeps (a) a **config.json** (persistent, cJSON) and (b) a **register mirror** in RAM (`machine_struct+0xFE8`, 129 words) that is synced to the MCU via `cmd 6`. A parameter often has to be written **in both places**: `setXxx()` → config.json **and** mirror word → `usart_send`. merakiplus must do the same for full parity.
-2. **`setNumber` writes config.json IMMEDIATELY** (not only on exit): `setNumber`/`setString` → `cJSON_ReplaceItemInObject` → `configFileClose` → `fseek(0)/ftruncate/fwrite/fflush/fsync` ([0xd0fa4](#), [0xd0c40](#)). Every `setXxx` accessor calls `setNumber`. So every UI change is persisted immediately.
-3. **CORRECTION to WRITETEST:** there **IS** a parameter push to the MCU at boot/restart. At startup `fuart_thread` sends `cmd6 sub1 len30` (words 1..30, [0x14685c](#)) and shortly after `cmd6 sub112 len3` (words 112..114, [0x146b0c](#)) from the mirror (which `model_data_init` has filled from the config). WRITETEST's "no config push at boot" is wrong — it only looked at `app_init`/`PowerOn`. **A kill + watchdog restart therefore syncs new config values to the MCU automatically.**
-4. **Hot water has NO temperature setting.** The displayed "hot water temperature" is **the e-boiler's measured temperature** (word 40, sensor, read-only) — `hotWaterTemperUpdate` [0x112c9c](#) reads word 40. There is no hot water temperature setpoint in either the config or the write blocks. (Answers the task's "find the hot water TEMP": it is **fixed = boiler temperature**.)
+2. **`setNumber` writes config.json IMMEDIATELY** (not only on exit): `setNumber`/`setString` → `cJSON_ReplaceItemInObject` → `configFileClose` → `fseek(0)/ftruncate/fwrite/fflush/fsync` (0xd0fa4, 0xd0c40). Every `setXxx` accessor calls `setNumber`. So every UI change is persisted immediately.
+3. **There is a parameter push to the MCU at boot/restart.** At startup `fuart_thread` sends `cmd6 sub1 len30` (words 1..30, 0x14685c) and shortly after `cmd6 sub112 len3` (words 112..114, 0x146b0c) from the mirror (which `model_data_init` has filled from the config). **A kill + watchdog restart therefore syncs new config values to the MCU automatically.**
+4. **Hot water has NO temperature setting.** The displayed "hot water temperature" is **the e-boiler's measured temperature** (word 40, sensor, read-only) — `hotWaterTemperUpdate` 0x112c9c reads word 40. There is no hot water temperature setpoint in either the config or the write blocks. (Nothing to set: the value is the boiler temperature.)
 5. **`brewMode` is vestigial:** `getExtractModeValue`/`setExtractModeValue` (config `brewMode`) have **0 callers** in the entire binary. The field exists in the config but is not used by the UI.
-6. **`sleepMode`/`sleepModeSetting` cannot be edited in the original UI:** `setSleepModeState`/`setSleepModeValue` have **0 callers**. The fields are only read at boot (`model_data_init` → model+0x54/0x55); the sleep timing is **hard-coded** (screensaver after ~600 s idle, power-off after ~1800 s idle — `recodeTime` [0x148164](#) sets the counter=1800, `SleepRefresh` [0x149268](#)). `sleepModeSetting` is only shown as "%dmin" in the settings menu.
+6. **`sleepMode`/`sleepModeSetting` cannot be edited in the original UI:** `setSleepModeState`/`setSleepModeValue` have **0 callers**. The fields are only read at boot (`model_data_init` → model+0x54/0x55); the sleep timing is **hard-coded** (screensaver after ~600 s idle, power-off after ~1800 s idle — `recodeTime` 0x148164 sets the counter=1800, `SleepRefresh` 0x149268). `sleepModeSetting` is only shown as "%dmin" in the settings menu.
 7. **Words 112/113 are byte-packed pre-infusion fields** (not simple words):
    - **word112** = `(preInfusionSwitch << 8) | preInfusionPressure` (high byte = switch/pro_sw, low byte = pressure).
    - **word113** = `(preInfusionTime << 8) | breakTime` (high byte = pre-inf time, low byte = pause).
@@ -71,7 +69,7 @@ After reading the fields, `model_data_init` packs [0xcf284..0xcf43c]:
 * **word113** = `(preInfusionTime << 8) | (breakTime & 0xFF)`
 * **word114** = `headTemper`
 
-### 1.4 Boot push to the MCU (CORRECTION to WRITETEST)
+### 1.4 Boot push to the MCU
 `fuart_thread` [0x14671c], after `open_port(1)` + `set_opt(57600,8N1)`:
 1. Sets the mirror **word5=60, word13=60, word15=60** [0x146810..0x14684c] (hard-coded recipe parameters).
 2. **`usart_send(6, 1, 30)`** [0x14685c] → writes **words 1..30** from the mirror (all setup words incl. weights/temperatures/gear).
@@ -112,7 +110,7 @@ Confidence: **H**=high (unambiguous code + live), **M**=medium (code, not live-v
 | 13 | **Hot water mode** | Hot Water auto/manual | hotWaterSetMode [0x11344c], page_water | `hotWaterMode`=1 | 1=auto, 2=manual | **16/19** (in a block) | (9,11,0) | **1–2** | 1 | config+mcu | H |
 | 14 | **Hot water TEMP** | (display) | hotWaterTemperUpdate [0x112c9c] | **NO config** | — | **40 (sensor, read-only)** | **no write** | **fixed = e-boiler temperature** | — | — (read-only) | H |
 
-¹ **Picker max not fully mapped:** the value formula is proven (see §2.1.1), but the number of roller options in the picker is not directly visible (the picker navigation is anomalous, see §6.6). min + step are certain; max is given as an MCU/config-consistent estimate. Verify when the device is online.
+¹ **Picker max not fully mapped:** the value formula is proven (see §2.1.1), but the number of roller options in the picker is not directly visible (the picker navigation is anomalous, see §6.6). min + step are certain; max is given as an MCU/config-consistent estimate. Not verified on the device.
 ² The pre-infusion fields are packed into **word112/113** and sent together as `sub112 len2` (words 112+113) or `len3` (+114). Single-field writes do not exist; the whole word112/113 is written with the other byte preserved.
 ³ **The MCU's recipe function `0x1E10` only handles pressure 3 or 4** (it sets pre-infusion targets in the controller's RAM, different for 120 and 220 V — §4). Other pressure values are ignored by the MCU. The UI formula is `idx+3` (min 3).
 
@@ -138,7 +136,7 @@ Confidence: **H**=high (unambiguous code + live), **M**=medium (code, not live-v
 | 18 | **Theme** | "Customization" (Light/Dark) | page_setting_com [0xe1c08] | `theme` (not in config.json) | 0/1 | — | no MCU | **0/1** | 1 | config | H |
 | 19 | **Language** | "Language" | page_setting_com [0xe1c78] | `language`=0 | index 0..10 | — | no MCU | **0–10** | 0 | config | H |
 | 20 | **hotWaterShortcut** | (hot water shortcut) | page_switch_ctr [0x103cd0] | `hotWaterShortcut`=1 | bool | — (model+0x6d) | no MCU | **0/1** | 0 | config | H |
-| 21 | **sumtime** | (daylight saving time/DST — not a timer display; accessor `getSumerTimeSwitchValue`, cf. the v6.1 finding) | page_switch_ctr [0x103c70] | `sumtime`=0 | bool | — (model+0x6c) | no MCU | **0/1** | 0 | config | H |
+| 21 | **sumtime** | (daylight saving time/DST — not a timer display; accessor `getSumerTimeSwitchValue`) | page_switch_ctr [0x103c70] | `sumtime`=0 | bool | — (model+0x6c) | no MCU | **0/1** | 0 | config | H |
 | 22 | **clearTip** | (cleaning tip) | page_clear, onClick [0xfe060→0xfe168] | `clearTip`=0 | bool | — | no MCU | **0/1** | 0 | config | H |
 | 23 | **Sleep mode** | (sleep on/off) | **no UI editor** | `sleepMode`=1 | bool | — | no MCU | 0/1 | 1 | config (read only) | H |
 | 24 | **Sleep time** | "%dmin" (display) | **no UI editor** | `sleepModeSetting`=0 | minutes | — | no MCU | — | 0 | config (read only) | H |
@@ -152,7 +150,7 @@ Confidence: **H**=high (unambiguous code + live), **M**=medium (code, not live-v
 | # | Parameter | UI label | Page / handler | config field (cur.) | Unit | word | write | persist | Conf. |
 |---|---|---|---|---|---|---|---|---|---|
 | 25 | **timeZone** | "Date & Time"→zone | page_time_zone (mode 0) [0xeb238], time_sync_thread | `timeZone`=48 | UTC offset index | — | cmd8 (time) | config | H |
-| 26 | **timemode** | 12/24 h (v6.16: **1 = 24 h, 0 = 12 h**, `update_time` 0xD5944 XORs with 1) | page_dateAndtime [0xfcb58→0xfcdec] | `timemode`=1 | 0/1 | — | no MCU | config | H |
+| 26 | **timemode** | 12/24 h (**1 = 24 h, 0 = 12 h**; `update_time` 0xD5944 XORs with 1) | page_dateAndtime [0xfcb58→0xfcdec] | `timemode`=1 | 0/1 | — | no MCU | config | H |
 | 27 | **Automatically** | automatic time sync | page_dateAndtime [0xfcb58→0xfccd0] | `Automatically`=1 | bool | — | no MCU | config | H |
 | 28 | **Date/time** | "Date & Time" | page_time_select [0xdded4], page_date_select [0xe6074] | `datetime` (string) | — | — | cmd8 + `biz_set_system_time` | config+system | H |
 | 29 | **brewMode** | (none) | **0 callers — vestigial** | `brewMode`=0 | — | — | none | config (unused) | H |
@@ -161,13 +159,13 @@ Confidence: **H**=high (unambiguous code + live), **M**=medium (code, not live-v
 | 32 | **presetStore / NFC** | "Preset"/NFC profile | page_preset* + app_nfc_thread | `presetStore`={}, `presetAppliedIndex` | JSON | **4..25** | (4,21/22,0) | config+mcu | H |
 | 33 | **init / patch / version** | (setup/OTA) | page_first_config, lage_patch | `init`=1, `patch`=1, `*version` | — | — | none | config | H |
 
-**⚠️ Wi-Fi policy (task requirement):** merakiplus must **NOT touch** `wifionoff`/`ssid`/`password` or the Wi-Fi functions. Documented here only. Likewise, OTA (`page_software_update`, `page_mcu_soft_update`) and the factory test should be avoided in v1.
+**Wi-Fi:** the original Wi-Fi functions are not reproduced. merakiplus reads `ssid`/`password` only for its network guard and never writes them to config.json. Likewise, OTA (`page_software_update`, `page_mcu_soft_update`) and the factory test are not part of the normal UI.
 
 #### 2.3.1 Service controls (write-only, no config — leave out of the normal UI)
 These exist in the original UI as service/factory pages and are included in the write atlas (§3.8) and `parity_spec.json` (tier 3, `persist:"mcu"`). **They are dangerous or service-only and should not be exposed in merakiplus v1:**
 | Control | Page | word(s) | write | Hazard |
 |---|---|---|---|---|
-| Back-flush clean (~30 s) | page_clear / clear_run | 20 | (20,1) | cleaning cycle — **exposed since the cleaning-cycle change (issue #25) as *SYSTEM › CLEANING*:** (20,1) only arms, the extraction lever (word 45) starts it; see [protocol.md §5.3](../protocol.md) |
+| Back-flush clean (~30 s) | page_clear / clear_run | 20 | (20,1) | cleaning cycle — **exposed as *SYSTEM › CLEANING*:** (20,1) only arms, the extraction lever (word 45) starts it; see [protocol.md §5.3](../protocol.md) |
 | Drain Mode / Drain Valve | page_drain_value | 28, 29 | (28,1)+(29,1) | draining |
 | Grind scale calibration | page_test_scale | 26 | (26,1) | writes MCU flash (grind_k) |
 | Extract scale calibration | page_test_scale | 27 | (27,1) | writes MCU flash (extract_k) |
@@ -244,7 +242,7 @@ Call: home onClick [0x109548/0x109900]. word24 toggles 0↔1 [0x1094fc/0x1098b4]
 | 29 | drain_param | 0 | — |
 | 30 | **reboot** | **0** | ⚠️ MUST be 0 (otherwise an MCU reset!) |
 | 31 | (reserved) | 0 | — |
-Observed start frame [SESSION §10.2]: `aa 55 06 18 08 01 00 8a 02 00 00 00 00 00 00 00 00 00 00 00 00 cd 67`. **Auto-stop:** the MCU stops by itself at word48 (milk) ≥ word25, clears word24 + work_sta bits 5+14 (0x4020). Manual stop = the same block with word24=0. **The physical wand switch (PE.2) is required** to start. *(Later disproven live — see [ui-guide.md §4a](../ui-guide.md) item 10: display steam starts without the wand switch.)*
+Observed start frame: `aa 55 06 18 08 01 00 8a 02 00 00 00 00 00 00 00 00 00 00 00 00 cd 67`. **Auto-stop:** the MCU stops by itself at word48 (milk) ≥ word25, clears word24 + work_sta bits 5+14 (0x4020). Manual stop = the same block with word24=0. **The physical wand switch (PE.2) is required** to start. *(Later disproven live — see [ui-guide.md §4a](../ui-guide.md) item 10: display steam starts without the wand switch.)*
 
 ### 3.5 sub18 len14 — STEAM MIRROR SYNC (words 18..31) · SESSION
 Call: home onClick [0x109848]. word18=0 [0x109818]. **Not a trigger** — syncs the recipe words incl. word25.
@@ -259,7 +257,7 @@ Call: home onClick [0x109848]. word18=0 [0x109818]. **Not a trigger** — syncs 
 | 24 | steam_switch | 0 |
 | 25 | milk_set_temp | 650 |
 | 26..31 | calib/drain/reboot/resv | **0** |
-Example [SESSION §10.2]: `aa 55 06 12 0e 00 00 … 68 01 00 00 8a 02 … fc 29`. Can be sent before a steam start to make sure the setpoint is in the mirror.
+Example: `aa 55 06 12 0e 00 00 … 68 01 00 00 8a 02 … fc 29`. Can be sent before a steam start to make sure the setpoint is in the mirror.
 
 ### 3.6 sub4 len21 / len22 — RECIPE BLOCK (NFC / preset)
 * **NFC:** `sub4 len21` = **words 4..24** (app_nfc_thread [0x1437e8]). NFC sets word4/11/23 from the card; the other words come from the mirror.
@@ -354,9 +352,7 @@ The MCU's brew control `brew-ctl` [0x1e9c] calls the recipe function **`0x1E10`*
         pressure==4 → [+0x24]=870, [+0x1E]=350, [+0x20]=370
   (other pressure values → no change; offsets are into the RAM block at 0x20000028)
 ```
-> **Correction 2026-12-10 (issue #36, re-read of MEM03 V5.1.4):** earlier versions of this section read the stores above as
-> words 13–18. `0x1E10` reloads r0 with `0x20000028` at `0x1E22`, so they land in RAM. Offset 0x1A happens to equal 2 × 13,
-> which is where the misreading came from. Apart from word113 lo, `0x1E10` writes no register. The 340..460 values are the
+> The stores above go to RAM (`0x1E10` reloads r0 with `0x20000028` at `0x1E22`), not to words 13–18. Apart from word113 lo, `0x1E10` writes no register. The 340..460 values are the
 > voltage-dependent pre-infusion targets for word 51 described in [mains-voltage.md](../mains-voltage.md).
 
 After that, `brew-ctl` compares a **brew timer** (`0x2000003A`, i.e. `0x20000028 + 0x12`: zeroed at brew start, +1 per second
@@ -385,25 +381,25 @@ Grind weight, brew weight, hot water weight, brew temp, group head temp, steam/m
 
 ### TIER 2 (should expose — comfort, display-local, low risk)
 Backlight, volume, temperature unit (°C/°F), theme, language, hotWaterShortcut, sumtime, clearTip.
-**Rationale:** pure config writes (no MCU write), low risk. °C/°F must also affect how the tier 1 temperatures are **displayed** (but word11/25 are always 0.1 °C). Language requires the 11 language strings (or let merakiplus be Danish-only and document the deviation). *(merakiplus later got its own EN/DA UI language, v6.3.)*
+**Rationale:** pure config writes (no MCU write), low risk. °C/°F must also affect how the tier 1 temperatures are **displayed** (but word11/25 are always 0.1 °C). merakiplus has its own EN/DA UI language.
 
 ### TIER 3 (document, but LEAVE OUT of v1)
 * **timeZone/timemode/Automatically/date-time:** requires cmd8 time sync + DST logic (`time_sync_thread`, `calc_*_dst`) — complex, not core. Can be added later.
 * **sleepMode/sleepModeSetting:** the original UI has **no working editor** (hard-coded timing). merakiplus can either (a) leave it out, or (b) implement a *better* editor that actually writes word1 — but that is an **extension**, not parity. Recommendation: leave it out of v1, document it.
 * **brewMode:** vestigial (0 callers). Leave out.
-* **wifi/ssid/password:** **MUST NOT be touched** (task requirement). Leave out.
+* **wifi/ssid/password:** not reproduced (see §2.3).
 * **OTA/factory test/calibration (word26/27)/reboot (word30)/drain (word28/29)/self-test (word8):** dangerous or service-only. Leave out of the normal UI; calibration/reboot could be a hidden service menu. **In particular: word30=1 reboots the MCU, word26/27≠0 triggers calibration — these must ALWAYS be 0 in normal write blocks.**
-* **presetStore/NFC:** nice to have. Preset apply (sub4 len22) is straightforward; NFC requires the MF522 driver + card format. Recommendation: preset in v2, leave NFC out.
+* **presetStore/NFC:** nice to have. Preset apply (sub4 len22) is straightforward; NFC requires the MF522 driver + card format. Both are implemented now; see [presets-spec.md](../presets-spec.md) and [stock-coffeesense-nfc.md](../stock-coffeesense-nfc.md).
 
 ### Persistence safeguards (procedure for merakiplus)
-Cf. `WRITETEST §7` + §1 here:
-1. **Backup + md5 before every write:** copy `/customer/config.json` → backup, log the md5 (baseline `<config-md5-redacted>`).
+Cf. §1 above:
+1. **Backup + md5 before every write:** copy `/customer/config.json` → backup, log the md5.
 2. **Generate byte-exact cJSON** (`"key":\tvalue`, tab indentation) — only the desired fields change.
 3. **Atomic write:** temp file + `mv` (NEVER in place — demo_v9's persistent write fd would otherwise overwrite/corrupt it).
 4. **Order:** **config first, then the MCU write.** If merakiplus writes directly to the MCU (holds ttyS1), send the mirror block with correctly packed word112/113 and 0 in the trigger words. If merakiplus only changes the config and restarts demo_v9, the **boot push** (§1.4) handles the MCU sync automatically.
 5. **Reboot-free reload:** `kill $(pidof demo_v9)` → the watchdog `test.sh` restarts it within **< 4 s** and reads the new values + boot-pushes them. Effective downtime ~3–5 s. (No full reboot needed.)
 6. **Verify:** md5 after the write + the relevant sysfs/UI signal (e.g. PWM duty for the backlight: `duty = 100 − 7·config_v`).
-7. **md5 log:** log every config change (before/after md5, field, value, timestamp) cf. WRITETEST.
+7. **md5 log:** log every config change (before/after md5, field, value, timestamp) 
 8. **MCU write first or config first?** For an *immediate* MCU effect without a restart: **MCU write first** (so the action happens), then the config (so it is persisted). For persistence *only*: config + kill. merakiplus should do **both** (MCU write + config) for full parity with the original UI's onClick handlers (which do both).
 
 ---
@@ -415,11 +411,11 @@ Cf. `WRITETEST §7` + §1 here:
 3. **word30=1 → MCU reboot** (AIRCR reset). Only in page_reset. Never in normal blocks.
 4. **word26/27 ≠ 0 → calibration** (grind_k/extract_k are written to the MCU flash). Only in page_test_scale.
 5. **Extreme temperatures:** the MCU's error detector sets E1/E2/E3 (head>110 °C→E1, e-boiler>120 °C→E3, s-boiler>160 °C→E3). But cmd6 still accepts the value. merakiplus should cap to the UI limits (85–96 °C brew, 45–70 °C milk, 30–80 °C head).
-6. **Pre-infusion picker anomaly:** the rows of page_time_zone (pressure/time/break/head temp) push `nav+0x6c` on click — which `app_pages_init` registers as **the Wi-Fi page** [0xf1c40]. This is either a firmware quirk or a shared picker page. **The value formulas are nevertheless proven** from the CLICKED path (§2.1.1). The picker's number of options (max values) has therefore not been fully mapped — verify when the device is online. Implement the formula + sensible limits.
+6. **Pre-infusion picker anomaly:** the rows of page_time_zone (pressure/time/break/head temp) push `nav+0x6c` on click — which `app_pages_init` registers as **the Wi-Fi page** [0xf1c40]. This is either a firmware quirk or a shared picker page. **The value formulas are nevertheless proven** from the CLICKED path (§2.1.1). The picker's number of options (max values) has therefore not been fully mapped — not verified on the device. Implement the formula + sensible limits.
 7. **breakTime is overwritten by the MCU** with preInfusionTime (§4) — a separate breakTime has no effect in a standard brew.
 8. **brewMode vestigial**, **sleepMode/sleepModeSetting without an editor** (§0.5/0.6) — do not implement an editor as "parity" (it does not exist in the original).
 9. **Hot water temp is read-only** (the e-boiler sensor word40). No setpoint write exists.
-10. **Steam requires the physical wand switch** (PE.2, word44 bit0) — a write alone does not start steam without the wand (SESSION §5.2). merakiplus cannot replace the wand with a write alone. *(Later disproven live: display steam starts without the wand switch — see [ui-guide.md §4a](../ui-guide.md) item 10.)*
+10. **Steam requires the physical wand switch** (PE.2, word44 bit0) — a write alone does not start steam without the wand. merakiplus cannot replace the wand with a write alone. *(Later disproven live: display steam starts without the wand switch — see [ui-guide.md §4a](../ui-guide.md) item 10.)*
 
 ---
 
@@ -427,23 +423,19 @@ Cf. `WRITETEST §7` + §1 here:
 
 | Layer | Method | Confidence |
 |---|---|---|
-| Frame format/CRC/sub+len bands | protocol + live (BREW/HOTWATER/SESSION) | **High** |
-| Config accessors (key + default) | all 86 resolved in parity_accessors.json | **High** |
-| All 82 usart_send call sites (sub,len) | parity_calls.json (automatically resolved) | **High** |
+| Frame format/CRC/sub+len bands | protocol + live-verified writes | **High** |
+| Config accessors (key + default) | all 86 resolved by static analysis | **High** |
+| All 82 usart_send call sites (sub,len) | automatically resolved | **High** |
 | Single-parameter writes (grind/brew/water/temp/gear) | code + live frames | **High** |
 | Pre-infusion byte packing (word112/113) | onClick + model_data_init + MCU 0x1E10 | **High** (packing), **Medium** (picker max) |
-| Boot push (sub1 len30 + sub112 len3) | fuart_thread disassembly | **High** (static; corrects WRITETEST) |
+| Boot push (sub1 len30 + sub112 len3) | fuart_thread disassembly | **High** (static) |
 | Hot water temp = read-only | hotWaterTemperUpdate reads word40 | **High** |
 | brewMode/sleep without an editor | 0 callers of the setters | **High** |
 | MCU pre-infusion profile (pressure 3/4, 120/220 V) | MCU 0x1E10 disassembly | **High** (static) |
-| Picker number of options (max for pressure/time/break/head) | anomalous navigation (nav+0x6c) | **Low** — requires online verification |
+| Picker number of options (max for pressure/time/break/head) | anomalous navigation (nav+0x6c) | **Low** — not verified on the device |
 | Volume discrete selector mapping | setting_com High/Medium/Low/Mute | **Medium** |
 
-**Reproduction (in the author's working environment):**
-```bash
-.venv/bin/python workspace/parity_analysis.py     # builds the accessors/calls/funcs JSON
-.venv/bin/python workspace/sdump.py <start_hex> <end_hex>   # annotated disassembly
-```
+The analysis scripts behind these tables are not in the repository; `sim/fixtures/parity_spec.json` is the machine-readable form.
 
 ---
 
@@ -464,4 +456,4 @@ Cf. `WRITETEST §7` + §1 here:
 | `SleepRefresh` / `powerOff` / `recodeTime` | 0x149268 / 0x149074 / 0x148164 | hard-coded sleep (1800/600) |
 | MCU `brew-ctl` / recipe / `head_heat` | 0x1e9c / 0x1e10 / 0x399e | pre-infusion + head temp ×10 |
 
-*— research sub-agent, 2026-11-17. Purely STATIC analysis; the device was not touched. All addresses can be verified in demo_v9.dis / MEM03_V514_260923.bin.*
+*Static analysis only; the device was not touched. Addresses can be checked against the demo_v9 and MCU binaries, which are not in the repository.*

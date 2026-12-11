@@ -1,8 +1,8 @@
 /* grab_shim.c — LD_PRELOAD shim that no-ops ioctl(EVIOCGRAB) for the STOCK process.
  *
- * BACKGROUND (FINDINGS 'Gestus-debug'): stock demo_v9 grabs /dev/input/event0
+ * BACKGROUND: stock demo_v9 grabs /dev/input/event0
  * EXCLUSIVELY (EVIOCGRAB) → the read-only switcher sees no events → gesture A→B
- * impossible while stock is running. The shim (bypass c) loads into stock via LD_PRELOAD from
+ * impossible while stock is running. The shim loads into stock via LD_PRELOAD from
  * demo.sh's guard line and returns 0 for EVIOCGRAB WITHOUT calling the kernel:
  * stock THINKS it grabs, but it does not → the switcher (read-only) sees events.
  *
@@ -27,7 +27,7 @@
  *   GRAB_SHIM_OFF=1  disable the shim entirely (pass-through)
  *
  * REVERT: remove export LD_PRELOAD=… from demo.sh's guard line (or rm
- * grab_shim.so — the guard line tests -f) and restart stock. See GESTUS-FIX.md.
+ * grab_shim.so — the guard line tests -f) and restart stock.
  */
 #define SHIM_EVIOCGRAB 0x40044590UL   /* _IOW('E', 0x90, int) — linux/input.h */
 #ifndef SHIM_TARGET
@@ -84,8 +84,8 @@ static int streq(const char *a, const char *b)
 }
 #endif
 
-/* Decision (pure logic, unit-tested): no-op ONLY EVIOCGRAB in the stock process.
- * Both grab (arg 1) and release (arg 0) are no-op'ed: stock thinks both succeeded. */
+/* No-op ONLY EVIOCGRAB in the stock process. Both grab (arg 1) and release (arg 0)
+ * are no-op'ed: stock thinks both succeeded. */
 static int shim_noop(unsigned long req, const char *exe)
 {
     if (req != SHIM_EVIOCGRAB) return 0;

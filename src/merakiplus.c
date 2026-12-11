@@ -1,227 +1,19 @@
-/* merakiplus.c — Meraki+ (identifier: merakiplus): a custom display UI for the round
- * 480x480 screen, v6.16: feature parity (settings + activity control), its own visual
- * design system, boot-slot integration, product name + two languages — and from v6.4 a SIM build.
+/* merakiplus.c — Meraki+ (identifier: merakiplus): a custom display UI for the round 480x480 screen of the
+ * MerakiTech espresso machine. One file, three builds (./build.sh): the device binary, the SIM build
+ * (-DMERAKIPLUS_SIM: real-time, no hardware, sim/CONTRACT.md) and the preview build (-DMERAKIPLUS_PREVIEW: renders
+ * every page, runs the self-test). Release history: CHANGELOG.md; UI behaviour: docs/ui-guide.md; frames: docs/protocol.md.
  *
- * v6.27 = v6.26 + (1) BOILER READINESS (docs/ui-guide.md §27; display + guard only, no new frame): readiness rings on BREW / WATER / STEAM,
- *  a start waits for its boiler, HOME at rest is a clock face with three temperatures, no hold-progress fills; the scale face drops a
- *  stale start tare. (2) CLEANING CYCLE (issue #25, ui-guide §28): SYSTEM › CLEANING arms the controller's back-flush program (word 20 = 1,
- *  intent I_CLEAN, only from that view; fail-safe disarm) and a monthly reminder. (3) Manual hot water shows the net weight on
- *  controllers <= 5.1.2. (4) CHANGELOG (ui-guide §25): SYSTEM › UPDATES › CHANGELOG, a scrollable page with the built-in notes of every
- *  release (src/merakiplus_changelog.h), installed ones marked; up to 12 notes lines (was 4). Not hardware-verified: CHANGELOG [6.27].
- * v6.26 = v6.25 + (1) PERSISTENT RESULT of every activity (issue #15, docs/ui-guide.md §24; display only). (2) SYSTEM › UPDATES (OTA
- *  phase 3, docs/ota-plan.md §8, ui-guide §25): opt-in check + install of signed releases through the helper merakiplus_upd; nothing is
- *  downloaded before the user's choice. (3) COFFEESENSE TAGS (docs/nfc-plan.md, ui-guide §26): the helper merakiplus_nfc reads a tag, its
- *  recipe becomes a layer in Meraki+'s own presets file (never config.json, never a start word), bean card. (4) THE BEAN ON HOME (nfc-plan
- *  §14): background picture, pill, grind range on the ruler, roast date — on SAVE TO TAG the helper writes one record to block 1 of the
- *  tag; the recipe on a tag is never written. Hardware status per feature: CHANGELOG [6.26].
- * v6.25 = v6.24 + (1) GRIND SIZE RULER (docs/ui-guide.md, GRIND page): the grinder's measured grind size (word 37, already polled,
- *  read-only) as a ruler between GRIND MODE and HOLD TO START, mirrored like the physical dial on the bean container (FINE right, COARSE
- *  left); scale 1..30, or 0..40 when the gear-40 point is calibrated (word 75 != 0xFFFF and word 75 - word 65 >= 100, the controller's
- *  rule); HOME's grind stat is SIZE / GRAD (was STEP / TRIN). (2) BEAN CONTAINER MESSAGE (work_sta word 33 bit 8, docs/ui-guide.md §23):
- *  removing the bean container showed ASLEEP / SOVER, because phase_raw() read bit 8 clear as sleep. Stock shows lackBeenTank.png for
- *  exactly that bit (comment at the water-tank evidence below). HOME now says BEAN CONTAINER MISSING · FIT IT / BØNNEBEHOLDER MANGLER ·
- *  SÆT DEN I with an amber MISSING / MANGLER chip; sleep stays word 1 = 1 / word 0 = 0, offline stays no link. Both display only: no
- *  UART frame, frame-policy rule or guard changed (the start guards block as before, with a new guard text). Hardware-verified on Gen 1.
- * v6.24 = v6.23 + WATER TANK MESSAGES (issue #1, docs/ui-guide.md §22): removing the water tank showed ERROR · UNKNOWN FAULT. The
- *  controller reports the tank in word 36 (0x8000 = tank missing, 0x0001 = tank low) and a pump running dry in word 35 (0x8000); stock
- *  shows them as water-tank icons, Meraki+ had no text for them. HOME now says WATER TANK MISSING / WATER TANK LOW · PLEASE REFILL /
- *  NO WATER FLOW · CHECK THE TANK (codes E3 / E3 / E2). Display only: the phase (ERROR), the start guards and the frame policy are unchanged;
- *  unmapped bits still read UNKNOWN FAULT. Gen 1 evidence (controller 5.1.4); Gen 2 not verified yet.
- * v6.23 = v6.22 + AUTO OFF 30 MIN BY DEFAULT, like stock (docs/time-scheduling.md §5.1, docs/safety.md §3). The schedule file's
- *  autooff key now means: absent / no file / not one of 0|15|20|30|60 -> 30 min (was OFF); any valid value -> exactly that value,
- *  so an explicit autooff=0 stays OFF and 15/20/60 stay as they are. Files written by v6.16..v6.22 always carry the key, so an
- *  existing install keeps its auto off setting unchanged; only installs that never saved a SCHEDULE row (no file) get 30 min.
- *  Nothing else changes (frame policy, protocol, config.json untouched).
- * v6.22 = v6.21 + WATER DOSING GATE + MANUAL HOT WATER (docs/water-dosing-compat.md §10-§11). Hot water by weight (AUTO: the controller
- *  stops at word 17) exists only on controllers > 5.1.2. The controller's firmware string (words 80..87, copy 88..95 — already in the
- *  sub56 len56 poll) is parsed with the stock rule (mcu_has_hot_water_weight_ui 0x10885C: > 5.1.2); empty / not polled / garbage / copy
- *  mismatch / scale fault (word 35 & 0x1400) -> MANUAL ONLY: the WATER page hides HOT WATER + WATER MODE, frame_policy rejects word 16 = 1.
- *  NEW: manual hot water — start cmd6 sub19 len1 word 19 = 1, stop word 19 = 0 (stock legacy page 0x105118); also for WATER MODE = MANUAL
- *  on a dosing controller (v6.21: "use stock UI"). No time limit, no display-side weight stop (as stock). A scale fault stops a running AUTO
- *  dose once (word 16 = 0, stock 0x115BD8). DIAGNOSTICS › CONTROLLER shows the firmware string. config.json is never written by the gate.
- * v6.20 = v6.19 + STEAM DURING A BREW (docs/concurrent-brew-steam.md §9, hardware-verified §11): act_guard() lets a latched steam
- *  start through when a brew (pre-infusion or extraction) is the ONLY running activity (no steam bits, word 24 = 0, no grind / hot-water
- *  bit, no error, queue idle). HOME shows HOLD·STEAM next to STOP BREW during a brew; once steam latches it is STOP STEAM (the existing
- *  two-button layout and stop paths). Steam during grind / hot water and every other start stay blocked; no brew start during steam
- *  is offered. The frames are unchanged (the stock steam start cmd6 sub24 len8). No new power/thermal guard: the MCU time-slices the heaters.
- * v6.19 = v6.18.1 + (1) NO READY TONE AT A POWER-ON WITH HOT BOILERS (user: jingle + both ready tones back-to-back is redundant): at every
- *  power-on (cold boot of the display, OFF -> on, sleep -> wake) a boiler whose heat stage is already 100 over the first 1.5 s counts as
- *  announced — only the jingle plays; a tone needs a real cold -> hot transition during the session (re-arm after cooling unchanged).
- *  (2) nicer sounds: tools/gen_audio.py now synthesizes struck-instrument timbres (marimba / glockenspiel partials + a soft FM bell + a
- *  small room) instead of sine beeps; the three audio/<name>.wav files regenerated. Control logic, frames, the helper and the settings are unchanged.
- * v6.18.1 = v6.18 + a fix in the sound helper only (src/merakiplus_snd.c puts libpthread.so.0 into the global scope before
- *  libmi_common.so; docs/audio.md §3). In this file only MERAKIPLUS_VERSION changed.
- *
- * v6.18 = v6.17 + SOUND (UI_v6.md "CHANGES-v6.18", docs/audio.md). The stock UI plays a jingle at power-on (the audio track of
- *  video/power.mp4, page_logo 0x1001B8) and ONE "pre-heat complete" sound when BOTH boilers are hot (uartRxProcess 0x145BA0: words 62 AND 63
- *  > 99, once per power-on). Meraki+ plays its OWN short tones (audio/<name>.wav, made by tools/gen_audio.py): a start jingle once per
- *  power-on and a DIFFERENT ready tone per boiler — extract (word 62, the MCU's heat stage, reaches 100) and steam (word 63) — so you
- *  can hear which boiler is ready. Once per power-on, re-armed only after real cooling (stage <= 30 or 15 °C below the ready point);
- *  silent while off/asleep; dropped while an activity runs (like stock). SYSTEM › DISPLAY · SOUND: SOUND (off / on / stock sounds),
- *  READY TONE (off / brew / steam / both boilers) — own file /new_customer/merakiplus/sound — and VOLUME (config "volume", moved here
- *  from STOCK UI, capped at 70 like stock). Playback via the helper merakiplus_snd (glibc; the display's own libmi_ao.so, exactly the
- *  MI_AO calls of stock's player libhvplayer.so). DIAGNOSTICS › SOUND shows mode · volume and the last event. No UART frame changed.
- * v6.16 = v6.15 + TIME & SCHEDULING (UI_v6.md "CHANGES-v6.16", docs/time-scheduling.md). User bugs: (1) TIME FORMAT was inverted —
- *  stock update_time 0xD5944 XORs model[0x59] with 1 before the test (missed in v6.1): timemode 1 = 24 h, 0 = 12 h A.M./P.M.; (2) no clock —
- *  HOME's top line now shows the local time (SoC UTC + stock zone table 0x1A5890 + DST when sumtime is on), DIAGNOSE a TIME · SCHEDULE
- *  block; (3) no planned pre-heat — a schedule (on/off, hh:mm, once / every day / Mon-Fri / Sat-Sun) whose next occurrence goes out as
- *  the cmd8 alarm with the power-off frame exactly as stock (performSleepActions 0x148324 -> powerOffSend 0x14700C(day, hour, minute))
- *  and is pre-armed while on; the MCU's sleep task wakes on it (reset -> heating; the display cold-boots -> boot push). Plus
- *  AUTO OFF after 15/20/30/60 min or off (v6.23: 30 min unless the user chose otherwise) without touch or activity (stock: fixed 30 min, SleepRefresh 0x149268). Schedule + auto off live in
- *  merakiplus's own file /new_customer/merakiplus/schedule; config.json gets only timemode/sumtime as before. The cmd8 date/time is now stock's
- *  local time (v6.14 sent the SoC's UTC).
- * v6.15 = v6.14 + the HOME graph RESETS WHEN AN ACTIVITY STARTS (UI_v6.md "CHANGES-v6.15" + §14.7). User bug: grind/brew/water start
- *  tares the weight to 0 (MCU), but the graph's 40 s window still held the pre-start history (e.g. a 200-300 g cup placed on the
- *  scale), so the autoscale was dominated by the cup step and the 0 -> 36 g curve was a flat line at the bottom. Now graph_push()
- *  clears the ring buffer (and restarts the chart filters) on the IDLE -> ACTIVE transition of the main phase (phase_main: grind,
- *  brew, water, or steam alone); the scale is recomputed from the fresh buffer, so the curve starts at 0 and fills the height.
- *  A concurrent secondary activity (steam/wand flush during a brew or grind) is NOT an idle -> active transition and keeps the
- *  curve. Within 1.5 s of the start the buffer is re-anchored once more if the weight source latches late (a physical grind
- *  start) or the tare lands late (weight drops > 2 g in one sample). One ring buffer holds pressure, weight and milk, so all
- *  series are action-relative (flow is word 52, a stat number without history). DISPLAY ONLY: regs, control, auto-stop and
- *  thresholds read the raw words; the DIAGNOSTICS RAW view still shows raw (unconditioned) values of the buffer.
- * v6.14 = v6.13 + the PHYSICAL POWER BUTTON (UI_v6.md "CHANGES-v6.14" + §19). User bug: the button did nothing in merakiplus —
- *  merakiplus only read the touch node (event0); the button is the k62091 node (event1, EV_KEY), which stock's app_powerKey_thread (0x140AB4)
- *  reads. The stock semantics are reversed (dealPowerState 0x14911C / powerOff 0x149074 / SleepRefresh 0x149268) and mirrored:
- *  HOLD the button (stock: two one-second ticks = 1-2 s; merakiplus 1.5 s) -> cmd8 time/alarm frame (alarm 0/0/0 = none) + 80 ms ->
- *  cmd6 sub0 len2 = [0, 0] (word 0 = power off, word 1 = awake) -> OFF view, backlight off, keep-awake paused.
- *  Blocked (like stock's isExtractionOrSteamSwitchOn 0x1481E0) while brew/steam/grind is running — stock NEVER stops an activity.
- *  The MCU (sleep task 0x2F52) deletes the status task itself (no UART replies), resets work_sta + outputs and wakes ONLY on a
- *  hold of the button (>= 0.8 s, its own GPIO PC.8 -> MCU reset 0x326) or an alarm. merakiplus: button again -> TURNING ON… -> when
- *  the controller replies with word 0 = 1 -> PowerOn (sub0=[1] + sub1=[0], as at boot) -> HOME. No SoC suspend
- *  (stock: echo mem > /sys/power/state + killall demo_v9) — net watchdog and telnet keep running; only the backlight goes off.
- * v6.13 = v6.12 + MANUAL STOP for WATER, BREW and GRIND (UI_v6.md "CHANGES-v6.13" + §18). User bug: hot water could not be
- *  stopped from the screen — only steam had a STOP button. The stop words are reversed from the MCU firmware and cross-checked against
- *  the stock UI's own stop calls: WATER cmd6 sub16 len1 word16=0 (+ sub19 len1 word19=0, if word 19 != 0), BREW cmd6 sub22 len1
- *  word22=0, GRIND cmd6 sub6 len1 word6=0 (addresses at act_push_stop()). HOME shows the STOP button (STOP WATER / STOP BREW /
- *  STOP GRIND) in the same place as STOP STEAM while the activity's bits are set; with latched steam at the same time = two buttons side by side.
- *  Press -> toast "STOPPING …" -> frame (CRC + ACK + one retransmit) -> "… STOPPED" once the MCU has cleared the bits; otherwise
- *  "STOP: NO REPLY" / "STOP NOT CONFIRMED" (5 s). Auto-stop is unchanged (merakiplus sends nothing when the MCU stops by itself).
- *  v6.12 = the v6.11 UI (source = merakiplus_v6_12.c, binary 725386cc…) + the boot agent's gesture fix (boot/GESTUS-FIX.md).
- *
- * v6.10 = v6.9 + PRESSURE ESTIMATE in bar (UI_v6.md "CHANGES-v6.10" + §16): "PRESSURE* UNCALIBRATED" is replaced by "≈BAR · EST.".
- *  One linear anchor: the pre-infusion plateau in the capture (BREW.md §6: word 51 = 358 raw at 6.06 s) = config
- *  preInfusionPressure (4 bar) -> k = preInfusionPressure / P_ANCHOR_RAW bar per raw unit (0.01117). The anchor is read from
- *  config (SET[S_PIPRESS]), so a changed config changes the scale. Above P_EST_MAX (20 bar) the linear value is not physical
- *  (deadhead/maintenance pulses up to 16670 raw = 186 bar): the BAR field shows "PULSE", DIAGNOSTICS "MAINTENANCE PULSE" — never
- *  a number. The basis is shown on DIAGNOSTICS (new block PRESSURE · ESTIMATE) and in a toast when tapping the chart/BAR field. The RAW view
- *  (DIAGNOSTICS → GRAPH) shows word 51 as raw numbers. The section "v6.10: pressure estimate" below has the constants and caveats.
- *  Control, writes, auto-stop and thresholds still read only raw values — v6.10 only changes what is displayed.
- *
- * v6.9 = v6.8 + DISPLAY CONDITIONING of the graph and the hero number (UI_v6.md "CHANGES-v6.9" + §14): the chart and
- *  hero/gauge/BAR show median-3 + EMA of the raw samples; the chart scale ignores short deadhead pulses (they are shown as
- *  small ticks along the top edge). The ring buffer and reg[] are still RAW — control, writes, auto-stop, thresholds and
- *  DIAGNOSTICS counters are unchanged. DIAGNOSTICS → GRAPH switches to the raw view (this session only). The section
- *  "v6.9: display conditioning" below has the constants and how to tune them.
- *
- * v6.8 = v6.7 without the REVERT button on HOME (UI_v6.md "CHANGES-v6.8"): it was a phase-2 safeguard.
- *  HOME = gauge + stats + activity icons + page dots; there is no touch zone where the pill used to be.
- *  The escape routes are unchanged: SYSTEM "SWITCH TO ORIGINAL NOW" (in run.sh mode = clean exit, run.sh SIGCONTs)
- *  + the BOOT UI row, the switcher gesture and run.sh's trap.
- *
- * v6.7 = v6.6 + two things (UI_v6.md "CHANGES-v6.7"):
- *  - NET WATCHDOG: wifi at boot + self-heal (the section "NET" below). On a slot B boot nothing started
- *    wifi (INSTALL-REPORT §3.1). merakiplus now does what stock's libmi_wlan does according to /config/wifi/wlan.json —
- *    init script, conf from config.json (byte-identical w. save_config), wpa_supplicant and udhcpc with
- *    stock's arguments — but ONLY when the stack is down. A live wpa_supplicant is never touched, and still
- *    no signal is sent to any process (0 kill calls). DIAGNOSTICS has a NET row; log in
- *    /tmp/merakiplus_net.log; `merakiplus --net-status` (read-only) and `--net-watch [s]`.
- *  - WORD 113 IN THE BOOT PUSH: the lo byte is sent as 0 (stock's captured boot push, GROUND-TRUTH.md);
- *    the SAVE path still packs breakTime.
- *
- * v6.6 = v6.5 + three things (UI_v6.md "CHANGES-v6.6"):
- *  - PHASE SEMANTICS per STEAMLIVE.md (proven live): two steam paths — LATCHED (word 24 = 1, UI start,
- *    auto-stop at word 48 >= word 25: STEAM·AUTO w. target and STOP button) and MOMENTARY wand/flush (bits 5+14
- *    without word 24 = 1: STEAM·WAND, no auto-stop expectation, no STOP button). Concurrent phases
- *    (brew bits + steam bits, 0x5327): HOME shows the main activity AND a steam marker, weight + milk temp.
- *    The state contract's phase (phase_raw: steam first) is unchanged; phase_main() is new.
- *  - 64-BIT CLOCK: all times are ms_t (int64_t). Up to and including v6.5 the clock was a 32-bit `long` on the device and
- *    wrapped after 24.86 days (poll/render could stall, keep-awake could run away). The main loop's
- *    timers live in `lt` and are driven by loop_poll()/loop_graph()/loop_render_due()/loop_rendered().
- *  - RE-PUSH AFTER MCU RESTART: if the controller's version request (0x89) comes again after the
- *    first handshake, or words 112/113 hold the MCU's start values (0 / 0), the boot push is sent
- *    again — same blocks, same frame policy, same activity guard. Counted on DIAGNOSTICS.
- *
- * v6.5 = v6.4 + two fixes in the DEVICE build (UI_v6.md "CHANGES-v6.5"):
- *  - BOOT PUSH on the device too: at boot cmd6 sub1 len30 + cmd6 sub112 len3 are sent from
- *    config.json — the same two blocks as the stock UI's fuart_thread — through the frame policy and
- *    the write queue (ACK wait + one retransmit). On a slot B boot the stock UI never starts, and
- *    the controller would otherwise sit on its own start values (brew 92.0 °C / group 50 °C).
- *    ACTIVITY GUARD: if an activity is already running the first time work_sta is known, the
- *    push is skipped (run.sh started in the middle of a brew: the block would reset the start words).
- *  - RX RESYNC WATCHDOG: a header candidate with an impossible length is discarded immediately, and an incomplete
- *    candidate that has waited RX_RESYNC_MS is discarded, so the parser finds the next AA 55. No bytes
- *    are consumed without a CRC verdict. New counter on DIAGNOSTICS (RX CRC / RESYNC) + boot push status.
- *
- * v6.4 = v6.3 + SIM HAL against the simulated test environment (sim/CONTRACT.md; UI_v6.md "CHANGES-v6.4"):
- *  - -DMERAKIPLUS_SIM (without MERAKIPLUS_PREVIEW) = REAL-TIME build without hardware: framebuffer -> memory
- *    + file, touch -> FIFO w. raw 16-byte evdev records, UART -> pty, all system paths under a
- *    sandbox root, state JSONL per frame and a ctrl socket w. test hooks. Same main loop,
- *    same protocol, save, activity and drawing code as the device.
- *  - WITHOUT -DMERAKIPLUS_SIM all of this is gone: the source after the preprocessor is the same as
- *    v6.3 except for the version string and one toast text (see below).
- *  - BOOT PUSH (sub1 len30 + sub112 len3, like the stock UI's fuart_thread) existed in v6.4 ONLY in
- *    the SIM and preview builds (contract requirement). From v6.5 the device build sends it too (see above).
- *  - Toast on SAVE without ACK: "SAVE FAILED · NO ACK · NOTHING SAVED" (before: "NO ACK · NOTHING SAVED").
- *
- * v6.3 = v6.2 + product name + internationalisation (see UI_v6.md "CHANGES-v6.3", REVERT.md):
- *  - PRODUCT NAME: the UI is called Meraki+ (splash, HOME title line w. "+" badge, DIAGNOSTICS/ABOUT,
- *    exit texts). No generation name in any UI string — the same software runs on several
- *    machine generations. Paths, binaries and logs use the identifier merakiplus (run.sh/boot).
- *  - I18N: ONE string table (STR_TABLE) w. English (default) + Danish for EVERY visible text;
- *    lookup per render (TR()), so a language switch takes effect live without a restart.
- *  - SYSTEM row UI LANGUAGE / UI-SPROG: saved in merakiplus's OWN file /new_customer/merakiplus/lang
- *    ("en"/"da", atomic; missing/unreadable/unknown -> English). The stock UI's config.language
- *    is not touched; its row (STOCK LANG. / STOCK-SPROG) is independent.
- *  - Numbers, decimal point and units (°C, g, s, bar) are the same in both languages; only words are translated.
- *  - Protocol, frame policy, keep-awake, EVIOCGRAB, circle clip, boot logic and run.sh: UNCHANGED.
- *
- * v6.2 = v6.1 + boot-slot integration (see UI_v6.md "CHANGES-v6.2", REVERT.md):
- *  - SYSTEM row BOOT UI: MERAKIPLUS/ORIGINAL for the NEXT reboot = the flag file /customer/new
- *    (touch/rm). Only when /new_customer is mounted and its demo_v9 is merakiplus; otherwise locked.
- *  - SYSTEM action SWITCH TO ORIGINAL NOW: runtime switch without reboot per boot/BOOT.md §9.2
- *    (close UART/fb/touch -> fork+setsid+execl /customer/demo_v9 -> wait 400 ms -> exit).
- *  - REVERT/exit: visible reminder when the stock UI continues on an old RAM mirror.
- *  - DIAGNOSTICS: boot flag, exe slot, switcher daemon, latest switch event (scroll).
- *  - Protocol, frame policy, keep-awake, EVIOCGRAB, circle clip and run.sh: UNCHANGED.
- *
- * v6.1 = v6 reconciled against PARITY.md / parity_spec.json (see UI_v6.md "CHANGES-v6.1"):
- *  - SET[] uses spec-proven limits/steps; estimated max values are marked SF_EST (visible hint).
- *  - brewMode/sleepMode/sleepModeSetting removed (no stock editor); breakTime locked
- *    (MCU 0x1E10 overwrites it); hot-water TEMPERATURE is shown as a sensor (word 40).
- *  - Central frame policy in wq_push_t(): trigger words 26/27/30 can NEVER be != 0,
- *    start words only w. explicit intent, and every word must lie within its spec interval.
- *
- * Phase 2 soft-replace (unchanged contract): run.sh SIGSTOPs demo_v9, merakiplus owns
- * /dev/fb0 + /dev/ttyS1 + /dev/input/event0, run.sh SIGCONTs demo_v9 on exit.
- *
- * v6 vs v4 (details in UI_v6.md):
- *  - KEEP-AWAKE FIX: word1 is written 0 (=awake). v4 wrote 1 (=sleep/drain) — bug.
- *  - SETTINGS: 24 rows on 3 pages (list -> stepper detail -> SAVE/CANCEL).
- *    Save = cmd6 write (where the word is known) + atomic config.json persist
- *    (tmp+rename, pristine+rolling backup, md5 log). The UI is the only range guard.
- *  - ACTIVITIES: GRIND/BREW/WATER/STEAM w. observed recipes (hold-to-start),
- *    STOP for steam (word24=0), auto-stop expectation in UI text.
- *  - PHASES: steam = work_sta bits 5+14 (0x4020); sleep = word1==1 / word0==0; bean container removed = work_sta bit 8 clear (v6.25).
- *  - GRAPHICS: anti-aliased stroke font (own, no dependencies), AA primitives,
- *    270-degree gauge w. LUT, retained compositor w. dirty rects, page slide,
- *    crossfade, touch ripple, toasts, boot splash. Global circle clip kept.
- *
- * Build (device):  zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -O2 -o merakiplus_v6 merakiplus.c
- * Build (SIM):     zig cc -DMERAKIPLUS_SIM -O2 -o merakiplus_v6_sim merakiplus.c -lm          (host; the one run_e2e.py starts)
- *                  zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -O2 -DMERAKIPLUS_SIM -o merakiplus_v6_sim_arm merakiplus.c
- *                  env: MERAKIPLUS_SIM_TTY, MERAKIPLUS_SIM_FB, MERAKIPLUS_SIM_STATE (required), MERAKIPLUS_SIM_ROOT (required),
+ * Env (SIM):       MERAKIPLUS_SIM_TTY, MERAKIPLUS_SIM_FB, MERAKIPLUS_SIM_STATE (required), MERAKIPLUS_SIM_ROOT (required),
  *                  MERAKIPLUS_SIM_TOUCH, MERAKIPLUS_SIM_CTRL, MERAKIPLUS_SIM_NOBOOTPUSH=1, MERAKIPLUS_SIM_NOPROVISION=1,
  *                  MERAKIPLUS_SIM_BOOTPUSH_GUARD=1 (the device's activity guard: skip instead of defer),
- *                  MERAKIPLUS_SIM_UPTIME_MS=<n> (v6.6: the clock starts at n ms — real-time wrap test; exists only in the SIM build)
- * Build (preview): zig cc -DMERAKIPLUS_PREVIEW -O2 -o /tmp/merakiplus_v6_preview merakiplus.c
- *                  /tmp/merakiplus_v6_preview [--lang en|da] <outdir>   (all pages/states -> .bin)
- *                  /tmp/merakiplus_v6_preview [--lang en|da] --selftest (frame vectors, config save, i18n)
- *                  /tmp/merakiplus_v6_preview --bench         (ms/frame)
- *                  /tmp/merakiplus_v6_preview --dump-table    (SET[] as TSV -> parity_check.py)
- *                  /tmp/merakiplus_v6_preview --dump-strings  (the string table as TSV: id, class, EN, DA)
+ *                  MERAKIPLUS_SIM_UPTIME_MS=<n> (the clock starts at n ms — real-time wrap test)
+ * Preview:         merakiplus_preview [--lang en|da] <outdir>   (all pages/states -> .bin)
+ *                  merakiplus_preview [--lang en|da] --selftest (frame vectors, config save, i18n)
+ *                  merakiplus_preview --bench         (ms/frame)
+ *                  merakiplus_preview --dump-table    (SET[] as TSV)
+ *                  merakiplus_preview --dump-strings  (the string table as TSV: id, class, EN, DA)
  * Env (device):    MERAKIPLUS_CONFIG, MERAKIPLUS_BAKDIR, MERAKIPLUS_NOGRAB=1, MERAKIPLUS_NOBL=1, MERAKIPLUS_READONLY=1,
- *                  MERAKIPLUS_NOBOOTPUSH=1 (v6.5: no boot push at startup — v6.4 behaviour),
+ *                  MERAKIPLUS_NOBOOTPUSH=1 (no boot push at startup),
  *                  MERAKIPLUS_LANGFILE=<file> (the language file; default /new_customer/merakiplus/lang),
  *                  MERAKIPLUS_SWITCH_DRY=1 (SWITCH NOW only logs what it would do; merakiplus keeps running),
  *                  MERAKIPLUS_ROOT=<dir> (prefix for the boot paths /customer /new_customer /proc /tmp; test only)
@@ -247,14 +39,14 @@
 #include <sys/wait.h>
 #include <dirent.h>
 #include <sys/socket.h>   /* CoffeeSense NFC: the helper's socketpair (all build types) */
-/* v6.6: the time base — monotonic milliseconds in 64 bits (rationale and now_ms(): see "TIME BASE" below) */
+/* the time base: monotonic milliseconds in 64 bits (rationale and now_ms(): see "TIME BASE" below) */
 typedef int64_t ms_t;
-/* v6.4: three build types.
+/* Three build types.
  *   DEVICE_RT      (default)                        the device: /dev/fb0, /dev/ttyS1, /dev/input/event0
  *   MERAKIPLUS_PREVIEW  (-DMERAKIPLUS_PREVIEW)                offline previews + selftest (synthetic time)
  *   SIM_RT         (-DMERAKIPLUS_SIM without MERAKIPLUS_PREVIEW) real time against sim/mcu_sim.py (sim/CONTRACT.md)
  * Everything SIM-specific is in "#ifdef SIM_RT" blocks or in the macros below, which are EMPTY
- * (or equal to the v6.3 expression) in the device build. */
+ * (or plain expansions) in the device build. */
 #if defined(MERAKIPLUS_SIM) && !defined(MERAKIPLUS_PREVIEW)
 #define SIM_RT 1
 #endif
@@ -287,7 +79,7 @@ _Static_assert(sizeof(struct input_event)==16,"evdev record must be 16 bytes");
 #define ABS_MT_POSITION_Y 0x36
 #define ABS_MT_TRACKING_ID 0x39
 #endif
-/* ---- HAL macros: the device branch is verbatim v6.3 ---- */
+/* ---- HAL macros ---- */
 #ifdef SIM_RT
 static char sim_tty[300]="";
 static int  sim_rc=0;
@@ -346,19 +138,19 @@ static int  sim_net_on=1;
 #define UART "/dev/ttyS1"
 #define FB   "/dev/fb0"
 #define INP  "/dev/input/event0"
-#define INP_KBD "/dev/input/event1"   /* v6.14: the power button (k62091, EV_KEY) — stock app_powerKey_thread 0x140AB4 opens exactly this one */
+#define INP_KBD "/dev/input/event1"   /* the power button (k62091, EV_KEY); stock app_powerKey_thread 0x140AB4 opens exactly this one */
 #define KBD_NAME "k62091"
 #define BL_SYSFS "/sys/class/pwm/pwmchip0/pwm2/duty_cycle"
-#define BL_EN_SYSFS "/sys/class/pwm/pwmchip0/pwm2/enable"   /* v6.14: stock uikit_os_back_light_off/on 0xC2278 = blpwm_set_enable(2,0/1) */
+#define BL_EN_SYSFS "/sys/class/pwm/pwmchip0/pwm2/enable"   /* stock uikit_os_back_light_off/on 0xC2278 = blpwm_set_enable(2,0/1) */
 #define MERAKIPLUS_VERSION "V6.27"
 
-/* ---- v6.10: pressure estimate (UI_v6.md §16) ----
+/* ---- pressure estimate (docs/calibration.md §16) ----
  * Word 51 (SPI2 ADC channel 0xA, REGISTERMAP: pressure OR pump-drive candidate) -> bar with ONE linear anchor:
- *   P0 = P_ANCHOR_RAW = 358 raw: the pre-infusion plateau in the capture BREW.md §6 (UART capture 20:54:05-06.7, 6.06 s,
- *        median 356, span 332..366; STEAMLIVE.md confirms ~360 / 6.84 s), captured with config preInfusionPressure = 4.
+ *   P0 = P_ANCHOR_RAW = 358 raw: the pre-infusion plateau in the UART capture 20:54:05-06.7 (6.06 s,
+ *        median 356, span 332..366; a second capture gives ~360 / 6.84 s), captured with config preInfusionPressure = 4.
  *   anchor pressure = config preInfusionPressure (SET[S_PIPRESS], default P_ANCHOR_BAR_DEF = 4; outside 1..15 -> default).
  *   k = anchor pressure / P0 bar per raw unit (4/358 = 0.011173); displayed bar = word51 x k (pre 358 -> 4.0; ext 1346 -> 15.0).
- * CAVEATS (also shown on DIAGNOSTICS and in UI_v6.md §16):
+ * CAVEATS (also shown on DIAGNOSTICS and in docs/calibration.md §16):
  *   (a) ext ~15 bar is plausible for a vibration pump WITHOUT an OPV, but it is pump-side pressure, not pressure at the puck.
  *   (b) deadhead/maintenance pulses (up to 16670 raw = 186 bar linear) are NOT physical under a linear scale: above
  *       P_EST_MAX (20 bar) no number is shown — the BAR field shows "PULSE", DIAGNOSTICS "MAINTENANCE PULSE" / "PULSE".
@@ -375,10 +167,9 @@ static int  sim_net_on=1;
 #define P_EST_MAX 20.f
 #endif
 
-/* ---- TIME BASE (v6.6): monotonic milliseconds in 64 bits ----
- * Up to and including v6.5 the clock was a `long`. On the device (ARMv7, ILP32) `long` is 32 bits, so the clock wrapped
- * 2^31 ms = 24.86 days after boot: timers compared absolutely (poll, render, keep-awake)
- * could stall for 49.7 days, and any time difference over 24.86 days became negative ("DONE" chip,
+/* ---- TIME BASE: monotonic milliseconds in 64 bits ----
+ * On the device (ARMv7, ILP32) `long` is 32 bits: a 32-bit clock wraps 2^31 ms = 24.86 days after boot, timers
+ * compared absolutely could stall for 49.7 days, and time differences over 24.86 days went negative ("DONE" chip,
  * CRC warning and toast that came back). ms_t is 64 bits in all build types: the clock does not wrap
  * (292 million years), and ALL time values — points in time, deadlines and differences — are ms_t.
  * The sum is formed in 64 bits (time_t is 64 bits on musl and on the host) and only assigned afterwards.
@@ -403,7 +194,7 @@ static uint16_t crc16(const uint8_t *d, int n){
 /* ================= register mirror ================= */
 static uint16_t reg[REGN];
 static int reg_seen[REGN];
-static uint32_t rx_ok=0, rx_bad=0;      /* v6.6: uint32 — wraps in a well-defined way (2^32 frames = approx. 5 years at 26/s) */
+static uint32_t rx_ok=0, rx_bad=0;      /* uint32: wraps in a well-defined way (2^32 frames = approx. 5 years at 26/s) */
 static ms_t last_rx_ms=-100000, last_bad_ms=-100000;
 static ms_t clean_rx_ms=-100000;   /* issue #25: the last status frame in which word 20 (cleaning armed) read != 0 — see clean_mask() */
 
@@ -465,7 +256,7 @@ static void frame_version(void){
  * ACK = 0x86 w. the same sub/len and echo == payload. Timeout 150 ms -> retransmit,
  * then 300 ms -> FAIL (the rest of the queue is dropped; the UI shows the error). */
 #define WQ_MAX 8
-#define WQ_WMAX 30         /* the boot push block sub1 len30 (v6.5: all build types; the v6.4 device had 24) */
+#define WQ_WMAX 30         /* the boot push block sub1 len30 */
 #define WQ_ACK1_MS 150
 #define WQ_ACK2_MS 300
 typedef struct { uint8_t sub,len; uint16_t w[WQ_WMAX]; } WFrame;
@@ -485,17 +276,17 @@ static uint8_t last_tx[80]; static int last_tx_len=0;   /* latest cmd6 frame (se
  * No intent can allow TRIG_NEVER — merakiplus never calibrates and never reboots. */
 #define WBIT(n) (1u<<(n))
 #define TRIG_NEVER (WBIT(26)|WBIT(27)|WBIT(30))
-#define TRIG_START (WBIT(3)|WBIT(6)|WBIT(9)|WBIT(16)|WBIT(19)|WBIT(20)|WBIT(22)|WBIT(24))   /* v6.22: + 19 (manual hot water); back-flush: + 20 */
+#define TRIG_START (WBIT(3)|WBIT(6)|WBIT(9)|WBIT(16)|WBIT(19)|WBIT(20)|WBIT(22)|WBIT(24))   /* + 19 (manual hot water); back-flush: + 20 */
 #define I_NONE  0u
 #define I_GRIND (WBIT(3)|WBIT(6))      /* grind-start + grind-tare   (sub3 len4)  */
 #define I_BREW  (WBIT(9)|WBIT(22))     /* start trigger + brew active (sub5 len18) */
 #define I_WATER (WBIT(9)|WBIT(16))     /* start trigger + auto flag  (sub9 len11) */
 #define I_STEAM (WBIT(24))             /* steam switch               (sub24 len8) */
-/* v6.22: MANUAL hot water = word 19 alone (sub19 len1), the stock legacy water page's frame: set_manual_hot_water_switch 0x105118
+/* MANUAL hot water = word 19 alone (sub19 len1), the stock legacy water page's frame: set_manual_hot_water_switch 0x105118
  * usart_send(6,19,1) (word 19 = 1 start / 0 stop). Word 16 = 1 (AUTO, weight-dosed) is additionally gated on the controller version in
  * frame_policy (wd_dosing(), docs/water-dosing-compat.md). */
 #define I_WATERMAN (WBIT(19))         /* manual hot water           (sub19 len1) */
-/* v6.14: word 0 = 0 (PowerOff) is not a start word but a "power off" word: it may ONLY be sent with this explicit intent
+/* Word 0 = 0 (PowerOff) is not a start word but a "power off" word: it may ONLY be sent with this explicit intent
  * (pw_off_step, stock powerOff 0x149074: usart_send(6,0,2) with word 0 = 0). Without intent it is rejected (WJ_TRIG). */
 #define I_POWEROFF (WBIT(0))
 /* BACK-FLUSH: word 20 = 1 ARMS the controller's cleaning program (sub20 len1) — the stock UI's "pull the lever" step: page_clear
@@ -553,30 +344,30 @@ static void wq_on_ack(uint8_t sub,uint8_t L,const uint8_t*payload){
     wq_pop(1);
 }
 
-/* ---- BOOT PUSH: state (v6.5: all build types; the logic is at boot_push_step) ---- */
+/* ---- BOOT PUSH: state (the logic is at boot_push_step) ---- */
 enum { BP_OFF=0, BP_WAIT_A, BP_A, BP_WAIT_B, BP_B, BP_DONE };
 enum { BPR_NONE=0, BPR_OK, BPR_NOACK, BPR_BLOCKED, BPR_NOCFG, BPR_SKIP };
 static struct { int state, ra, rb, runs, guard; long seq; ms_t t0; int t0_set; } bp;   /* t0: when the push left WAITING (block queued / settled) */
 static int bp_on=1;                    /* MERAKIPLUS_NOBOOTPUSH / MERAKIPLUS_SIM_NOBOOTPUSH turn the boot push off */
-static int repush_count(void);         /* v6.6: number of re-pushes after an MCU restart (repush_step) */
+static int repush_count(void);         /* number of re-pushes after an MCU restart (repush_step) */
 
-/* ---- RX frame parse (v4 logic + ACK queue + timestamps) — v6.5: RESYNC WATCHDOG ----
+/* ---- RX frame parse (ACK queue + timestamps) — RESYNC WATCHDOG ----
  * A header candidate (AA 55 …) only becomes a frame when the WHOLE frame has been received and the CRC
  * matches; otherwise it advances one byte and searches for the next AA 55. No bytes are consumed
- * without a CRC verdict (v6.4 skipped cmd 3 and cmd 8/0x88 without CRC and could thus swallow the start of
- * a valid frame right after noise). The only thing that can keep the parser stuck is a candidate whose
+ * without a CRC verdict (skipping cmd 3 or cmd 8/0x88 without CRC could swallow the start of a valid frame
+ * right after noise). The only thing that can keep the parser stuck is a candidate whose
  * length field promises more bytes than have arrived. That situation has two guards:
  *  (1) IMPOSSIBLE LENGTH: LEN > 129 words does not exist (the register file is 129 words) -> discarded immediately.
- *      (v6.4: the parser stayed stuck here until the 8 kB buffer overflowed — approx. 3.5 s without RX.)
+ *      (Without this guard the parser stays stuck until the 8 kB buffer overflows — about 3.5 s without RX.)
  *  (2) WATCHDOG: an incomplete candidate that has waited RX_RESYNC_MS is discarded; the rest of
  *      the buffer is searched for the next AA 55, so valid frames that arrived BEHIND it are not lost.
  *      Bytes whose latest arrival is RX_RESYNC_MS old cannot be a frame in transit and
  *      are discarded the same way. main() calls rx_feed(…,0,now) on every pass, so the guard also
  *      works when nothing arrives.
- * RX_RESYNC_MS = 400 ms, chosen from the measurements (UI_v6.md CHANGES-v6.5 item 3):
+ * RX_RESYNC_MS = 400 ms, chosen from the measurements:
  *  - the longest valid frame (2*129+7 = 265 bytes) takes 46 ms on the line at 57600 8N1, and
  *    the MCU sends a frame in one go — a valid gap IN THE MIDDLE of a frame has not been seen;
- *  - the MCU's longest measured silence is 279 ms (first ACK after a start write, BREW.md §3.2);
+ *  - the MCU's longest measured silence is 279 ms (first ACK after a start write);
  *    400 ms is 1.4x that — a frame split by such a long gap is still received;
  *  - 400 ms is below the write queue's ACK budget (150 + 300 = 450 ms), so a stuck candidate in front of
  *    an ACK does not by itself turn into "SAVE FAILED", and far below the OFFLINE limit (1500 ms).
@@ -586,10 +377,10 @@ static int repush_count(void);         /* v6.6: number of re-pushes after an MCU
  * (one per call) and buffer overflow. CRC errors on a complete frame are counted in rx_bad as before. */
 #define RX_RESYNC_MS 400
 static uint32_t rx_resync=0;
-/* v6.6 (MCU restart -> re-push, see repush_step): the controller's version requests and fresh reads of words 112..113 */
+/* MCU restart -> re-push (see repush_step): the controller's version requests and fresh reads of words 112..113 */
 static unsigned ver_n=0, rx_n112=0; static ms_t ver_ms=0;
 static ms_t rx_pend_ms=0, rx_last_ms=0;     /* when the head of rxbuf started waiting / when the latest byte arrived */
-static void pw_ack8(const uint8_t*p);       /* v6.14: the controller's acknowledgement (0x88) of the power-off sequence's time/alarm frame */
+static void pw_ack8(const uint8_t*p);       /* the controller's acknowledgement (0x88) of the power-off sequence's time/alarm frame */
 static void rx_feed(const uint8_t*d,int n,ms_t now){
     if(n<=0&&rxlen==0) return;
     if(rxlen+n>(int)sizeof(rxbuf)){ rxlen=0; rx_resync++; }
@@ -615,7 +406,7 @@ static void rx_feed(const uint8_t*d,int n,ms_t now){
         uint16_t got=rxbuf[i+tot-2]|(rxbuf[i+tot-1]<<8);
         if(rx!=got){ rx_bad++; last_bad_ms=now; i++; continue; }
         if(ver){ rx_ok++; last_rx_ms=now; if(cmd==0x89){ frame_version(); ver_n++; ver_ms=now; } }
-        else if(cmd==0x88) pw_ack8(rxbuf+i+3);                 /* v6.14: only counted for DIAGNOSTICS — stock does not wait for it either */
+        else if(cmd==0x88) pw_ack8(rxbuf+i+3);                 /* only counted for DIAGNOSTICS — stock does not wait for it either */
         else if(cmd!=0x08&&cmd!=0x88&&cmd!=0x03){
             uint8_t sub=rxbuf[i+3], L=rxbuf[i+4];
             rx_ok++; last_rx_ms=now;
@@ -679,7 +470,7 @@ static void md5_hex(const uint8_t*data,size_t n,char out[33]){
     out[32]=0;
 }
 
-/* ================= sysroot + boot-id (v6.2) =================
+/* ================= sysroot + boot-id =================
  * All boot-related paths (/customer, /new_customer, /proc, /tmp) go through rp(), so
  * the flag/switch logic can be run against a mock root (MERAKIPLUS_ROOT / selftest). Empty = real root. */
 static char sysroot[200]="";
@@ -689,14 +480,14 @@ static const char* rp(const char*p){
     char*o=b[k++&3]; snprintf(o,400,"%s%s",sysroot,p); return o;
 }
 static int64_t mono_fake=-1;                               /* selftest only */
-static int64_t mono_s(void){ return mono_fake>=0?mono_fake:now_ms()/1000; }   /* seconds since boot (64 bit, v6.6) */
+static int64_t mono_s(void){ return mono_fake>=0?mono_fake:now_ms()/1000; }   /* seconds since boot (64 bit) */
 static void boot_id_read(char*out,size_t n){
     out[0]=0; int fd=open(rp("/proc/sys/kernel/random/boot_id"),O_RDONLY); if(fd<0) return;
     int k=read(fd,out,n-1); close(fd); if(k<0)k=0; out[k]=0; out[strcspn(out," \r\n")]=0;
 }
 
 /* ================= config.json: read + atomic field persist =================
- * Pattern from WRITETEST.md §7: the byte-exact cJSON format is preserved (only the number token of
+ * The byte-exact cJSON format is preserved (only the number token of
  * the one field is replaced), tmp file in the SAME directory + fsync + verify + rename().
  * demo_v9 (SIGSTOPped) holds a write fd on the old inode -> no race.
  * Before the first write: pristine backup (config.json.orig, never overwritten).
@@ -806,13 +597,13 @@ static int cfg_set_int(const char*key,int newv){
 }
 
 /* ====================================================================== */
-/* ================= NET: wifi at startup + self-heal (v6.7) ============ */
+/* ================= NET: wifi at startup + self-heal ============ */
 /* ====================================================================== */
 /* The stock UI brings wifi up ITSELF (libmi_wlan.so driven by /config/wifi/wlan.json) — demo.sh does
- * not. On a slot B boot the stock UI never starts, and the machine had no network (INSTALL-REPORT §3.1):
+ * not. On a slot B boot the stock UI never starts, and the machine had no network:
  * neither the driver (8188fu.ko), wpa_supplicant nor DHCP was started. The mechanism is reverse-proven on
  * the device (wlan.json, ssw01bInit.sh, libmi_wlan.so, demo_v9's _wifi_init/_wifi_open/_wifi_connect and
- * stock's own strace capture; see UI_v6.md "CHANGES-v6.7" + net_re/NET-REVERSE.md). Stock does:
+ * stock's own strace capture). Stock does:
  *   1. MI_WLAN_Init:    sh -c "source /config/wifi/ssw01bInit.sh dummy1 dummy2 "   (mkdir /tmp/wifi/run,
  *                       insmod /config/wifi/8188fu.ko, mdev -s, wait for wlan0 for up to 10 s)
  *   2. MI_WLAN_Open:    sh -c "ifconfig wlan0 up  ; wpa_supplicant -i wlan0 -Dnl80211 -c
@@ -1276,7 +1067,7 @@ static void net_start(ms_t now,int enable){
 
 
 /* ====================================================================== */
-/* ================= PRODUCT NAME + I18N (v6.3) ========================= */
+/* ================= PRODUCT NAME + I18N ========================= */
 /* ====================================================================== */
 /* The product name lives in ONE place. UI strings use PRODUCT; the word mark is drawn as BRAND_WORD +
  * "+" badge (brand_at()). "merakiplus" is only the technical identifier: paths, binaries, logs. */
@@ -1296,7 +1087,7 @@ static void net_start(ms_t now,int enable){
 #define IC_MOON "\x07"
 #define IC_WARN "\x08"
 #define IC_BOLT "\x09"
-#define IC_CLOCK "\x0b"   /* v6.16: clock face (pre-heat); 0x0A is the line break */
+#define IC_CLOCK "\x0b"   /* clock face (pre-heat); 0x0A is the line break */
 #define IC_CLEAN "\x0c"   /* issue #25: two sparkles (the cleaning cycle and its reminder) */
 
 /* boot paths (used in the strings below; the logic is in the BOOT-SLOT section) */
@@ -1313,7 +1104,7 @@ static void net_start(ms_t now,int enable){
  *   the same numbers/punctuation for numbers and units; only characters the stroke font has; no
  *   generation name; the identifier "merakiplus" only inside code spans (LC … UC) or on the console. */
 enum { LANG_EN=0, LANG_DA, NLANG };
-enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, KDF, KNOTE, KF1, KF2, KXSUB, KST, KCON, KBTNW, NKLASS };   /* KBTNW (OTA phase 3): a wide button (the UPDATES install view) */
+enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, KDF, KNOTE, KF1, KF2, KXSUB, KST, KCON, KBTNW, NKLASS };   /* KBTNW: a wide button (the UPDATES install view) */
 #define STR_TABLE(X) \
  X(TX_NONE, K0, "", "") \
  X(TX_U_G, K0, "G", "G") \
@@ -1436,7 +1227,7 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_ER_E2_STEAM, KSUB, "STEAM BOILER SENSOR FAULT", "FEJL PÅ DAMPKEDEL-SENSOR") \
  X(TX_ER_E2_MILK, KSUB, "MILK SENSOR FAULT", "FEJL PÅ MÆLKESENSOR") \
  X(TX_ER_UNKNOWN, KSUB, "UNKNOWN FAULT", "UKENDT FEJL") \
- /* v6.24: water tank (issue #1) — one contiguous block (TX_ER_E3_TANK .. TX_ER_E2_NOFLOW; the v6.17 string-count rule leaves it out) */ \
+ /* water tank (issue #1): one contiguous block (TX_ER_E3_TANK .. TX_ER_E2_NOFLOW; the string-count check leaves it out) */ \
  X(TX_ER_E3_TANK, KSUB, "WATER TANK MISSING", "VANDTANKEN MANGLER") \
  X(TX_ER_E3_LOW, KSUB, "WATER TANK LOW · PLEASE REFILL", "LAVT VANDNIVEAU · FYLD TANKEN") \
  X(TX_ER_E2_NOFLOW, KSUB, "NO WATER FLOW · CHECK THE TANK", "INTET VANDFLOW · TJEK TANKEN") \
@@ -1663,7 +1454,7 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_OTA_VENDOR, K0, "VENDOR UPDATE · RUN INSTALL", "PRODUCENT-OPD. · KØR INSTALL") \
  X(TX_T_UPD_VENDOR, KT, "VENDOR UPDATE FOUND · RUN INSTALL", "PRODUCENT-OPD. · KØR INSTALL") \
  X(TX_T_UPD_ROLLED, KT, "%s FAILED · BACK ON %s", "%s FEJLEDE · TILBAGE PÅ %s") \
- /* OTA phase 3 (docs/ota-plan.md §8.2): SYSTEM › UPDATES — the entry row, the UPDATES view, the install view, toasts */ \
+ /* SYSTEM › UPDATES: the entry row, the UPDATES view, the install view, toasts (docs/ota-plan.md §8.2) */ \
  X(TX_UPD_ROW, K0, "UPDATES", "OPDATERINGER") \
  X(TX_UPD_S_CHECKING, K0, "CHECKING", "TJEKKER") \
  X(TX_UPD_S_AVAIL, K0, "%s NEW", "%s NY") \
@@ -1688,7 +1479,7 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_UPD_I_SUB, K0, "INSTALLED %s", "INSTALLERET %s") \
  X(TX_UPD_I_NONOTES, KNOTE, "NOTES: SEE THE RELEASE ON GITHUB", "NOTER: SE UDGIVELSEN PÅ GITHUB") \
  X(TX_UPD_I_MORE, KST, "+%d MORE · CHANGELOG", "+%d MERE · ÆNDRINGSLOG") \
- /* v6.27: SYSTEM › UPDATES › CHANGELOG — the notes of every release this build knows, the installed ones marked */ \
+ /* SYSTEM › UPDATES › CHANGELOG: the notes of every release this build knows, the installed ones marked */ \
  X(TX_PG_LOG, KTITLE, "CHANGELOG", "ÆNDRINGSLOG") \
  X(TX_LOG_B, KBTNW, "CHANGELOG", "ÆNDRINGSLOG") \
  X(TX_LOG_RUN, KST, "RUNNING NOW", "KØRER NU") \
@@ -1826,7 +1617,7 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_DG_SNDCAP, KDF, "SOUND", "LYD") \
  X(TX_DL_SND, KDL, "SOUND · VOLUME", "LYD · LYDSTYRKE") \
  X(TX_DL_SND_LAST, KDL, "LAST SOUND", "SIDSTE LYD") \
- /* v6.22: water dosing gate — one contiguous block (TX_ER_E2_SCALE .. TX_DV_WD_FAULT; the v6.17 string-count rule leaves it out) */ \
+ /* water dosing gate: one contiguous block (TX_ER_E2_SCALE .. TX_DV_WD_FAULT; the string-count check leaves it out) */ \
  X(TX_ER_E2_SCALE, KSUB, "SCALE FAULT", "VÆGTFEJL") \
  X(TX_H_HOLD_WATER_MAN, KSUB, "HOLD · HOT WATER · MANUAL", "HOLD · VARMT VAND · MANUEL") \
  X(TX_H_WATER_MAN, KSUB, "MANUAL · RUNS UNTIL STOP", "MANUEL · KØRER TIL STOP") \
@@ -2136,9 +1927,9 @@ static int lang_save(int l){
 }
 
 /* ====================================================================== */
-/* ================= BOOT SLOT + RUNTIME SWITCH (v6.2) ================== */
+/* ================= BOOT SLOT + RUNTIME SWITCH ================== */
 /* ====================================================================== */
-/* Vendor boot (artifacts/demo.sh): the flag file /customer/new selects slot B (/new_customer)
+/* Vendor boot (demo.sh): the flag file /customer/new selects slot B (/new_customer)
  * over slot A (/customer). The watchdog /customer/test.sh only checks whether there is a
  * process whose ps line contains "demo_v9". In the boot integration merakiplus lives as
  * /new_customer/demo_v9 (slot B); the stock UI is /customer/demo_v9 (slot A).
@@ -2146,12 +1937,12 @@ static int lang_save(int l){
  *   BOOT UI (persistent)  = create/remove /customer/new. Applies to the NEXT reboot. Only allowed
  *                           when /new_customer is mounted AND its demo_v9 is merakiplus — otherwise
  *                           the flag belongs to the vendor's OTA mechanism, and we do not touch it.
- *   SWITCH TO ORIGINAL NOW = runtime, without reboot (BOOT.md §9.2): merakiplus closes UART/fb/touch,
+ *   SWITCH TO ORIGINAL NOW = runtime, without reboot: merakiplus closes UART/fb/touch,
  *                           starts /customer/demo_v9 directly and exits 400 ms later.
  * merakiplus NEVER sends a signal to any process — neither kill, SIGSTOP nor SIGCONT. */
 /* (BOOT_FLAG, SLOT_*_EXE, SLOT_B_MNT and SW_LOG are defined at the string table above) */
 /* what(1) marker: this is how the BOOT UI guard recognises a Meraki+ binary in slot B (the "@(#)merakiplus "
- * prefix is the needle). v6.1 had no marker and is recognised by a string from its exit message. */
+ * prefix is the needle). Builds without the marker are recognised by the exit-message string MERAKIPLUS_MARK_V61. */
 #define MERAKIPLUS_MARK_HEAD "@(#)merakiplus "
 static const char MERAKIPLUS_MARK[]=MERAKIPLUS_MARK_HEAD MERAKIPLUS_VERSION " meraki-plus display-ui";
 #define MERAKIPLUS_MARK_N ((int)sizeof MERAKIPLUS_MARK_HEAD-1)
@@ -2196,7 +1987,7 @@ static int bin_is_merakiplus(const char*path){
     return ours;
 }
 /* /proc/<pid>/stat: state (field 3) and start time in seconds since boot (field 22 / 100) */
-static int64_t proc_stat(int pid,char*state){   /* v6.6: 64 bit — the start time is in ticks (100/s) and passes 2^31 after 248 days of uptime */
+static int64_t proc_stat(int pid,char*state){   /* 64 bit: the start time is in ticks (100/s) and passes 2^31 after 248 days of uptime */
     char p[420],b[640]; snprintf(p,sizeof p,"%s/proc/%d/stat",sysroot,pid);
     int fd=open(p,O_RDONLY); if(fd<0) return -1; int n=read(fd,b,sizeof b-1); close(fd); if(n<=0) return -1; b[n]=0;
     char*q=strrchr(b,')'); if(!q) return -1; q++;
@@ -2249,7 +2040,7 @@ static void swlog_scan(void){
     utf8_trim(bs.sw_evt);                                  /* snprintf may have cut in the middle of a character */
     bs.sw_log=2;
 }
-/* ================= v6.21: OTA phase 1b (docs/ota-plan.md §5) =================
+/* ================= OTA: release launcher and reload (docs/ota-plan.md §5) =================
  * The launcher (src/merakiplus_boot.c, installed as /new_customer/demo_v9) exec()s this UI from a release directory
  * /new_customer/merakiplus/rel/<name>/ (same PID) and passes MERAKIPLUS_REL (that directory), MERAKIPLUS_RELNAME,
  * MERAKIPLUS_TRIAL=1 (on trial), MERAKIPLUS_FALLBACK=1 (an older level runs this boot) and MERAKIPLUS_NOTE=<release> (a release
@@ -2308,7 +2099,7 @@ static void ota_init(ms_t now){
         char x[300]; ssize_t r=readlink(rp("/proc/self/exe"),x,sizeof x-1);
         if(r>0){ x[r]=0; char*s=strrchr(x,'/'); if(s){ *s=0; char h[340]; snprintf(h,sizeof h,"%s/merakiplus_snd",x); if(access(h,X_OK)==0) snprintf(ota.dir,sizeof ota.dir,"%s",x); } }
     }
-    if(!ota.dir[0]) snprintf(ota.dir,sizeof ota.dir,"%s",OTA_DIR);   /* the v6.18..v6.20 layout (sound files in the install dir) */
+    if(!ota.dir[0]) snprintf(ota.dir,sizeof ota.dir,"%s",OTA_DIR);   /* older layout: sound files in the install dir */
     ota_read_state(); ota_vendor_scan();
 }
 /* the marker: boot_id + PID + release. clean=1: a deliberate exit (SWITCH TO ORIGINAL, reload, SIGTERM) — not a failed start */
@@ -2333,7 +2124,7 @@ static void boot_refresh(void){
     bs.lock=!bs.b_mnt?BL_NOMOUNT:(!bs.b_bin?BL_NOBIN:(!bs.b_ours?BL_VENDOR:BL_OK));
     bs.a_bin=access(rp(SLOT_A_EXE),X_OK)==0;
     ssize_t r=readlink(rp("/proc/self/exe"),bs.self_exe,sizeof bs.self_exe-1); bs.self_exe[r>0?r:0]=0;
-    bs.self_slot=(!strcmp(bs.self_exe,SLOT_B_EXE)||ota_rel_exe(bs.self_exe))?SLOT_B:(!strcmp(bs.self_exe,SLOT_A_EXE)?SLOT_A:SLOT_OTHER);   /* v6.21: a release started by the launcher is slot B */
+    bs.self_slot=(!strcmp(bs.self_exe,SLOT_B_EXE)||ota_rel_exe(bs.self_exe))?SLOT_B:(!strcmp(bs.self_exe,SLOT_A_EXE)?SLOT_A:SLOT_OTHER);   /* a release started by the launcher is slot B */
     proc_scan(); swlog_scan();
 }
 static void boot_log(const char*fmt,...){
@@ -2352,7 +2143,7 @@ static int boot_flag_set(int want_b){
     int before=bs.flag; const char*p=rp(BOOT_FLAG); struct stat st;
     if(want_b){ int fd=open(p,O_WRONLY|O_CREAT,0644); if(fd<0){ snprintf(boot_err,sizeof boot_err,"touch: %s",strerror(errno)); return 0; } fsync(fd); close(fd); }
     else if(unlink(p)!=0&&errno!=ENOENT){ snprintf(boot_err,sizeof boot_err,"rm: %s",strerror(errno)); return 0; }
-    fsync_dir(p); SYS_SYNC                                 /* BOOT.md §9.1: open(O_CREAT)/unlink + sync() (SIM: no global sync) */
+    fsync_dir(p); SYS_SYNC                                 /* docs/boot.md §9.1: persist the change (SIM: no global sync) */
     bs.flag=stat(p,&st)==0;
     if(bs.flag!=(want_b!=0)){ snprintf(boot_err,sizeof boot_err,"verification failed"); return 0; }
     if(before!=bs.flag) boot_log("BOOT-UI: flag %s %s (%d->%d): %s at next reboot",BOOT_FLAG,bs.flag?"created":"removed",before,bs.flag,bs.flag?"MERAKIPLUS (slot B)":"ORIGINAL (slot A)");
@@ -2366,7 +2157,7 @@ static int restart_pending(void){
     int fd=open(p,O_RDONLY); if(fd<0) return 0; int n=read(fd,b,sizeof b-1); close(fd); if(n<0)n=0; b[n]=0;
     if(bs.n_stock==0) return 0;
     char*q=strstr(b,"boot_id="),*m=strstr(b,"mono_s="); char was[64]="",cur[64];
-    if(!q||!m||sscanf(q+8,"%63s",was)!=1||!strcmp(was,"?")) return 1;       /* v6.1 flag without a stamp: assume it applies */
+    if(!q||!m||sscanf(q+8,"%63s",was)!=1||!strcmp(was,"?")) return 1;       /* a flag without a stamp: assume it applies */
     boot_id_read(cur,sizeof cur); if(!cur[0]) return 1;
     if(strcmp(cur,was)) return 0;                                           /* the machine has rebooted since the SAVE */
     int64_t t=atoll(m+7);
@@ -2375,7 +2166,7 @@ static int restart_pending(void){
 }
 
 /* ---- runtime switch: LD_LIBRARY_PATH for slot A ----
- * BOOT.md §9.2 specifies "/customer/libs:/config/wifi". demo.sh's A branch however sets
+ * Slot A's path is "/customer/libs:/config/wifi". demo.sh's A branch sets
  * "$LD_LIBRARY_PATH:/customer/libs:/config/wifi" — i.e. the boot environment's prefix is kept. We do
  * the same: inherit our own path, remove the slot components (B's and A's libs + /config/wifi)
  * and append A's. Without a prefix (e.g. when the switcher has started us) the result is EXACTLY
@@ -2392,8 +2183,8 @@ static void ld_path_for_a(const char*inh,char*out,size_t n){
     }
     snprintf(out+o,n-o,"/customer/libs:/config/wifi");
 }
-/* ---- runtime switch B->A: BOOT.md §9.2 steps 2 + 3 ----
- * Called AFTER merakiplus has closed UART/fb/touch (step 1, see do_switch). The child: own session
+/* ---- runtime switch B->A ----
+ * Called AFTER merakiplus has closed UART/fb/touch (see do_switch). The child: own session
  * (setsid), cwd /customer, slot A's LD_LIBRARY_PATH, stdio -> /dev/null and ALL other fds
  * closed (an inherited touch fd would keep EVIOCGRAB alive inside the stock UI), then
  * execl("/customer/demo_v9","./demo_v9") — argv0 contains "demo_v9", so the watchdog grep
@@ -2442,16 +2233,16 @@ static int switch_launch(char*err,size_t en){
  * ONE table = the single source of truth for label/field/word/limits. The controller has NO
  * range checks (PARITY §0.10) -> min/max/step are enforced here and in frame_policy().
  * All limits are reconciled against PARITY.md §2 / parity_spec.json (raw config units);
- * parity_check.py compares the table with the spec automatically (--dump-table).
+ * The spec itself is sim/fixtures/parity_spec.json.
  *   ptier = the spec's tier (1 core / 2 comfort / 3 system); tier = merakiplus page.
  *   SF_EST: min+step are proven, but max is an ESTIMATE (the stock picker's option count is
  *           not mapped, PARITY §6.6). The UI shows a visible hint, and a value that
  *           the stock UI itself has saved (<= hard) widens the interval.
  *   SF_LOCK: shown, but has no editor (reason in note).
  *   SF_SENSOR: read-only measured value from reg[def] — no config key, no write.
- *   SF_LOCAL (v6.3): merakiplus's OWN setting (UI language) — no config key, no MCU word,
+ *   SF_LOCAL: merakiplus's OWN setting (UI language) — no config key, no MCU word,
  *           not a spec parameter (left out of --dump-table); saved in its own file.
- *   SF_OWN (v6.16): merakiplus's OWN time settings (pre-heat schedule + auto off) — like SF_LOCAL, saved in
+ *   SF_OWN: merakiplus's OWN time settings (pre-heat schedule + auto off) — like SF_LOCAL, saved in
  *           /new_customer/merakiplus/schedule (sched_save); SF_HHMM: the value is minutes after midnight, shown as a clock time.
  * label/unit/note/hint and enum names are string ids (TX_*), never text — see STR_TABLE. */
 enum { K_NUM=0, K_ENUM };
@@ -2463,9 +2254,9 @@ enum { M_NONE=0, M_W4, M_W23, M_W11, M_W112, M_W113, M_W114, M_W25, M_W14, M_W17
 #define SF_EST    16
 #define SF_SENSOR 32
 #define SF_LOCAL  64
-#define SF_OWN    128 /* v6.16: own file (schedule) */
-#define SF_HHMM   256 /* v6.16: minutes after midnight, shown as hh:mm (12/24 h per timemode) */
-#define SF_SND    512 /* v6.18: own file (sound) */
+#define SF_OWN    128 /* own file (schedule) */
+#define SF_HHMM   256 /* minutes after midnight, shown as hh:mm (12/24 h per timemode) */
+#define SF_SND    512 /* own file (sound) */
 #define SF_NFC    1024 /* CoffeeSense NFC: own file (presets, header line nfc=) */
 typedef struct {
     const char *key; short label, unit;
@@ -2479,27 +2270,27 @@ static const short OPT_OFFON[]={TX_E_OFF,TX_E_ON};
 static const short OPT_GRINDM[]={TX_E_WEIGHT,TX_E_TIME};                /* 1=weight auto, 2=time [PARITY #12] */
 static const short OPT_HOTM[]={TX_E_AUTO,TX_E_MANUAL};                  /* 1=auto, 2=manual     [PARITY #13] */
 static const short OPT_GEAR[]={TX_E_GENTLE,TX_E_MILD,TX_E_MEDIUM,TX_E_STRONG};   /* Gentle/Mild/Medium/Strong = 1..4 [0xdd028] */
-/* v6.16: FIXED (inverted since v6.1). Stock update_time 0xD5944: r3 = model[0x59] ^ 1 (0xD5970); r3 == 0 (timemode 1) -> "%02d:%02d"
+/* Stock update_time 0xD5944: r3 = model[0x59] ^ 1 (0xD5970); r3 == 0 (timemode 1) -> "%02d:%02d"
  * (0x165D94), else (timemode 0) -> "%02d:%02d A.M./P.M." (0x165D84/0x165D74). model_data_init 0xCEF94: model[0x59] = timemode != 0;
  * the stock switch "24-Hour Format" (0x171F60) is ON when model[0x59] = 1 (onClick 0xFCD60 toggles it, setTimeMode 0xFCDEC). */
 static const short OPT_TIME[]={TX_E_12H,TX_E_24H};                      /* 0 = 12-hour (A.M./P.M.), 1 = 24-hour */
-static const short OPT_REPEAT[]={TX_E_ONCE,TX_E_DAILY,TX_E_WORKDAYS,TX_E_WEEKEND};   /* v6.16: stock repeat Never / Everyday / Workday / Weekend */
-static const short OPT_AUTOOFF[]={TX_E_OFF,TX_E_MIN15,TX_E_MIN20,TX_E_MIN30,TX_E_MIN60};   /* v6.16: stock "%dmin" table 0x1A02D0 = 15/20/30/60 */
+static const short OPT_REPEAT[]={TX_E_ONCE,TX_E_DAILY,TX_E_WORKDAYS,TX_E_WEEKEND};   /* stock repeat Never / Everyday / Workday / Weekend */
+static const short OPT_AUTOOFF[]={TX_E_OFF,TX_E_MIN15,TX_E_MIN20,TX_E_MIN30,TX_E_MIN60};   /* stock "%dmin" table 0x1A02D0 = 15/20/30/60 */
 static const short OPT_TUNIT[]={TX_U_F,TX_U_C};                         /* 0=°F, 1=°C           [PARITY #17] */
 static const short OPT_LANG[]={TX_LG_EN,TX_LG_DE,TX_LG_FR,TX_LG_IT,TX_LG_ES,TX_LG_PL,TX_LG_AR,TX_LG_ZHS,TX_LG_ZHT,TX_LG_KO,TX_LG_JA};   /* stock: index 0..10 [strings @0x166d84] */
 static const short OPT_UILANG[]={TX_UL_EN,TX_UL_DA};
-static const short OPT_SOUND[]={TX_E_OFF,TX_E_ON,TX_E_SND_STOCK};                  /* v6.18: 0 off, 1 Meraki+ tones, 2 the stock UI's own mp3 files (if present) */
+static const short OPT_SOUND[]={TX_E_OFF,TX_E_ON,TX_E_SND_STOCK};                  /* 0 off, 1 Meraki+ tones, 2 the stock UI's own mp3 files (if present) */
 static const short OPT_SNDRDY[]={TX_E_OFF,TX_E_RDY_BREW,TX_E_RDY_STEAM,TX_E_RDY_BOTH};
-static const short OPT_NFC[]={TX_E_OFF,TX_E_NFC_TAP,TX_E_NFC_ASK};                   /* CoffeeSense NFC: 0 off (no helper), 1 apply on tap (stock parity), 2 ask first */   /* v6.18: bit 0 = brew (extract) boiler, bit 1 = steam boiler */                    /* v6.3: = LANG_EN, LANG_DA */
+static const short OPT_NFC[]={TX_E_OFF,TX_E_NFC_TAP,TX_E_NFC_ASK};                   /* CoffeeSense NFC: 0 off (no helper), 1 apply on tap (stock parity), 2 ask first */   /* bit 0 = brew (extract) boiler, bit 1 = steam boiler */
 _Static_assert(TX_UL_DA==TX_UL_EN+LANG_DA,"TX_UL_* must follow LANG_*");
 enum { S_GRINDW=0, S_GRINDMODE, S_BREWW, S_BREWT, S_PISW, S_PITIME, S_PIPRESS, S_BREAK, S_HEADT,
        S_STEAMT, S_STEAMG, S_HOTW, S_HOTMODE, S_HOTT,
        S_UILANG, S_BL, S_VOL, S_TUNIT, S_LANG, S_HOTSC, S_DST, S_CLEARTIP, S_TIMEMODE, S_AUTOTIME, S_TZ,
-       S_PREHEAT, S_PHAT, S_PHREP, S_AUTOOFF, S_SOUND, S_SNDRDY, S_NFC, S_CLEANREM, NSET };   /* v6.16: + the time rows (merakiplus's own file); v6.18: + sound (own file) */
+       S_PREHEAT, S_PHAT, S_PHREP, S_AUTOOFF, S_SOUND, S_SNDRDY, S_NFC, S_CLEANREM, NSET };   /* the time rows and sound live in merakiplus's own files */
 static Setting SET[NSET]={
  /*              key                   label            unit    page,spec-tier  min   max step dec kind   opts        mcu    flags                    def hard  note, hint */
- /* v6.17: page = the list page the row belongs to (0 GRIND, 1 BREW, 2 WATER, 3 STEAM, 4 SYSTEM); the row ORDER on a page and the
-  * SYSTEM sections are in FEAT_ROWS / SEC_ROWS (the row model). Before v6.17: 0 BREW, 1 STEAM · WATER, 2 SYSTEM (the spec's tiers). */
+ /* page = the list page the row belongs to (0 GRIND, 1 BREW, 2 WATER, 3 STEAM, 4 SYSTEM); the row ORDER on a page and the
+  * SYSTEM sections are in FEAT_ROWS / SEC_ROWS (the row model). */
  /* ---- GRIND + BREW (spec tier 1) ---- */
  [S_GRINDW]   ={"autoGrindWeight",    TX_SL_GRINDW,    TX_U_G,   0,1,   10, 309,  1, 1,K_NUM, 0,         M_W4,  0,                      180, 309,TX_SN_GRINDW,0},
  [S_GRINDMODE]={"grindMode",          TX_SL_GRINDMODE, TX_NONE,  0,1,    1,   2,  1, 0,K_ENUM,OPT_GRINDM,M_W2,  0,                        1,   2,TX_SN_GRINDMODE,0},
@@ -2516,7 +2307,7 @@ static Setting SET[NSET]={
  [S_HOTW]     ={"autoHotWaterTarget", TX_SL_HOTW,      TX_U_G,   2,1,  300,5000,100,-1,K_NUM, 0,         M_W17, 0,                     3600,5000,TX_SN_HOTW,0},
  [S_HOTMODE]  ={"hotWaterMode",       TX_SL_HOTMODE,   TX_NONE,  2,1,    1,   2,  1, 0,K_ENUM,OPT_HOTM,  M_NONE,0,                        1,   2,TX_SN_HOTMODE,0},
  [S_HOTT]     ={0,                    TX_SL_HOTT,      TX_U_C,   2,1,  200,1200,  1, 1,K_NUM, 0,         M_NONE,SF_SENSOR|SF_LOCK|SF_TEMP10,40,  0,TX_SN_HOTT,0},
- /* ---- SYSTEM: first merakiplus's own UI language (v6.3; not a spec parameter), then
+ /* ---- SYSTEM: first merakiplus's own UI language (not a spec parameter), then
   *      spec tier 2 and tier 3 — all config only, no MCU write ---- */
  [S_UILANG]   ={0,                    TX_SL_UILANG,    TX_NONE,  4,0,    0,   1,  1, 0,K_ENUM,OPT_UILANG,M_NONE,SF_LOCAL,                 0,   1,TX_SN_UILANG,0},
  [S_BL]       ={"backlight",          TX_SL_BL,        TX_NONE,  4,2,    1,  10,  1, 0,K_NUM, 0,         M_NONE,SF_BL,                    8,  10,TX_SN_BL,0},
@@ -2529,12 +2320,12 @@ static Setting SET[NSET]={
  [S_TIMEMODE] ={"timemode",           TX_SL_TIMEMODE,  TX_NONE,  4,3,    0,   1,  1, 0,K_ENUM,OPT_TIME,  M_NONE,0,                        1,   1,TX_SN_TIMEFMT,0},
  [S_AUTOTIME] ={"Automatically",      TX_SL_AUTOTIME,  TX_NONE,  4,3,    0,   1,  1, 0,K_ENUM,OPT_OFFON, M_NONE,0,                        1,   1,TX_SN_AUTOTIME,0},
  [S_TZ]       ={"timeZone",           TX_SL_TZ,        TX_NONE,  4,3,    0,   0,  1, 0,K_NUM, 0,         M_NONE,SF_LOCK,                 44,   0,TX_SN_TZ,0},
- /* ---- v6.16: pre-heat schedule + auto off — merakiplus's OWN file (/new_customer/merakiplus/schedule), not config.json, no MCU word ---- */
+ /* ---- pre-heat schedule + auto off — merakiplus's OWN file (/new_customer/merakiplus/schedule), not config.json, no MCU word ---- */
  [S_PREHEAT]  ={0,                    TX_SL_PREHEAT,   TX_NONE,  4,0,    0,   1,  1, 0,K_ENUM,OPT_OFFON, M_NONE,SF_OWN,                   0,   1,TX_SN_PREHEAT,0},
  [S_PHAT]     ={0,                    TX_SL_PHAT,      TX_NONE,  4,0,    0,1435,  5, 0,K_NUM, 0,         M_NONE,SF_OWN|SF_HHMM,         390,1435,TX_SN_PHAT,0},
  [S_PHREP]    ={0,                    TX_SL_PHREP,     TX_NONE,  4,0,    0,   3,  1, 0,K_ENUM,OPT_REPEAT,M_NONE,SF_OWN,                   1,   3,TX_SN_PHREP,0},
- [S_AUTOOFF]  ={0,                    TX_SL_AUTOOFF,   TX_NONE,  4,0,    0,   4,  1, 0,K_ENUM,OPT_AUTOOFF,M_NONE,SF_OWN,                  3,   4,TX_SN_AUTOOFF,0},   /* v6.23: def 3 = 30 min (AO_DEF) */
- /* ---- v6.18: sound — merakiplus's OWN file (/new_customer/merakiplus/sound), not config.json, no MCU word. The volume is the stock
+ [S_AUTOOFF]  ={0,                    TX_SL_AUTOOFF,   TX_NONE,  4,0,    0,   4,  1, 0,K_ENUM,OPT_AUTOOFF,M_NONE,SF_OWN,                  3,   4,TX_SN_AUTOOFF,0},   /* def 3 = 30 min (AO_DEF) */
+ /* ---- sound — merakiplus's OWN file (/new_customer/merakiplus/sound), not config.json, no MCU word. The volume is the stock
   *      config "volume" (S_VOL, shared with the stock UI, which caps it at 70 like merakiplus) ---- */
  [S_SOUND]    ={0,                    TX_SL_SOUND,     TX_NONE,  4,0,    0,   2,  1, 0,K_ENUM,OPT_SOUND, M_NONE,SF_SND,                   1,   2,TX_SN_SOUND,0},
  [S_SNDRDY]   ={0,                    TX_SL_SNDRDY,    TX_NONE,  4,0,    0,   3,  1, 0,K_ENUM,OPT_SNDRDY,M_NONE,SF_SND,                   3,   3,TX_SN_SNDRDY,0},
@@ -2543,9 +2334,9 @@ static Setting SET[NSET]={
  /* ---- issue #25: the cleaning reminder — merakiplus's OWN file (/new_customer/merakiplus/clean, clr_save), a SCHEDULE row (SF_OWN) ---- */
  [S_CLEANREM] ={0,                    TX_SL_CLEANREM,  TX_NONE,  4,0,    0,   1,  1, 0,K_ENUM,OPT_OFFON, M_NONE,SF_OWN,                   1,   1,TX_SN_CLEANREM,0},
 };
-static const short TIER_NAME[5]={TX_A_GRIND,TX_A_BREW,TX_A_WATER,TX_A_STEAM,TX_PG_SYSTEM};   /* v6.17: the list pages' titles (page = SET[].tier) */
+static const short TIER_NAME[5]={TX_A_GRIND,TX_A_BREW,TX_A_WATER,TX_A_STEAM,TX_PG_SYSTEM};   /* the list pages' titles (page = SET[].tier) */
 static int sv(int i){ return SET[i].val; }
-/* v6.10: pressure estimate (the constants and caveats are at P_ANCHOR_RAW at the top). The anchor pressure is config preInfusionPressure,
+/* Pressure estimate (the constants and caveats are at P_ANCHOR_RAW at the top). The anchor pressure is config preInfusionPressure,
  * so a changed config changes the scale; outside 1..15 bar (or no config: default 4) P_ANCHOR_BAR_DEF is used. */
 static int p_anchor_bar(void){ int v=sv(S_PIPRESS); return (v>=1&&v<=15)?v:P_ANCHOR_BAR_DEF; }
 static float p_k(void){ return (float)p_anchor_bar()/(float)P_ANCHOR_RAW; }
@@ -2556,7 +2347,7 @@ static int set_valid(const Setting*s,int v){ return v>=s->lo && v<=s->hi; }
 /* loaded value outside the spec interval (only possible if config was changed behind the stock UI's back) */
 static int set_oor(const Setting*s){ return s->loaded && !(s->flags&SF_SENSOR) && !set_valid(s,s->val); }
 
-/* ================= v6.16: TIME & SCHEDULING (docs/time-scheduling.md + UI_v6.md "CHANGES-v6.16") =================
+/* ================= TIME & SCHEDULING (docs/time-scheduling.md) =================
  * Reversed from the stock UI demo_v9 (symbols kept) and the MCU firmware:
  *  - TIME SOURCE: the SoC system clock, kept in UTC. Stock sets it only via an HTTP query (time_sync_thread 0x13FDEC, gated by
  *    config "Automatically") -> biz_set_system_time 0x1359B0 = `date -s <UTC>` + `hwclock -w`; no NTP, nothing from the MCU.
@@ -2586,7 +2377,7 @@ static int set_oor(const Setting*s){ return s->loaded && !(s->flags&SF_SENSOR) &
  *    the sleep task 0x2F52 compares RTC day/hour/minute with the alarm once per second and, if day+hour+minute != 0 and they match,
  *    resets the CPU (0x326) = wake: word 0 starts as 1 (heating), and on this hardware the display gets power again = cold boot.
  * merakiplus: the clock on HOME + DIAGNOSE (SoC UTC + zone + DST, 12/24 h per timemode), a pre-heat schedule (one entry: on/off, time,
- * once / every day / Mon-Fri / Sat-Sun) and auto off (off / 15 / 20 / 30 / 60 min; v6.23: 30 min when unset, like stock) in merakiplus's own file; the alarm goes out with
+ * once / every day / Mon-Fri / Sat-Sun) and auto off (off / 15 / 20 / 30 / 60 min; 30 min when unset, like stock) in merakiplus's own file; the alarm goes out with
  * the power-off frame exactly as stock (pw_off_begin), and — a documented addition — is PRE-ARMED with the same frame while the
  * machine is on, so a power-off merakiplus does not see (the button's kernel cut, §19) still wakes it. Never while off/turning off. */
 enum { DR_NONE=0, DR_US, DR_EU, DR_LEV, DR_AU, DR_NZ };
@@ -2775,14 +2566,14 @@ static const short WD_TX[7]={TX_WD_SUN,TX_WD_MON,TX_WD_TUE,TX_WD_WED,TX_WD_THU,T
 /* ---- the schedule file: merakiplus's OWN settings (not config.json, not the stock UI's /customer/config.bin) ----
  * Text, one "key=value" per line: preheat=0|1, at=HH:MM, repeat=once|daily|mon-fri|sat-sun, autooff=0|15|20|30|60,
  * once_at=<UTC seconds of the one-shot occurrence, 0 = none>. Unknown lines are ignored, a bad value -> its default.
- * v6.23: the auto off default is 30 min (AO_DEF, stock's fixed value). "Unset" = no file, no autooff line or a bad value -> 30;
+ * The auto off default is 30 min (AO_DEF, stock's fixed value). "Unset" = no file, no autooff line or a bad value -> 30;
  * an explicit autooff=0 is the user's choice and stays OFF. sched_save always writes the key, so a saved value never changes.
  * Written atomically like the language file (tmp + fsync + re-read/compare + rename + fsync of the directory). */
 static char sched_path[256]="/new_customer/merakiplus/schedule";
 static const char*const REP_KEY[4]={"once","daily","mon-fri","sat-sun"};
 static const unsigned char REP_MASK[4]={0x00,0x7F,0x3E,0x41};   /* bit k = weekday k (0 = Sunday), stock's Sun..Sat flags; 0 = one-shot */
 static const int AO_MIN[5]={0,15,20,30,60};
-#define AO_DEF 3   /* v6.23: index of 30 min — the default when the file has no (valid) autooff value, like stock's fixed 30 min */
+#define AO_DEF 3   /* index of 30 min — the default when the file has no (valid) autooff value, like stock's fixed 30 min */
 enum { SCS_DEFAULT=0, SCS_FILE, SCS_SESSION };
 static struct { int on,hm,rep,ao,src; int64_t once_at; } sch={0,390,1,AO_DEF,SCS_DEFAULT,0};
 /* ---- issue #25: the cleaning record — merakiplus's OWN file (not config.json, no MCU word; the stock UI keeps no such record) ----
@@ -2832,7 +2623,7 @@ static void sched_load(void){
         if(!strcmp(l,"preheat")) sch.on=atoi(e)==1;
         else if(!strcmp(l,"at")){ int h,m; if(sscanf(e,"%d:%d",&h,&m)==2&&h>=0&&h<24&&m>=0&&m<60&&m%5==0) sch.hm=h*60+m; }
         else if(!strcmp(l,"repeat")){ for(int k=0;k<4;k++) if(!strcmp(e,REP_KEY[k])) sch.rep=k; }
-        else if(!strcmp(l,"autooff")){ char*z; long v=strtol(e,&z,10); if(z!=e&&!*z) for(int k=0;k<5;k++) if(v==AO_MIN[k]) sch.ao=k; }   /* v6.23: strict — "", "x" are NOT an explicit 0 */
+        else if(!strcmp(l,"autooff")){ char*z; long v=strtol(e,&z,10); if(z!=e&&!*z) for(int k=0;k<5;k++) if(v==AO_MIN[k]) sch.ao=k; }   /* strict: "", "x" are NOT an explicit 0 */
         else if(!strcmp(l,"once_at")) sch.once_at=strtoll(e,NULL,10);
     }
     if(sch.once_at<0) sch.once_at=0;
@@ -2846,7 +2637,7 @@ static int sched_save(void){
     if(cn!=n||memcmp(chk,d,n)||rename(tmp,sched_path)!=0){ unlink(tmp); sch.src=SCS_SESSION; return 0; }
     fsync_dir(sched_path); sch.src=SCS_FILE; return 1;
 }
-/* ---- v6.18: the sound file — merakiplus's OWN setting (docs/audio.md) ----
+/* ---- the sound file — merakiplus's OWN setting (docs/audio.md) ----
  * Text, one "key=value" per line: sound=off|on|stock, ready=off|brew|steam|both. Missing file / unknown value -> the default
  * (sound=on, ready=both). Written atomically like the schedule (tmp + fsync + re-read/compare + rename + fsync of the directory). */
 static char snd_path[256]="/new_customer/merakiplus/sound";
@@ -2901,8 +2692,8 @@ static int js_str(const JKV*kv,int n,const char*key,char*out,size_t on){
 }
 
 /* ================= CoffeeSense NFC: the tag recipe layer + the NFC TAGS mode (docs/nfc-plan.md §5.5, presets-spec.md §4.6/§5) =================
- * Both live in merakiplus's OWN file /new_customer/merakiplus/presets (the format presets-spec.md §5 defines). Until the preset engine
- * (phase 1a) lands, only the header line `nfc=` and the `[tag]` block are read and written; other lines are not kept.
+ * Both live in merakiplus's OWN file /new_customer/merakiplus/presets (the format presets-spec.md §5 defines). Only the header
+ * line `nfc=` and the `[tag]` block are read and written; other lines are not kept.
  * A tapped CoffeeSense tag NEVER writes config.json. Its dose / brew temperature / yield become an in-RAM overlay on SET[].val that
  * settings_load() re-applies after every config read (tag_overlay), so the rows, HOME, the boot push, the re-push and the activity start
  * frames (grind = word 4, brew = word 11 + the word-23 sync) all use the tag's values, while config.json keeps the stock values (`base`).
@@ -3080,9 +2871,9 @@ static void settings_load(void){
         Setting*s=&SET[i]; int v;
         s->lo=s->min; s->hi=s->max;
         if(s->flags&SF_SENSOR){ s->val=0; s->loaded=0; continue; }
-        if(s->flags&SF_LOCAL){ s->val=ui_lang; s->loaded=1; continue; }      /* v6.3: the UI language comes from the lang file, not config.json */
-        if(s->flags&SF_OWN){ s->val=sched_val(i); s->loaded=1; continue; }   /* v6.16: the schedule file (sched_load) */
-        if(s->flags&SF_SND){ s->val=i==S_SOUND?sndc.mode:sndc.ready; s->loaded=1; continue; }   /* v6.18: the sound file (snd_cfg_load) */
+        if(s->flags&SF_LOCAL){ s->val=ui_lang; s->loaded=1; continue; }      /* the UI language comes from the lang file, not config.json */
+        if(s->flags&SF_OWN){ s->val=sched_val(i); s->loaded=1; continue; }   /* the schedule file (sched_load) */
+        if(s->flags&SF_SND){ s->val=i==S_SOUND?sndc.mode:sndc.ready; s->loaded=1; continue; }   /* the sound file (snd_cfg_load) */
         if(s->flags&SF_NFC){ s->val=nfcc.mode; s->loaded=1; continue; }                         /* CoffeeSense NFC: the presets file (pre_load) */
         if(cfg_get_int(s->key,&v)){ s->val=v; s->loaded=1; }
         else { s->val=s->def; s->loaded=0; }
@@ -3100,7 +2891,7 @@ static void settings_load(void){
 static uint16_t pack112(int sw,int press){ return (uint16_t)((sw?0x0100:0)|(press&0xFF)); }
 static uint16_t pack113(int t,int brk){ return (uint16_t)(((t&0xFF)<<8)|(brk&0xFF)); }
 
-/* ================= v6.22: WATER DOSING GATE (docs/water-dosing-compat.md §5 + decisions §10) =================
+/* ================= WATER DOSING GATE (docs/water-dosing-compat.md §5 + decisions §10) =================
  * "Dosing" = hot water in AUTO, stopped BY THE CONTROLLER when the brew scale passes word 17 (controller fw 0x1C64..0x1C84). Only
  * controllers > 5.1.2 have it (release note 5.1.4 "Added hot water weighing"). The controller reports its firmware string read-only in
  * words 80..87 (ASCII, lo byte first: "V5.1.4") and a copy in words 88..95 — both are in the sub56 len56 poll merakiplus already sends.
@@ -3153,10 +2944,10 @@ static struct { int fault, due, man; long n_fault, n_stop; } wd;   /* fault: las
 static int word_in(int si,int v){ return set_valid(&SET[si],v); }
 static int word_ok(int idx,uint16_t v){
     switch(idx){
-    case 0:   return v<=1;                               /* power: 1 = PowerOn; 0 = PowerOff only w. I_POWEROFF (frame_policy) — v6.14 */
+    case 0:   return v<=1;                               /* power: 1 = PowerOn; 0 = PowerOff only w. I_POWEROFF (frame_policy) */
     case 1:   return v==0;                               /* 0=awake; 1 (sleep/drain) is never sent */
     case 2:   return word_in(S_GRINDMODE,v);
-    case 3: case 6: case 9: case 16: case 19: case 20: case 22: case 24: return v<=1;   /* start words (intent checked in frame_policy); v6.22: + 19; back-flush: + 20 */
+    case 3: case 6: case 9: case 16: case 19: case 20: case 22: case 24: return v<=1;   /* start words (intent checked in frame_policy); 19 = manual water, 20 = back-flush */
     case 4:   return word_in(S_GRINDW,v);
     case 5: case 13: case 15: return v==60;              /* hardcoded recipe words [fuart_thread 0x146810] */
     case 11:  return word_in(S_BREWT,v);
@@ -3174,11 +2965,11 @@ static int frame_policy(uint8_t sub,const uint16_t*w,int len,uint32_t intent){
     if(intent&(TRIG_NEVER|~(TRIG_START|I_POWEROFF))) return WJ_TRIG;
     for(int k=0;k<len;k++){
         int idx=sub+k; uint16_t v=w[k];
-        if(idx==0&&v==0&&!(intent&I_POWEROFF)) return WJ_TRIG;                    /* v6.14: PowerOff only w. explicit intent */
+        if(idx==0&&v==0&&!(intent&I_POWEROFF)) return WJ_TRIG;                    /* PowerOff only with explicit intent */
         if(idx<32&&v!=0){
             if(TRIG_NEVER&WBIT(idx)) return WJ_TRIG;                              /* calibration/reboot: never */
             if((TRIG_START&WBIT(idx))&&!(intent&WBIT(idx))) return WJ_TRIG;       /* start word without intent */
-            if(idx==16&&!wd_dosing()) return WJ_TRIG;                             /* v6.22: AUTO hot water only on a dosing controller */
+            if(idx==16&&!wd_dosing()) return WJ_TRIG;                             /* AUTO hot water only on a dosing controller */
         }
         if(!word_ok(idx,v)) return WJ_RANGE;
     }
@@ -3212,11 +3003,11 @@ static int setting_mcu_push(int i,int v){
 }
 
 /* ================= activity recipes (PARITY §3.1-3.4; observed frames, byte-for-byte) =================
- * GRIND  [L BREW.md W1]     cmd6 sub3 len4  : 1, dose, 60, 1
- * BREW   [L BREW.md W3]     cmd6 sub5 len18 : 60,0,0,0,1,0,temp,0,60,gear,60,0,water,0,0,0,0,1
- * WATER  [L HOTWATER.md W1] cmd6 sub9 len11 : 1,0,temp,0,60,gear,60,1,water,0,0   (AUTO; only on a dosing controller, v6.22)
- * WATER  MANUAL (v6.22)     cmd6 sub19 len1 : 1   (stock legacy page set_manual_hot_water_switch 0x105118 usart_send(6,19,1))
- * STEAM  [S SESSION.md §10] cmd6 sub24 len8 : 1,target,0,0,0,0,0,0   (stop: word24=0)
+ * GRIND  cmd6 sub3 len4  : 1, dose, 60, 1
+ * BREW   cmd6 sub5 len18 : 60,0,0,0,1,0,temp,0,60,gear,60,0,water,0,0,0,0,1
+ * WATER  cmd6 sub9 len11 : 1,0,temp,0,60,gear,60,1,water,0,0   (AUTO; only on a dosing controller)
+ * WATER  MANUAL cmd6 sub19 len1 : 1   (stock legacy page set_manual_hot_water_switch 0x105118 usart_send(6,19,1))
+ * STEAM  cmd6 sub24 len8 : 1,target,0,0,0,0,0,0   (stop: word24=0)
  * Only the config-derived fields are substituted; all other words are as in the atlas. Each
  * start frame states explicitly which start words it may set (I_*); words 26/27/30 in the
  * steam block are constant 0 and cannot become anything else (frame_policy). */
@@ -3238,7 +3029,7 @@ static int act_push(int kind){
         return 1;
     }
     case ACT_WATER: {
-        if(water_manual()){ uint16_t m[1]={1}; return wq_push_t(19,m,1,I_WATERMAN); }   /* v6.22: manual — runs until word 19 = 0 (no timeout, like stock) */
+        if(water_manual()){ uint16_t m[1]={1}; return wq_push_t(19,m,1,I_WATERMAN); }   /* manual: runs until word 19 = 0 (no timeout, like stock) */
         uint16_t h[11]={1,0,(uint16_t)sv(S_BREWT),0,60,(uint16_t)sv(S_STEAMG),60,1,(uint16_t)sv(S_HOTW),0,0}; return wq_push_t(9,h,11,I_WATER); }
     case ACT_STEAM: { uint16_t s[8]={1,(uint16_t)sv(S_STEAMT),0,0,0,0,0,0}; return wq_push_t(24,s,8,I_STEAM); }
     }
@@ -3249,8 +3040,8 @@ static int act_push_steam_stop(void){
     uint16_t s[8]={0,(uint16_t)clampi(sv(S_STEAMT),SET[S_STEAMT].lo,SET[S_STEAMT].hi),0,0,0,0,0,0};
     return wq_push(24,s,8);
 }
-/* ================= v6.13: manual STOP for grind / brew / water (UI_v6.md §18 + CHANGES-v6.13) =================
- * User-reported bug in v6.12: hot water could not be stopped from the screen — only steam had a STOP button. The stop words are reversed from
+/* ================= manual STOP for grind / brew / water (docs/ui-guide.md §18) =================
+ * The stop words are reversed from
  * the MCU firmware (MEM03_V514_260923.bin) and cross-checked against the stock UI's own stop calls (demo_v9, symbols preserved):
  *   GRIND cmd6 sub6  len1: word 6  = 0   aa 55 06 06 01 00 00 c4 47
  *         MCU grind-ctl 0x19C6: the grinder runs while word 6 != 0 (0x1AA2: work_sta |= 0x40, else &= ~0x40). The MCU's own
@@ -3264,9 +3055,9 @@ static int act_push_steam_stop(void){
  *   WATER cmd6 sub16 len1: word 16 = 0   aa 55 06 10 01 00 00 c0 0f   (+ sub19 len1 word 19 = 0 — only if word 19 != 0)
  *         MCU hotwater-ctl 0x1B8C: active = (word 19 | word 16) != 0, recomputed every cycle (0x1C44..0x1C4E). The MCU's weight stop
  *         itself writes word 16 = 0 (0x1C80). Stock: hotWaterStartStop 0x11468C usart_send(6,16,1) (auto mode, = merakiplus's
- *         start) and 0x114720 usart_send(6,19,1) (manual mode; since v6.22 merakiplus starts it too — and on a controller that
+ *         start) and 0x114720 usart_send(6,19,1) (manual mode; merakiplus starts it too — and on a controller that
  *         is not known to be > 5.1.2 the stop is word 19 = 0 ONLY, the legacy page's frame).
- *   STEAM cmd6 sub24 len8: word 24 = 0   (unchanged from v6)
+ *   STEAM cmd6 sub24 len8: word 24 = 0
  * A stop frame contains only zeros: frame_policy does not reject it (start words <= 1, others == 0), and it can never start
  * anything. Same write queue as everything else: CRC + ACK wait + one retransmit. AUTO-STOP is unchanged: merakiplus sends nothing when the MCU
  * stops by itself. Confirmation (stop_step): the activity's work_sta bits are cleared — grind bit 6; brew bits 1+2 (bits 2 + 12 are cleared
@@ -3277,7 +3068,7 @@ static int act_push_stop(int kind){
     case ACT_GRIND: return wq_push(6,&z,1);
     case ACT_BREW:  return wq_push(22,&z,1);
     case ACT_WATER:
-        /* v6.22: a controller that is not known to be > 5.1.2 gets only the legacy page's stop (word 19 = 0) — the stock UI never sends it
+        /* a controller that is not known to be > 5.1.2 gets only the legacy page's stop (word 19 = 0) — the stock UI never sends it
          * word 16 (what word 16 does on <= 5.1.2 firmware is unknown, docs/water-dosing-compat.md §1.4) */
         if(!wd_ver_dosing()) return wq_push(19,&z,1);
         if(!wq_push(16,&z,1)) return 0;
@@ -3290,7 +3081,7 @@ static int act_push_stop(int kind){
 #define STOP_CONFIRM_MS 5000   /* how long to wait for the bits to clear (measured: ACK ~20-280 ms + MCU cycle 10 ms + poll <= 0.5 s) */
 static struct { int kind, active; ms_t t_req; long seq, n_req, n_ok, n_fail; } stp={ACT_NONE,0,0,0,0,0,0};
 
-/* ================= phases (work_sta word 33; SESSION.md §6) ================= */
+/* ================= phases (work_sta word 33) ================= */
 enum { PH_OFFLINE=0, PH_SLEEP, PH_BEAN, PH_ERROR, PH_HEAT, PH_READY, PH_GRIND, PH_PRE, PH_EXT, PH_WATER, PH_STEAM, PH_DONE, NPHASE };
 _Static_assert(TX_PH_DONE-TX_PH_OFFLINE==NPHASE-1,"TX_PH_* must follow PH_*");
 static const char* ph_name(int p){ return TR(TX_PH_OFFLINE+((p>=0&&p<NPHASE)?p:PH_OFFLINE)); }
@@ -3322,14 +3113,14 @@ static int phase_raw(ms_t now){
     if((ws&0x000A)==0x000A) return PH_WATER;                 /* bits 1+3 */
     if(reg[34]||reg[35]||reg[36]) return PH_ERROR;
     if(reg_seen[1]&&reg[1]==1) return PH_SLEEP;
-    if(reg_seen[0]&&reg[0]==0) return PH_SLEEP;               /* v6.25: power off = the MCU going to sleep (word 0 = 0) */
-    if(reg_seen[33]&&!(ws&0x0100)) return PH_BEAN;            /* v6.25: bean container removed (stock lackBeenTank.png), NOT sleep */
+    if(reg_seen[0]&&reg[0]==0) return PH_SLEEP;               /* power off = the MCU going to sleep (word 0 = 0) */
+    if(reg_seen[33]&&!(ws&0x0100)) return PH_BEAN;            /* bean container removed (stock lackBeenTank.png), NOT sleep */
     if(reg_seen[40]&&reg_seen[11]&&(int)reg[40] < (int)reg[11]-20) return PH_HEAT;
     return PH_READY;
 }
 static int phase_active(int p){ return p>=PH_GRIND&&p<=PH_STEAM; }
 static int busy_raw(ms_t now){ return phase_active(phase_raw(now))||clean_busy(now); }   /* an activity — or the cleaning program */
-/* ---- v6.6: phase semantics per STEAMLIVE.md (proven live) ----
+/* ---- phase semantics for steam (proven live) ----
  * (1) TWO STEAM PATHS, both = work_sta bits 5+14 (0x4020):
  *     AUTO (latched)  word 24 != 0 — UI start (cmd6 sub24 len8, word24=1). The MCU stops BY ITSELF when the milk
  *                     (word 48) reaches the target (word 25), clears bits 5+14 and resets word 24. No stop write.
@@ -3345,7 +3136,7 @@ static int busy_raw(ms_t now){ return phase_active(phase_raw(now))||clean_busy(n
  *     weight, time) + a steam marker, and the milk temperature is in the stat row.
  * phase_raw() is UNCHANGED (the state contract: steam first). phase_main() is what HOME shows as the
  * main activity: grind/brew/water take precedence over steam. The guards still use phase_raw(): any
- * activity — including a wand flush — blocks start, SAVE, SWITCH NOW and boot push (v6.20: except a latched steam start on top
+ * activity — including a wand flush — blocks start, SAVE, SWITCH NOW and boot push (except a latched steam start on top
  * of a brew, steam_brew_ok()). */
 enum { SK_NONE=0, SK_UNKNOWN, SK_AUTO, SK_WAND };
 static struct { int kind, last_kind, wand; ms_t t0; } stm;   /* kind: ongoing steam; last_kind: the most recently finished; wand: the switch was seen */
@@ -3369,7 +3160,7 @@ static int phase_main(ms_t now){
     return phase_raw(now);
 }
 static const char* steam_label(int k){ return TR(k==SK_AUTO?TX_PH_STEAM_AUTO:(k==SK_WAND?TX_PH_STEAM_WAND:TX_PH_STEAM)); }
-/* v6.13: which STOP buttons HOME shows. The main activity (phase_main: grind / brew / water) ALWAYS has a STOP button as long
+/* Which STOP buttons HOME shows. The main activity (phase_main: grind / brew / water) ALWAYS has a STOP button as long
  * as its bits are set; latched steam has its own as before. Concurrent main activity + latched steam = two buttons side by side (left =
  * the main activity, right = steam). Wand/flush still has none (a STOP write would do nothing). Returns: number of buttons (0..2). */
 static int stop_main_kind(ms_t now){
@@ -3381,7 +3172,7 @@ static int stop_btns(ms_t now,int k[2]){
     if(steam_stop_visible()) k[n++]=ACT_STEAM;
     return n;
 }
-/* v6.20: HOLD · STEAM — during a brew with no steam at all, the right-hand slot next to STOP BREW starts a latched steam session
+/* HOLD · STEAM — during a brew with no steam at all, the right-hand slot next to STOP BREW starts a latched steam session
  * (hold HOLD_MS, same act_request() as everywhere). Once steam latches the slot is STOP STEAM (stop_btns). Shown even when the guard
  * says no (dimmed; a tap says why), so the layout does not jump. */
 static int steam_hold_shown(ms_t now){ return link_up(now)&&stop_main_kind(now)==ACT_BREW&&!steam_bits(); }
@@ -3391,16 +3182,16 @@ static int stop_running(int kind){
     switch(kind){ case ACT_GRIND: return (ws&0x0040)!=0; case ACT_BREW: return (ws&0x0006)==0x0006&&!clean_mask(); case ACT_WATER: return (ws&0x000A)==0x000A; case ACT_STEAM: return steam_bits(); }
     return 0;
 }
-/* v6.24 (issue #1): water-supply bits, Gen 1 evidence (controller 5.1.4 + stock UI). The controller's tank check (MCU 0xB268, every
+/* Water-supply bits (issue #1), Gen 1 evidence (controller 5.1.4 + stock UI). The controller's tank check (MCU 0xB268, every
  * 10th status tick) adds two debounced tank-switch inputs: sum 0 -> word 36 |= 0x8000, &= ~0x0001 and word 35 &= ~0x8000;
  * sum 1 -> both word-36 bits cleared; sum 2 -> word 36 |= 0x0001, &= ~0x8000. MCU 0xB218: while the pump runs (work_sta & 0x12,
  * not bit 2) and the flow counter stands still for > 60 checks -> word 35 |= 0x8000, latched until the sum-0 state clears it.
  * The stock UI (dealLackWaterAndBar 0x10F6EC) shows these as warning icons, not as fault pop-ups: word 36 & 0x0001 ->
  * imgs/home/lack_water.png + "Water tank is low, please refill water" (string 39); word 36 & 0x8000 ->
  * one_mode_icon/lackWaterTank.png; word 35 & 0x8000 -> one_mode_icon/lackWater.png (word 33 bit 8 clear -> lackBeenTank.png).
- * None of them is in stock's fault-code list (error_tip_deale 0x10EB14). Meraki+ v6.24 only gives them their own text; the
+ * None of them is in stock's fault-code list (error_tip_deale 0x10EB14). Meraki+ only gives them their own text; the
  * phase (ERROR while any of words 34/35/36 != 0) and every guard are unchanged. Gen 2: not verified (issue #1 asks for values). */
-static int err_id(void){   /* v6.24: the string id (SIM state "err.id"); err_text() = its text */
+static int err_id(void){   /* the string id (SIM state "err.id"); err_text() = its text */
     uint16_t e1=reg[34],e2=reg[35],e3=reg[36];
     if(e3&0x10) return TX_ER_E3_BREW;
     if(e3&0x20) return TX_ER_E3_STEAM;
@@ -3410,31 +3201,31 @@ static int err_id(void){   /* v6.24: the string id (SIM state "err.id"); err_tex
     if(e2&0x02) return TX_ER_E2_GROUP;
     if(e2&0x08) return TX_ER_E2_STEAM;
     if(e2&0x10) return TX_ER_E2_MILK;
-    if(e2&0x1400) return TX_ER_E2_SCALE;                     /* v6.22: stock hotWaterScaleFault 0x112BD8 */
-    if(e3&0x8000) return TX_ER_E3_TANK;                      /* v6.24 (issue #1): water tank removed (evidence in the comment above) */
-    if(e3&0x0001) return TX_ER_E3_LOW;                       /* v6.24: water tank low */
-    if(e2&0x8000) return TX_ER_E2_NOFLOW;                    /* v6.24: pump on, no water flow */
+    if(e2&0x1400) return TX_ER_E2_SCALE;                     /* stock hotWaterScaleFault 0x112BD8 */
+    if(e3&0x8000) return TX_ER_E3_TANK;                      /* water tank removed (issue #1; evidence in the comment above) */
+    if(e3&0x0001) return TX_ER_E3_LOW;                       /* water tank low */
+    if(e2&0x8000) return TX_ER_E2_NOFLOW;                    /* pump on, no water flow */
     return TX_ER_UNKNOWN;
 }
 static const char* err_text(void){ return TR(err_id()); }
-/* v6.11: the error code (E1/E2/E3) is no longer in the HOME subline (that is plain language); it is shown dimmed in the chart area
+/* The error code (E1/E2/E3) is not in the HOME subline (that is plain language); it is shown dimmed in the chart area
  * with a pointer to DIAGNOSE (the E1 / E2 / E3 cell). Same priority as err_text(). */
 static const char* err_code(void){
     uint16_t e1=reg[34],e2=reg[35],e3=reg[36];
     if(e3&0x30) return "E3";
     if(e1&0x21) return "E1";
-    if(e2&0x141B) return "E2";                               /* v6.22: + the scale-fault bits 0x1400 */
-    if(e3&0x8001) return "E3";                               /* v6.24: water tank missing / low */
-    if(e2&0x8000) return "E2";                               /* v6.24: no water flow */
+    if(e2&0x141B) return "E2";                               /* incl. the scale-fault bits 0x1400 */
+    if(e3&0x8001) return "E3";                               /* water tank missing / low */
+    if(e2&0x8000) return "E2";                               /* no water flow */
     return "?";
 }
 
-/* ================= v6.9: display conditioning (ONLY what is drawn) =================
- * User complaint: large swings make the graph look unstable — on the device (ADC noise ±9..±40, maintenance/deadhead
- * pulses on word 51 up to 15-16k for 0.1..1 s, BREW.md §6 / STEAMLIVE.md §5.3) and in the SIM. The fix lives in the UI,
+/* ================= display conditioning (ONLY what is drawn) =================
+ * Large swings make the graph look unstable — on the device (ADC noise ±9..±40, maintenance/deadhead
+ * pulses on word 51 up to 15-16k for 0.1..1 s) and in the SIM. The fix lives in the UI,
  * so it applies in both places (sim/mcu_sim.py's 'calm' is a separate demo aid, default OFF, and is not used here).
  *  RAW  : reg[] and the ring buffer g_p/g_w/g_m are unchanged. ALL control (writes, auto-stop expectations, guards, thresholds,
- *         phase logic, DIAGNOSE counters) still reads the raw values — v6.9 changes none of them.
+ *         phase logic, DIAGNOSE counters) still reads the raw values — conditioning changes none of them.
  *  CHART: per sample (10 Hz) median of the last 3 (removes single-sample spikes) -> EMA, alpha CD_A_CHART = 0.18
  *         (time constant -1/ln(1-0.18) = 5.0 samples = 0.50 s). Stored next to the raw values in g_pd/g_wd/g_md.
  *         The filters follow median-3 directly for 2 samples when the activity changes (start/stop is not smeared; see SWITCH).
@@ -3443,11 +3234,11 @@ static const char* err_code(void){
  *         samples and therefore do not flatten the curve; when a raw sample lies above the top, a small tick is drawn at
  *         the top edge (the information is not hidden). Only ACTIVE samples, because a p90 over the WHOLE 40 s window is 0 in the
  *         first approx. 4 s of an extraction (the window is mostly idle) and would squash the curve up into the ceiling — the selftest
- *         measures both. cd.scale=CS_HOLD (highest level held for CD_HOLD samples) and CS_MAX (v6.8) can be selected in the SIM.
+ *         measures both. cd.scale=CS_HOLD (highest level held for CD_HOLD samples) and CS_MAX can be selected in the SIM.
  *  IDLE : the pressure curve is drawn only for samples taken during brew/pre-inf./water (g_a). Outside an activity, word 51 is
  *         maintenance/pump pulses (small heating cycles 400-900 for 0.5-1.5 s, deadhead 3000-16670 for 0.1-0.25 s) — they are shown
- *         as small ticks on the baseline. The chart is "active" at rest as long as the 40 s window contains a brew/water (v6.8: one raw
- *         sample >= 40 — so every maintenance pulse turned on a spike chart at rest). The weight line is drawn all the way.
+ *         as small ticks on the baseline. The chart is "active" at rest as long as the 40 s window contains a brew/water (a single raw
+ *         sample >= 40 does not count: every maintenance pulse would turn on a spike chart at rest). The weight line is drawn all the way.
  *  GATE : the pressure curve also has a pulse gate: if median-3 jumps to > 2 x the shown value + 400, the shown value is held
  *         for up to CD_GATE = 3 samples (0.3 s); if the jump lasts longer, it is real and is followed. Median-3 alone only removes
  *         1-sample pulses — a 2-sample deadhead pulse (15500) would otherwise show up as a 1.5 s long hump at the ceiling.
@@ -3456,7 +3247,7 @@ static const char* err_code(void){
  *  HERO : the hero number (+ gauge and the BAR field, which show the same quantity) = median-3 + EMA alpha CD_A_HERO = 0.25 (0.35 s),
  *         updated at a 10 Hz rate regardless of frame rate. Snaps to the raw value on phase change (incl. DONE), change of
  *         source (weight/milk/boiler), change of setpoint/target, a median jump > CD_HERO_JUMP and after > 0.5 s without update.
- *  WEIGHT: (v6.9, user complaint about periodic weight spikes at rest) the source is LATCHED (wsl, see "stable weight source") instead
+ *  WEIGHT: (periodic weight spikes at rest) the source is LATCHED (wsl, see "stable weight source") instead
  *         of following the phase sample by sample, and the shown weight (hero, chart, stat field) has a DEADBAND: |weight| < 0.25 g
  *         (|word| < CD_WDB = 2.5 in 0.1 g) is shown as 0. Words 38/39 are SIGNED (tare 0xFFFD = -3): all filtering is done on int16
  *         values (s16) — a word interpreted as unsigned would smear a tare of -0.3 g out towards 6553.3 g.
@@ -3481,7 +3272,7 @@ static const char* err_code(void){
 #define CD_HEAD 1.15f
 #endif
 #ifndef CD_WDB
-#define CD_WDB 2.5f          /* weight deadband: |weight| < 0.25 g is shown as 0 (user's request) — display only */
+#define CD_WDB 2.5f          /* weight deadband: |weight| < 0.25 g is shown as 0 — display only */
 #endif
 #ifndef CD_GATE
 #define CD_GATE 3            /* pulse gate (chart pressure only): median > 2 x shown + CD_GATE_ABS is held for up to 3 samples (0.3 s) */
@@ -3502,7 +3293,7 @@ static int med3(int a,int b,int c){ int lo=a<b?a:b, hi=a<b?b:a; return c<lo?lo:(
 static void cond_snap(Cond*c,int x){ c->h[0]=c->h[1]=c->h[2]=c->m=x; c->y=(float)x; c->fast=0; c->held=0; }
 /* activity switch in the chart: the next CD_FAST samples follow median-3 DIRECTLY (no EMA smearing of the step), but a
  * single pulse sample right at the switch does not get through (a plain snap to the raw value would take the pulse along and let it
- * decay slowly — that is what v6.9-wip looked like when a brew ended in a deadhead pulse) */
+ * decay slowly) */
 #define CD_FAST 2
 static void cond_rearm(Cond*c){ c->fast=CD_FAST; c->held=0; }
 static float cond_stepg(Cond*c,int x,float a,int gate){
@@ -3521,11 +3312,11 @@ static float cond_step(Cond*c,int x,float a){ return cond_stepg(c,x,a,0); }
 /* ================= history (60 s @ 10 Hz) ================= */
 #define GN 640
 static ms_t g_t[GN]; static int g_p[GN], g_w[GN], g_m[GN];   /* RAW — the only thing control/tests/DIAGNOSE read */
-static unsigned char g_a[GN];                                  /* v6.9: sample taken during brew/pre-inf./water (that is where the pressure curve belongs) */
-static float g_pd[GN], g_wd[GN], g_md[GN];                    /* v6.9: conditioned (for drawing only) */
+static unsigned char g_a[GN];                                  /* sample taken during brew/pre-inf./water (that is where the pressure curve belongs) */
+static float g_pd[GN], g_wd[GN], g_md[GN];                    /* conditioned (for drawing only) */
 static int g_n=0,g_head=0;
 static Cond cf_p,cf_w,cf_m; static int cf_ph=-1, g_lsrc=39;
-/* v6.15: the graph starts over when an activity starts (display only). g_prim = the main phase (phase_main) of the latest ONLINE
+/* The graph starts over when an activity starts (display only). g_prim = the main phase (phase_main) of the latest ONLINE
  * sample was active; OFFLINE samples do not count as idle, so a link gap during a brew does not wipe the brew on reconnect.
  * gr.t0 = start of the current activity's curve; resets = idle -> active clears; reanchors = re-clears within G_REANCHOR_MS. */
 #define G_REANCHOR_MS 1500
@@ -3571,7 +3362,7 @@ static int16_t g_water_offset[GN];
 static float graph_weight(int i){ return wdb(g_wd[i]-g_water_offset[i]); }
 static void graph_clear(void){ g_n=0; g_head=0; cf_ph=-1; }   /* empty ring + the next sample snaps all three chart filters */
 #ifdef MERAKIPLUS_PREVIEW
-static int gr_off=0;                                           /* preview/selftest only: 1 = v6.14 behaviour (no reset) for the before/after proof */
+static int gr_off=0;                                           /* preview/selftest only: 1 = no reset (before/after proof) */
 #define GR_ON (!gr_off)
 #else
 #define GR_ON 1
@@ -3587,7 +3378,7 @@ static void graph_push(ms_t t,int p,int src){
     int offset=manual?water_net.offset10:0, last=(g_head+GN-1)%GN;
     int w=(int)(int16_t)reg[src], m=reg[48], key=(phase_active(pm)?pm:0)<<8|src;
     if(GR_ON&&phase_active(pm)){
-        if(!g_prim){ graph_clear(); gr.t0=t; gr.resets++; }                  /* v6.15: idle -> active: the curve starts from the tare */
+        if(!g_prim){ graph_clear(); gr.t0=t; gr.resets++; }                  /* idle -> active: the curve starts from the tare */
         else if(g_n>0&&t>=gr.t0&&t-gr.t0<G_REANCHOR_MS&&(src!=g_lsrc||offset!=g_water_offset[last]||(float)w<(float)g_w[last]-CD_W_JUMP)){
             graph_clear(); gr.reanchors++; }                                     /* late source latch / late tare right after the start */
     }
@@ -3619,7 +3410,7 @@ static int w_disp(int src,ms_t now){
     return (int)lroundf(wdb(g_wd[i]));
 }
 
-/* backlight live preview (device only; mapping duty=100-7v verified in WRITETEST.md) */
+/* backlight live preview (device only; mapping duty = 100 - 7v, verified on the device) */
 static int bl_enabled=1;
 #ifdef SIM_RT
 static int sim_bl=-1;                                      /* latest brightness preview (for state JSON only; sysfs is NEVER written in SIM) */
@@ -3636,7 +3427,7 @@ static void bl_set(int v){
     (void)v;
 #endif
 }
-/* v6.14: backlight fully OFF / ON (the power button). Stock powerOff 0x1490C0: uikit_os_back_light_off (= pwm2/enable 0,
+/* Backlight fully OFF / ON (the power button). Stock powerOff 0x1490C0: uikit_os_back_light_off (= pwm2/enable 0,
  * 0xC2278) and then blpwm_set_dutycycle(2,0). merakiplus writes duty 99 (= dimmest, mapping duty = 100 - 7v) BEFORE enable 0: with
  * "polarity inversed", stock's duty 0 is the BRIGHTEST light if enable 0 should fail to take effect. ON: duty from config's
  * brightness and then enable 1 (stock: app restart -> uikit_os_back_light_set + back_light_on 0xC2298). bl_is_off is the ground truth
@@ -3889,7 +3680,7 @@ static const GDef GD[NG]={
  [G_BOLT]={6,"M4,0 L0.4,5.6 L3.2,5.6 L2,10 L5.6,4.2 L2.9,4.2 L4,0"},
  [G_ELL]={5.6f,"M0,9.9 L0,10 M2.8,9.9 L2.8,10 M5.6,9.9 L5.6,10"},
  ['$']={6,"E3,2.55,2.8,2.55,90,325 E3,7.45,3,2.55,270,505 M3,-1.3 L3,11.3"},
- [G_CLOCK]={10,"E5,5,4.8,4.8,0,360 M5,1.9 L5,5 L7.3,6.4"},   /* v6.16 */
+ [G_CLOCK]={10,"E5,5,4.8,4.8,0,360 M5,1.9 L5,5 L7.3,6.4"},
  [G_CLEAN]={10,"M4.2,1.6 L5.2,4.8 L8.4,5.8 L5.2,6.8 L4.2,10 L3.2,6.8 L0,5.8 L3.2,4.8 L4.2,1.6 M8.3,0 L8.75,1.25 L10,1.7 L8.75,2.15 L8.3,3.4 L7.85,2.15 L6.6,1.7 L7.85,1.25 L8.3,0"},   /* issue #25: a sparkle + a small one */
  [G_SECT]={5.6f,"E2.8,1.8,2.4,1.8,95,325 E2.8,5,2.7,1.6,0,360 E2.8,8.2,2.4,1.8,275,505"},
  ['\'']={0,"M0,0 L0,2.6"},
@@ -3934,7 +3725,7 @@ static const FStyle FS[NFONT]={
  [F_XXL]={66, 7.2f, 0.11f,0},
  [F_IC] ={20, 2.1f, 0.10f,0},
  [F_ICL]={30, 2.8f, 0.10f,0},
- [F_H]  ={34, 4.3f, 0.14f,0.2f},     /* v6.2: word hero between −/+ (MERAKIPLUS / ORIGINAL) */
+ [F_H]  ={34, 4.3f, 0.14f,0.2f},     /* word hero between −/+ (MERAKIPLUS / ORIGINAL) */
 };
 #define GSEG_MAX 128
 static float *gseg[NG]; static int gnseg[NG]; static char gparsed[NG];
@@ -4001,7 +3792,7 @@ static int glyph_next(const unsigned char**pp){
         if(c==0x0F){ g_lc=0; return -1; }
         if(c>='a'&&c<='z'){ if(g_lc) return G_LC+(c-'a'); c-=32; }
         if(c>=1&&c<=9){ static const int ic[10]={0,G_BEAN,G_CUP,G_DROP,G_STEAM,G_CHECK,G_CROSS,G_MOON,G_WARN,G_BOLT}; return ic[c]; }
-        if(c==0x0B) return G_CLOCK;                       /* v6.16 */
+        if(c==0x0B) return G_CLOCK;
         if(c==0x0C) return G_CLEAN;                       /* issue #25 */
         if(c<32||c>95) return '?';
         return c;
@@ -4307,10 +4098,8 @@ static void gfx_init(void){
 /* ================= UI: design tokens, state, pages ==================== */
 /* ====================================================================== */
 #define C_TXT    rgb(242,244,247)
-/* v6.11: contrast raised (WCAG 2.x, measured in the selftest): C_TXT2 >= 7:1 on background/surfaces, C_TXT3 (small captions in F_XS) >= 4.5:1
- * on background, C_SURF and C_SURF2 (v6.10: 104,111,126 = 3.4:1 on background and 2.9:1 on list rows). What used to be at 3.4:1 but is a
- * DISABLED state (icons, stepper glyph, locked values, offline hero) is drawn in C_DIS — disabled UI is exempt in WCAG and is
- * meant to look switched off. */
+/* WCAG 2.x contrast (measured in the selftest): C_TXT2 >= 7:1 on background/surfaces, C_TXT3 (small captions in F_XS) >= 4.5:1
+ * on background, C_SURF and C_SURF2. Disabled state (icons, stepper glyph, locked values, offline hero) is drawn in C_DIS: exempt in WCAG, meant to look off. */
 #define C_TXT2   rgb(176,183,196)
 #define C_TXT3   rgb(140,147,162)
 #define C_DIS    rgb(98,105,120)
@@ -4323,14 +4112,14 @@ static void gfx_init(void){
 #define C_OK     rgb(98,222,168)
 #define C_ERR    rgb(255,96,96)
 #define C_WARN   rgb(255,190,84)
-#define C_STOP_T  rgb(214,58,62)      /* v6.17: the STOP button — bright red, white text >= 4.5:1 on it (v6.13: 120,40,44 / 92,28,34 w. pink text; 1.8:1 against the background) */
+#define C_STOP_T  rgb(214,58,62)      /* the STOP button: bright red, white text >= 4.5:1 on it (a dark red with pink text was 1.8:1 against the background) */
 #define C_STOP_B  rgb(182,42,50)
 #define C_STOP_FG rgb(255,255,255)
 /* semantic phase colours (hi = light end of gradient, lo = dark end) */
 static uint32_t ph_hi(int p){
     switch(p){
     case PH_OFFLINE: return rgb(124,130,144); case PH_SLEEP: return rgb(136,144,222);
-    case PH_BEAN:    return rgb(255,190,84);                 /* v6.25: warning amber (the container is missing, the machine is awake) */
+    case PH_BEAN:    return rgb(255,190,84);                 /* warning amber: the bean container is missing, the machine is awake */
     case PH_ERROR:   return rgb(255,96,96);   case PH_HEAT:  return rgb(255,186,84);
     case PH_READY:   return rgb(98,222,168);  case PH_GRIND: return rgb(174,228,112);
     case PH_PRE:     return rgb(92,180,255);  case PH_EXT:   return rgb(255,142,68);
@@ -4341,7 +4130,7 @@ static uint32_t ph_hi(int p){
 static uint32_t ph_lo(int p){
     switch(p){
     case PH_OFFLINE: return rgb(66,70,80);    case PH_SLEEP: return rgb(58,62,120);
-    case PH_BEAN:    return rgb(150,78,26);                  /* v6.25: warning amber, dark end */
+    case PH_BEAN:    return rgb(150,78,26);                  /* warning amber, dark end */
     case PH_ERROR:   return rgb(130,36,40);   case PH_HEAT:  return rgb(150,78,26);
     case PH_READY:   return rgb(24,104,92);   case PH_GRIND: return rgb(62,116,46);
     case PH_PRE:     return rgb(30,74,168);   case PH_EXT:   return rgb(166,54,28);
@@ -4352,27 +4141,26 @@ static uint32_t ph_lo(int p){
 static const int ACT_PH[4]={PH_GRIND,PH_EXT,PH_WATER,PH_STEAM};
 static const char*const ACT_ICON[4]={IC_BEAN,IC_CUP,IC_DROP,IC_STEAM};
 static const short ACT_NAME[4]={TX_A_GRIND,TX_A_BREW,TX_A_WATER,TX_A_STEAM};
-/* v6.13: STOP button, "STOPPING …" toast and "… STOPPED" toast per activity (index = ACT_*) */
+/* STOP button, "STOPPING …" toast and "… STOPPED" toast per activity (index = ACT_*) */
 static const short STOP_BTN[4]={TX_B_STOP_GRIND,TX_B_STOP_BREW,TX_B_STOP_WATER,TX_B_STOP_STEAM};
 static const short STOP_SENT[4]={TX_T_STOP_GRIND,TX_T_STOP_BREW,TX_T_STOP_WATER,TX_T_STOP_SENT};
 static const short STOP_DONE[4]={TX_T_STOPPED_GRIND,TX_T_STOPPED_BREW,TX_T_STOPPED_WATER,TX_T_STOPPED_STEAM};
 
-enum { V_SPLASH=0, V_MAIN, V_DETAIL, V_SYS, V_BYE, V_OFF };   /* v6.14: V_OFF = the power button's TURNING OFF / OFF / TURNING ON */   /* V_SYS: boot/switch/exit view (xsel); V_BYE: last frame before runtime switch */
-/* v6.17 INFORMATION ARCHITECTURE (docs/ux-audit-v617.md). HOME is the root and the live view of whatever runs. Everything else is a
+enum { V_SPLASH=0, V_MAIN, V_DETAIL, V_SYS, V_BYE, V_OFF };   /* V_OFF: the power button's TURNING OFF / OFF / TURNING ON; V_SYS: boot/switch/exit view (xsel); V_BYE: last frame before runtime switch */
+/* Information architecture (docs/ui-guide.md §3). HOME is the root and the live view of whatever runs. Everything else is a
  * SHEET that is opened from the thing it belongs to and closed with the chevron at its top (or a swipe right / a pull down on the header):
  *   HOME icon (tap)   -> that feature's page: GRIND / BREW / WATER / STEAM = live line + ITS settings as rows + HOLD TO START
- *   HOME icon (hold)  -> start, as before (the icon now carries its target underneath: "18.5 G", "36 G", "360 G", "65°")
+ *   HOME icon (hold)  -> start (the icon carries its target underneath: "18.5 G", "36 G", "360 G", "65°")
  *   HOME gear         -> SYSTEM: four collapsible sections (DISPLAY, CLOCK, SCHEDULE, STOCK UI) + the DIAGNOSTICS entry
  *   SYSTEM row        -> DIAGNOSTICS (advanced; also opened by tapping HOME's error / offline hint)
- * Before v6.17 the pages were a carousel (HOME | BREW | STEAM · WATER | SYSTEM | DIAGNOSTICS: swipe, invisible edge zones, page dots) and
- * the settings lived in three lists that followed the spec's tiers, not the activity they belong to. */
-enum { PG_HOME=0, PG_GRIND, PG_BREW, PG_WATER, PG_STEAM, PG_SYS, PG_DIAG, PG_LOG, NPAGE };   /* v6.27: PG_LOG = SYSTEM › UPDATES › CHANGELOG */
+ * The settings are grouped by the activity they belong to, not by the spec's tiers. */
+enum { PG_HOME=0, PG_GRIND, PG_BREW, PG_WATER, PG_STEAM, PG_SYS, PG_DIAG, PG_LOG, NPAGE };   /* PG_LOG = SYSTEM › UPDATES › CHANGELOG */
 #define PG_T0 PG_GRIND     /* first list page (page = PG_T0 + SET[].tier) */
-enum { T_NONE=0, T_ACT0, T_ACT1, T_ACT2, T_ACT3, T_STOP, T_MINUS, T_PLUS, T_SAVE, T_CANCEL, T_START, T_DIAG, T_GRAPH, T_PINFO, T_GEAR, T_BACK, T_STOPS, T_STEAMH, T_ALT, T_SRX, T_BEAN, T_BEANX, T_DATE, T_WH0, T_WH1, T_WH2, T_CLEANH, T_LOG, T_ROW0=32 };   /* v6.11: T_GEAR (HOME -> SYSTEM), T_BACK (close chevron); v6.17: T_START (a feature page's HOLD TO START), T_DIAG (HOME's error/offline hint -> DIAGNOSTICS); v6.20: T_STEAMH (HOME's HOLD · STEAM during a brew); OTA phase 3: T_ALT (UPDATES' AT NEXT START); issue #15: T_SRX (the result's ✕) */
-static int pinfo_hit(int x,int y);   /* v6.10: tap on the chart / BAR field -> toast w. the basis for ≈BAR (defined at draw_chart) */
+enum { T_NONE=0, T_ACT0, T_ACT1, T_ACT2, T_ACT3, T_STOP, T_MINUS, T_PLUS, T_SAVE, T_CANCEL, T_START, T_DIAG, T_GRAPH, T_PINFO, T_GEAR, T_BACK, T_STOPS, T_STEAMH, T_ALT, T_SRX, T_BEAN, T_BEANX, T_DATE, T_WH0, T_WH1, T_WH2, T_CLEANH, T_LOG, T_ROW0=32 };   /* T_GEAR (HOME -> SYSTEM), T_BACK (close chevron), T_START (a feature page's HOLD TO START), T_DIAG (HOME's error/offline hint -> DIAGNOSTICS), T_STEAMH (HOME's HOLD · STEAM during a brew), T_ALT (UPDATES' AT NEXT START), T_SRX (issue #15: the result's ✕) */
+static int pinfo_hit(int x,int y);   /* tap on the chart / BAR field -> toast w. the basis for ≈BAR (defined at draw_chart) */
 static void sr_dismiss(ms_t now);    /* issue #15: the result's ✕ (defined at the result tracking, before ui_update) */
 static int clean_hint_shown(void);
-static int diag_hint_shown(void);    /* v6.17: HOME's error/offline hint is on screen (the chart field is empty) -> it is the tap target for DIAGNOSTICS */
+static int diag_hint_shown(void);    /* HOME's error/offline hint is on screen (the chart field is empty) -> it is the tap target for DIAGNOSTICS */
 #define SPLASH_MS 1500
 #define HOLD_MS 650
 
@@ -4430,11 +4218,10 @@ static struct {
 /* the tracking behind it: mk = the main activity (ACT_*; steam is tracked separately), its start + the last time it was seen;
  * st_* = steam that ended during a brew (attached at capture); gr_* = the measured dose of the latest grind */
 static struct { int mk, st_on; ms_t t0, seen, st_end; int st_ms; int gr_w10; ms_t gr_end; long gr_shot; int clr; } srt={ACT_NONE,0,0,0,-1,0,0,-1,-1,0};   /* clr: the start has cleared the result */
-/* ---- v6.9: STABLE WEIGHT SOURCE for chart, hero and stat field (word 38 = grind weight, word 39 = brew weight; both signed 0.1 g) ----
- * The user saw periodic weight spikes, even when the machine was not touched. Up to and including v6.9-wip the graph chose the weight word per
- * sample by phase (phase_main()==GRIND ? 38 : 39), and the hero by the shown phase — so any phase flicker (a single
- * wrong work_sta sample, a link gap, the maintenance pulses 0x0400/0x0800/0x2000/0x0C00/0x2800 at rest) could put one sample
- * of the OTHER weight word into the curve (e.g. 18.7 g grind weight in the middle of 36.7 g brew weight). Now the source is a LATCH:
+/* ---- STABLE WEIGHT SOURCE for chart, hero and stat field (word 38 = grind weight, word 39 = brew weight; both signed 0.1 g) ----
+ * Choosing the word per sample by phase lets one phase flicker (a single wrong work_sta sample, a link gap, the maintenance
+ * pulses 0x0400/0x0800/0x2000/0x0C00/0x2800 at rest) put one sample of the OTHER weight word into the curve (e.g. 18.7 g grind
+ * weight in the middle of 36.7 g brew weight). The source is therefore a LATCH:
  *  - default = the brew weight (word 39);
  *  - the grind weight (word 38) only while a grind IS running (work_sta bit 6) and while its DONE screen is shown (8 s) — the
  *    latter only if the source was already latched to 38 (a real grind, not one wrong sample);
@@ -4463,11 +4250,11 @@ static int wsrc_tick(ms_t now){
     return wsl.src;
 }
 static struct { int active,stage,idx,val,rollback; long seq; } sav;
-/* v6.2: system actions. X_BOOTUI + X_SWITCH are rows at the bottom of SYSTEM; X_EXIT is the exit reminder */
-enum { X_BOOTUI=0, X_SWITCH, X_EXIT, X_UPD, X_UPDI, X_TAG, X_DATE, X_CLEAN };   /* X_CLEAN (issue #25): the back-flush cleaning cycle */   /* X_DATE: the roast date wheels (opened from the bean card) */   /* X_TAG (CoffeeSense NFC): the bean card */   /* OTA phase 3: X_UPD = the UPDATES view (CHECK NOW), X_UPDI = the install view (notes, AT NEXT START / INSTALL NOW) */
+/* system actions. X_BOOTUI + X_SWITCH are rows at the bottom of SYSTEM; X_EXIT is the exit reminder */
+enum { X_BOOTUI=0, X_SWITCH, X_EXIT, X_UPD, X_UPDI, X_TAG, X_DATE, X_CLEAN };   /* X_CLEAN (issue #25): the back-flush cleaning cycle */   /* X_DATE: the roast date wheels (opened from the bean card) */   /* X_TAG (CoffeeSense NFC): the bean card */   /* X_UPD = the UPDATES view (CHECK NOW), X_UPDI = the install view (notes, AT NEXT START / INSTALL NOW) */
 static int xsel=-1, x_edit=0, x_orig=0, x_from_switch=0, x_pending=0, bye_mode=0;
 static int sw_sim=0;       /* preview only: SWITCH NOW starts no process */
-/* device hooks for BOOT.md §9.2 step 1: release UART/touch/fb BEFORE stock is started; reacquire them on failure */
+/* device hooks for docs/boot.md §9.2 step 1: release UART/touch/fb BEFORE stock is started; reacquire them on failure */
 static void (*dev_release)(void)=NULL;
 static void (*dev_reacquire)(void)=NULL;
 static int sw_child=0, sw_seq=0, sw_seq_frame=0, sw_seq_release=0, sw_seq_launch=0;
@@ -4478,7 +4265,7 @@ static void toast_show(const char*m,uint32_t col,ms_t now){
     toast.t0=now; toast.dur=2400; toast.col=col;
     SIM_TOAST(m,col)
 }
-/* ---- v6.17: THE ROW MODEL. Every list page is a list of rows of ONE pitch; what a row is, is decided here and nowhere else
+/* ---- THE ROW MODEL. Every list page is a list of rows of ONE pitch; what a row is, is decided here and nowhere else
  * (hit-test, drawing, the SIM layout and the selftest all walk rows_get()).
  *   feature pages : that feature's settings, most used first (FEAT_ROWS)
  *   SYSTEM        : section headers (RK_SEC; tap = open/close, one open at a time) + the open section's rows (SEC_ROWS: settings and
@@ -4486,7 +4273,7 @@ static void toast_show(const char*m,uint32_t col,ms_t now){
  * Every setting of SET[] is in exactly one of the two tables — except the WATER SENSOR (read-only word 40), which the WATER page shows
  * as its live line instead of as a row that looks like a setting (the selftest checks both). */
 enum { SEC_DISPLAY=0, SEC_CLOCK, SEC_SCHED, SEC_STOCK, SEC_NFC, NSEC };   /* SEC_NFC: only while a reader answers (or NFC TAGS is OFF) */
-enum { RK_SET=0, RK_SEC, RK_X, RK_DIAG, RK_UPD, RK_CLEAN };   /* RK_CLEAN (issue #25): the CLEANING entry, last */   /* RK_UPD (OTA phase 3): the UPDATES entry, after DIAGNOSTICS */
+enum { RK_SET=0, RK_SEC, RK_X, RK_DIAG, RK_UPD, RK_CLEAN };   /* RK_CLEAN (issue #25): the CLEANING entry, last */   /* RK_UPD: the UPDATES entry, after DIAGNOSTICS */
 typedef struct { signed char kind, a; } Row;      /* a: SET[] index / section / X_BOOTUI|X_SWITCH / 0 */
 #define ROW_MAX 20
 #define RX(x) (-2-(x))                            /* a system action inside SEC_ROWS */
@@ -4496,7 +4283,7 @@ static const signed char FEAT_ROWS[4][8]={
  {S_HOTW,S_HOTMODE,-1},
  {S_STEAMT,S_STEAMG,-1} };
 static const signed char SEC_ROWS[NSEC][10]={
- [SEC_DISPLAY]={S_UILANG,S_BL,S_TUNIT,S_SOUND,S_SNDRDY,S_VOL,-1},          /* v6.18: + sound; VOLUME moved here (it now sets Meraki+'s sounds too) */
+ [SEC_DISPLAY]={S_UILANG,S_BL,S_TUNIT,S_SOUND,S_SNDRDY,S_VOL,-1},          /* VOLUME also sets Meraki+'s sounds */
  [SEC_CLOCK]  ={S_TIMEMODE,S_DST,S_TZ,-1},
  [SEC_SCHED]  ={S_PREHEAT,S_PHAT,S_PHREP,S_AUTOOFF,S_CLEANREM,-1},   /* issue #25: + the cleaning reminder */
  [SEC_STOCK]  ={RX(X_BOOTUI),RX(X_SWITCH),S_LANG,S_HOTSC,S_CLEARTIP,S_AUTOTIME,S_BREAK,-1},
@@ -4510,7 +4297,7 @@ static int tier_of_page(int pg){ return pg-PG_T0; }
 static int rows_get(int pg,Row*r){
     int n=0;
     if(pg_feat(pg)){ for(const signed char*p=FEAT_ROWS[pg-PG_GRIND];*p!=-1;p++){
-        if(pg==PG_WATER&&!wd_dosing()) break;          /* v6.22: no dosing -> the WATER page is manual-only (stock legacy page): no rows */
+        if(pg==PG_WATER&&!wd_dosing()) break;          /* no dosing -> the WATER page is manual-only (stock legacy page): no rows */
         r[n].kind=RK_SET; r[n++].a=*p; } }
     else if(pg==PG_SYS){
         for(int sc=0;sc<NSEC;sc++){
@@ -4519,7 +4306,7 @@ static int rows_get(int pg,Row*r){
             if(sc==sec_open) for(const signed char*p=SEC_ROWS[sc];*p!=-1;p++){ if(*p<-1){ r[n].kind=RK_X; r[n++].a=(signed char)(-2-*p); } else { r[n].kind=RK_SET; r[n++].a=*p; } }
         }
         r[n].kind=RK_DIAG; r[n++].a=0;
-        r[n].kind=RK_UPD; r[n++].a=0;                  /* OTA phase 3: below DIAGNOSTICS, so the five v6.17 rows stay where they were */
+        r[n].kind=RK_UPD; r[n++].a=0;                  /* below DIAGNOSTICS, so the five older rows keep their positions */
         r[n].kind=RK_CLEAN; r[n++].a=0;                /* issue #25: the back-flush cleaning cycle — last, for the same reason */
     }
     return n;
@@ -4536,7 +4323,7 @@ static int row_find(int pg,int kind,int a){ Row r[ROW_MAX]; int n=rows_get(pg,r)
 #define LIST_Y0 96
 #define LIST_VY0 86
 #define LIST_VY1 394
-#define FEAT_VY1 342       /* v6.17: a feature page's list ends above its HOLD TO START pill */
+#define FEAT_VY1 342       /* a feature page's list ends above its HOLD TO START pill */
 static int list_vy1(int pg){ return pg_feat(pg)?FEAT_VY1:LIST_VY1; }
 static int page_rows(int pg){ Row r[ROW_MAX]; return rows_get(pg,r); }
 static int row_y0(int pg,int k){ (void)pg; return LIST_Y0+k*ROW_P; }   /* content coordinate (before scroll) */
@@ -4545,25 +4332,25 @@ static int diag_from=PG_SYS;
 static int page_parent(int pg){ return pg==PG_DIAG?diag_from:PG_HOME; }
 #define DG_Y0 94
 #define DG_P 42
-/* v6.11: DIAGNOSE is grouped. At the top STATUS (4 rows: link, phase, error codes, awake, net, version, boot push) — what you look
- * for first; then BOOT · SLOT · SWITCHER, NET, GRAPH and PRESSURE · ESTIMATE as before; RAW COUNTERS (rx, crc, work_sta, cmd6, current,
- * frame time, mirror, config md5) got their own section below the pressure estimate; ABOUT at the bottom. The cells' content is unchanged
- * (diag_top_text, index 0..15) — only the placement (DG_SLOT) is new. */
-#define DG_BOOT (DG_Y0+4*DG_P+32)          /* first boot row on DIAGNOSE (v6.11: 4 status rows at the top; v6.5-v6.10: 8) */
-#define DG_GRAPH (DG_BOOT+7*DG_P)          /* v6.9: the GRAPH row (smooth / raw) — the only tap target on DIAGNOSE */
-#define DG_PRESS (DG_BOOT+8*DG_P+6)        /* v6.10: heading of the PRESSURE · ESTIMATE block (anchor, current value, 2 note lines) — where ABOUT was in v6.9 */
-#define DG_RAW (DG_PRESS+28+2*DG_P+20)      /* v6.11: the RAW COUNTERS heading (where ABOUT was in v6.10); 4 rows below it. v6.17: the two note lines under the pressure estimate are gone (-32) */
-#define DG_PWR (DG_RAW+28+4*DG_P+10)        /* v6.14: POWER BUTTON (state, word 0, press, last button, node) — where ABOUT was in v6.13 */
-#define DG_TIME (DG_PWR+28+3*DG_P+10)       /* v6.16: TIME · SCHEDULE (clock, zone/DST, auto off, last alarm sent, next pre-heat) — where ABOUT was in v6.15 */
-#define DG_SND (DG_TIME+28+3*DG_P+10)        /* v6.18: SOUND (mode + volume, last event + outcome) — where ABOUT was in v6.17 */
-#define DG_MCU (DG_SND+28+DG_P+10)           /* v6.22: CONTROLLER (firmware string from words 80..87 + what hot water can do) — where ABOUT was in v6.21 */
-#define DG_NFC (DG_MCU+28+DG_P+10)           /* CoffeeSense NFC: reader · key · last tag · counters + the active tag recipe — where ABOUT was in v6.25 */
-#define DG_ABOUT (DG_NFC+28+3*DG_P+10)       /* CoffeeSense NFC: + NFC. v6.22: + CONTROLLER. v6.18: + SOUND. v6.14: + POWER BUTTON. v6.11: + RAW COUNTERS. v6.3: heading of the ABOUT block (UI language, wordmark, tagline); v6.7: + the NET line; v6.9: + the GRAPH row; v6.10: + PRESSURE · ESTIMATE */
+/* DIAGNOSE is grouped: STATUS (link, phase, error codes, awake, net, version, boot push) at the top; then BOOT · SLOT · SWITCHER, NET,
+ * GRAPH, PRESSURE · ESTIMATE, RAW COUNTERS (rx, crc, work_sta, cmd6, current, frame time, mirror, config md5), POWER BUTTON, TIME · SCHEDULE,
+ * SOUND, CONTROLLER (firmware string from words 80..87), NFC, and ABOUT at the bottom. The cells' content is in diag_top_text (index 0..15);
+ * DG_* only sets the placement. */
+#define DG_BOOT (DG_Y0+4*DG_P+32)          /* first boot row on DIAGNOSE (4 status rows above it) */
+#define DG_GRAPH (DG_BOOT+7*DG_P)          /* the GRAPH row (smooth / raw) — the only tap target on DIAGNOSE */
+#define DG_PRESS (DG_BOOT+8*DG_P+6)        /* heading of the PRESSURE · ESTIMATE block (anchor, current value, 2 note lines) */
+#define DG_RAW (DG_PRESS+28+2*DG_P+20)      /* the RAW COUNTERS heading; 4 rows below it */
+#define DG_PWR (DG_RAW+28+4*DG_P+10)        /* POWER BUTTON (state, word 0, press, last button, node) */
+#define DG_TIME (DG_PWR+28+3*DG_P+10)       /* TIME · SCHEDULE (clock, zone/DST, auto off, last alarm sent, next pre-heat) */
+#define DG_SND (DG_TIME+28+3*DG_P+10)        /* SOUND (mode + volume, last event + outcome) */
+#define DG_MCU (DG_SND+28+DG_P+10)           /* CONTROLLER (firmware string from words 80..87 + what hot water can do) */
+#define DG_NFC (DG_MCU+28+DG_P+10)           /* CoffeeSense NFC: reader · key · last tag · counters + the active tag recipe */
+#define DG_ABOUT (DG_NFC+28+3*DG_P+10)       /* heading of the ABOUT block (UI language, wordmark, tagline) */
 #define DG_BOTTOM (DG_ABOUT+76+24+11+22)
 static float log_bottom(void);
 static float scroll_max(int pg){
     if(pg==PG_DIAG) return DG_BOTTOM-(LIST_VY1-14);
-    if(pg==PG_LOG){ float m=log_bottom()-(LIST_VY1-14); return m>0?m:0; }   /* v6.27: the CHANGELOG page */
+    if(pg==PG_LOG){ float m=log_bottom()-(LIST_VY1-14); return m>0?m:0; }   /* the CHANGELOG page */
     if(!pg_list(pg)) return 0;
     int n=page_rows(pg); float m=n*ROW_P-8-(list_vy1(pg)-LIST_VY0-20); return m>0?m:0;
 }
@@ -4584,8 +4371,8 @@ static void set_fmt(int i,int v,char*b,size_t n){
     const Setting*s=&SET[i];
     if((s->flags&SF_SENSOR)&&!s->loaded){ snprintf(b,n,"--"); return; }
     if(s->kind==K_ENUM){ if(v>=s->min&&v<=s->max) snprintf(b,n,"%s",TR(s->opts[v-s->min])); else snprintf(b,n,"(%d)",v); return; }
-    if(s->flags&SF_HHMM){ fmt_hm(b,n,v/60,v%60,1); return; }                               /* v6.16 */
-    if(i==S_TZ&&v>=0&&v<TZ_N){ snprintf(b,n,"%s",TZT[v].utc); return; }                 /* v6.16: the stock label "UTC+01:00" */
+    if(s->flags&SF_HHMM){ fmt_hm(b,n,v/60,v%60,1); return; }
+    if(i==S_TZ&&v>=0&&v<TZ_N){ snprintf(b,n,"%s",TZT[v].utc); return; }                 /* the stock label "UTC+01:00" */
     if(s->flags&SF_TEMP10){ fmt_t10(b,n,v,1); return; }
     if(s->flags&SF_TEMP1){ fmt_t10(b,n,v*10,0); return; }
     fmt_fix(b,n,v,s->dec);
@@ -4594,7 +4381,7 @@ static const char* set_unit(int i){ const Setting*s=&SET[i]; if(s->flags&(SF_TEM
 static int s16(int r){ return (int)(int16_t)reg[r]; }
 
 /* ---- activity guards (the UI is the only guard) ---- */
-/* v6.20: STEAM DURING A BREW (docs/concurrent-brew-steam.md §9, hardware-verified §11). The MCU has no brew<->steam lock: brew and steam
+/* STEAM DURING A BREW (docs/concurrent-brew-steam.md §9, hardware-verified §11). The MCU has no brew<->steam lock: brew and steam
  * drive disjoint outputs, its heater task never runs both heaters (the steam heater stays off during a brew until the steam boiler is 10 °C
  * below target, then 100 %), and each activity stops on its own. So a latched steam start is allowed when a BREW (pre-infusion or
  * extraction) is the ONLY thing running: no steam bits (no wand flush), word 24 = 0, no grind bit 6, no hot-water bit 3. The rest of
@@ -4638,10 +4425,10 @@ static const char* act_guard(int kind,ms_t now){
     if(p==PH_OFFLINE) return TR(TX_G_NOLINK);
     if(p==PH_ERROR)   return TR(TX_G_ERROR);
     if(p==PH_SLEEP)   return TR(TX_G_SLEEP);
-    if(p==PH_BEAN)    return TR(TX_G_BEAN);                  /* v6.25: bean container removed — start stays blocked, as before */
+    if(p==PH_BEAN)    return TR(TX_G_BEAN);                  /* bean container removed: start stays blocked */
     if(phase_active(p)&&!(kind==ACT_STEAM&&steam_brew_ok(now))) return TR(TX_G_BUSY);
     if(clean_busy(now)) return TR(TX_G_BUSY);                   /* back-flush armed / running: a start word latched now would fire when word 20 clears */
-    if(reg[34]||reg[35]||reg[36]) return TR(TX_G_ERROR);           /* v6.20: phase_raw puts a running brew before the error words */
+    if(reg[34]||reg[35]||reg[36]) return TR(TX_G_ERROR);           /* phase_raw puts a running brew before the error words */
     if(wq_busy()||act.pending!=ACT_NONE||sav.active) return TR(TX_G_WAIT);
     /* all config values that go into a cmd6 frame must be loaded and within spec */
     for(int i=0;i<NSET;i++){
@@ -4659,26 +4446,26 @@ static void act_request(int kind,ms_t now){
     long seq=wq.seq;
     if(!act_push(kind)){ toast_show(TR(wq_rej==WJ_TRIG||wq_rej==WJ_RANGE?TX_T_POLICY:TX_T_QFULL),C_ERR,now); return; }
     act.pending=kind; act.t_req=now; act.seq=seq;
-    wsl.req=kind; wsl.t_req=now;                                    /* v6.9: UI-started activity -> the weight source may switch immediately */
+    wsl.req=kind; wsl.t_req=now;                                    /* UI-started activity -> the weight source may switch immediately */
 }
 
 /* ---- save flow: MCU write (ACK) -> config.json (atomic) ; all-or-nothing ---- */
 static void detail_close(ms_t now);
 static void boot_push_resave(void);
-static void snd_preview(ms_t now);                                   /* v6.18 (the sound engine is after sched_step) */
+static void snd_preview(ms_t now);                                   /* the sound engine is after sched_step */
 static void save_begin(ms_t now){
     if(sav.active||sel<0) return;
     Setting*s=&SET[sel];
     if(s->flags&SF_LOCK) return;
     if(edit_val==s->val){ detail_close(now); return; }
     if(!set_valid(s,edit_val)){ toast_show(TR(TX_T_RANGE),C_ERR,now); return; }
-    if(s->flags&SF_LOCAL){   /* v6.3: UI language — own file; no MCU write, no config.json, no RESTART_NEEDED */
+    if(s->flags&SF_LOCAL){   /* UI language: own file; no MCU write, no config.json, no RESTART_NEEDED */
         int ok=lang_save(edit_val);
         s->val=edit_val; lang_set(edit_val); if(!ok) lang_src=LS_SESSION;      /* the language applies now in any case */
         toast_show(TR(ok?TX_T_LANG_SAVED:TX_T_LANG_NOFILE),ok?C_OK:C_WARN,now); /* confirmation in the NEW language */
         detail_close(now); return;
     }
-    if(s->flags&SF_OWN){     /* v6.16: pre-heat schedule / auto off — merakiplus's own file; no MCU write, no config.json */
+    if(s->flags&SF_OWN){     /* pre-heat schedule / auto off — merakiplus's own file; no MCU write, no config.json */
         s->val=edit_val;
         if(sel==S_CLEANREM){   /* issue #25: the cleaning reminder — its own file */
             clr.remind=edit_val; int ok=clr_save();
@@ -4691,7 +4478,7 @@ static void save_begin(ms_t now){
         else toast_show(TR(ok?TX_T_OWN_SAVED:TX_T_OWN_NOFILE),ok?C_OK:C_WARN,now);
         detail_close(now); return;
     }
-    if(s->flags&SF_SND){     /* v6.18: sound on/off + ready tones — merakiplus's own file; no MCU write, no config.json */
+    if(s->flags&SF_SND){     /* sound on/off + ready tones — merakiplus's own file; no MCU write, no config.json */
         s->val=edit_val; if(sel==S_SOUND) sndc.mode=edit_val; else sndc.ready=edit_val;
         int ok=snd_cfg_save();
         toast_show(TR(ok?TX_T_SND_SAVED:TX_T_OWN_NOFILE),ok?C_OK:C_WARN,now);
@@ -4730,7 +4517,7 @@ static void save_step(ms_t now){
             boot_push_resave();
             toast_show(TR(s->mcu!=M_NONE?TX_T_SAVED_MCU:TX_T_SAVED_CFG),C_OK,now);
             if(view==V_DETAIL) detail_close(now);
-            if(sav.idx==S_VOL) snd_preview(now);                       /* v6.18: hear the new volume */
+            if(sav.idx==S_VOL) snd_preview(now);                       /* hear the new volume */
         } else {
             /* config failed: roll the MCU back to the old value so both sides are unchanged */
             if(s->mcu!=M_NONE){ sav.seq=wq.seq; if(setting_mcu_push(sav.idx,s->val)>0) sav.stage=3; else sav.active=0; }
@@ -4753,7 +4540,7 @@ static void go_page(int np,int dir,ms_t now){
     tr.type=TR_SLIDE; tr.t0=now; tr.dur=260; tr.dir=dir;
 }
 static void fade_to(ms_t now,int dur){ tr.type=TR_FADE; tr.t0=now; tr.dur=dur; tr.dir=0; }
-/* v6.17: sheets. nav_open() slides a page in from the right, nav_back() slides back to its parent. SYSTEM always opens with its sections
+/* Sheets. nav_open() slides a page in from the right, nav_back() slides back to its parent. SYSTEM always opens with its sections
  * closed and at the top; DIAGNOSTICS remembers where it was opened from. */
 static void nav_open(int np,ms_t now){
     if(np==page||tr.type) return;
@@ -4763,7 +4550,7 @@ static void nav_open(int np,ms_t now){
     go_page(np,1,now);
 }
 static void log_close(ms_t now);
-static void nav_back(ms_t now){ if(page==PG_LOG){ log_close(now); return; } if(page!=PG_HOME&&!tr.type) go_page(page_parent(page),-1,now); }   /* v6.27: CHANGELOG goes back to the view it was opened from */
+static void nav_back(ms_t now){ if(page==PG_LOG){ log_close(now); return; } if(page!=PG_HOME&&!tr.type) go_page(page_parent(page),-1,now); }   /* CHANGELOG goes back to the view it was opened from */
 static void sec_toggle(int sc){
     sec_open=(sec_open==sc)?-1:sc;
     scroll[PG_SYS]=clampf(sec_open<0?0:(float)(sc*ROW_P),0,scroll_max(PG_SYS));   /* the opened header goes to the top of the field */
@@ -4780,7 +4567,7 @@ static void detail_close(ms_t now){
     view=V_MAIN; sel=-1; static_dirty=1; act.gkind=-1; arc_targets(now); compose(now);
     memcpy(snapB,canvas,(size_t)W*H*4); fade_to(now,200);
 }
-/* ---- v6.2: system actions (BOOT UI, SWITCH TO ORIGINAL NOW, exit reminder) ---- */
+/* ---- system actions (BOOT UI, SWITCH TO ORIGINAL NOW, exit reminder) ---- */
 static int upd_lock_tx(int install);
 static int tag_locked(void); static void tag_confirm(ms_t now); static void tag_view_stored(ms_t now);
 static int card_grind(void); static void dte_open(ms_t now); static void dte_save(int tag,ms_t now); static void dte_close(ms_t now); static void dte_tap(int c,int y); static void bean_exit(ms_t now); static int bean_pill(Rect*r);
@@ -4899,7 +4686,7 @@ static void clean_step(ms_t now){
         break;
     }
 }
-/* ================= OTA phase 3: SYSTEM › UPDATES (docs/ota-plan.md §8, §5.5) =================
+/* ================= SYSTEM › UPDATES (docs/ota-plan.md §8, §5.5) =================
  * The UI never touches the network. A tap on CHECK NOW starts the updater (merakiplus_upd, shipped in the same release
  * directory) as a child process: `check` downloads and verifies only the signed manifest (+ notes) and writes nothing on
  * flash. The download happens only after the user picks AT NEXT START or INSTALL NOW on the install view (`install`):
@@ -4910,7 +4697,7 @@ static void clean_step(ms_t now){
  * a hung helper ends by its own deadlines). Default OFF: without a tap nothing is ever contacted. */
 #define UPD_STATUS "/tmp/merakiplus_upd.status"
 #define UPD_BTN_W 168
-#define LOGB_W 200                                   /* v6.27: the CHANGELOG pill under UPDATES' buttons */
+#define LOGB_W 200                                   /* the CHANGELOG pill under UPDATES' buttons */
 #define LOGB_Y 350
 #define LOGB_H 34
 #define UPD_NOTES 12                                       /* merakiplus_upd NOTES_N, tools/release_notes.py DEVICE_MAX_LINES */
@@ -4920,7 +4707,7 @@ static struct {
     int pid, op, mode, done_op, ok, reload;
     ms_t t_poll;
     int64_t t_check;                               /* wall clock (clk_utc) of the last finished check; 0 = none since start */
-    char result[16], error[16], phase[16], version[16], name[64], blocked[16], msg[160], notes[UPD_NOTES][64];   /* v6.27: 12 lines (was 4) */
+    char result[16], error[16], phase[16], version[16], name[64], blocked[16], msg[160], notes[UPD_NOTES][64];
     int pct;
 } upd;
 static const char* upd_helper(void){
@@ -4938,7 +4725,7 @@ static int upd_avail(void){
 }
 /* a release the helper staged and the launcher has not started yet (state pending, not the running release) */
 static int upd_staged(void){ return ota.pend[0]&&strcmp(ota.pend,ota.name); }
-static int upd_nnotes(void){ int n=0; for(int k=0;k<UPD_NOTES;k++) if(upd.notes[k][0]) n++; return n; }   /* v6.27: the signed notes' lines (0..12) */
+static int upd_nnotes(void){ int n=0; for(int k=0;k<UPD_NOTES;k++) if(upd.notes[k][0]) n++; return n; }   /* the signed notes' lines (0..12) */
 /* the install view is not possible (yet): helper missing, no launcher in slot B, this release on trial, the release needs another launcher */
 static int upd_lock_tx(int install){
     if(!upd_have()) return TX_UPD_L_NOHELPER;
@@ -4987,7 +4774,7 @@ static int upd_start(int op,int mode,ms_t now){
     if(op==UO_INSTALL&&!ver[0]){ size_t l=strcspn(ota.pend,"-"); snprintf(ver,sizeof ver,"%.*s",(int)(l<20?l:20),ota.pend); }
     char*av[10]; int k=0; av[k++]=h; av[k++]=(char*)(op==UO_CHECK?"check":"install"); av[k++]=(char*)"--status"; av[k++]=st;
     if(op==UO_INSTALL){ av[k++]=(char*)"--version"; av[k++]=ver; }
-    if(ota.name[0]){ av[k++]=(char*)"--running"; av[k++]=ota.name; }   /* the running release is never offered or staged again (a fresh trial after INSTALL NOW) */
+    if(ota.name[0]){ av[k++]=(char*)"--running"; av[k++]=ota.name; }   /* the running release is never offered or staged again */
     av[k]=NULL;
     int pid=upd_spawn(av);
     if(pid<=0){ toast_show(TR(TX_T_UPD_FAIL),C_ERR,now); return 0; }
@@ -5063,7 +4850,7 @@ static const char* upd_progress(char*o,size_t n){
     return o;
 }
 static void bye(int mode){ bye_mode=mode; view=V_BYE; xsel=-1; tr.type=TR_NONE; rip.on=0; toast.dur=0; static_dirty=1; run=0; }   /* the last frame freezes: no ripple/toast */
-/* SWITCH TO ORIGINAL NOW — BOOT.md §9.2, in the order the specification requires:
+/* SWITCH TO ORIGINAL NOW — docs/boot.md §9.2, in the order the specification requires:
  *   (0) last frame on screen   (1) stop own activity: close UART, touch grab and fb
  *   (2) fork + setsid + chdir /customer + LD_LIBRARY_PATH + execl ./demo_v9   (3) wait 400 ms, exit
  *   (4) the flag is not touched; no signals   (5) exit releases the rest   (6) log w. time + reason.
@@ -5124,9 +4911,8 @@ static void sys_confirm(ms_t now){
         clean_confirm(now);
     }
 }
-/* v6.8: the REVERT button on HOME has been removed. The same way out exists on SYSTEM: "SWITCH TO ORIGINAL NOW" is, in run.sh
- * mode, a plain exit (run.sh SIGCONTs; the reminder first if config has been saved), and in slot B boot it starts the
- * stock UI. In addition there is the switcher gesture and run.sh's trap. */
+/* The way out to the stock UI is on SYSTEM: "SWITCH TO ORIGINAL NOW" is, in run.sh mode, a plain exit (run.sh SIGCONTs; the
+ * reminder first if config has been saved), and in slot B boot it starts the stock UI. Also: the switcher gesture and run.sh's trap. */
 static void edit_step(int dir,int mult){
     Setting*s=&SET[sel]; if(s->flags&SF_LOCK) return;
     int v=edit_val+dir*s->step*mult;
@@ -5135,7 +4921,7 @@ static void edit_step(int dir,int mult){
     v=s->lo+((v-s->lo)/s->step)*s->step;              /* always on the stock picker's step grid */
     edit_val=v;
     if(s->flags&SF_BL) bl_set(edit_val);
-    if(s->flags&SF_LOCAL) lang_set(edit_val);          /* v6.3: live preview — the whole UI switches language immediately; SAVE makes it permanent */
+    if(s->flags&SF_LOCAL) lang_set(edit_val);          /* live preview — the whole UI switches language immediately; SAVE makes it permanent */
 }
 
 /* ---- hit-test ---- */
@@ -5143,10 +4929,10 @@ static int in_r(int x,int y,int rx,int ry,int rw,int rh){ return x>=rx&&x<rx+rw&
 static int in_c(int x,int y,int cx,int cy,int r){ int dx=x-cx,dy=y-cy; return dx*dx+dy*dy<=r*r; }
 static const int ACT_X[4]={150,210,270,330};
 #define ACT_Y 372
-#define HINT_W 304         /* v6.11: the chart area's hint lines (the chart itself is 244 wide; the hint text may use 304) */
+#define HINT_W 304         /* the chart area's hint lines (the chart itself is 244 wide; the hint text may use 304) */
 #define RDY_R0 23.0f       /* the readiness ring around a boiler icon: 3 px on the button's edge, outer edge 26 px — 7 px to the target text, 8 px to the neighbour */
 #define RDY_R1 26.0f
-#define ACT_LAB_Y 405      /* v6.17: each icon's target ("18.5 G", "36 G", "360 G", "65°") right under it — what a hold will do */
+#define ACT_LAB_Y 405      /* each icon's target ("18.5 G", "36 G", "360 G", "65°") right under it — what a hold will do */
 #define GEAR_Y 448
 #define GEAR_HW 32
 #define BC_RY (254-GS_BY)  /* the bean card: the ruler's offset (its baseline at y 254), the roast date button, the two buttons */
@@ -5156,11 +4942,11 @@ static const int ACT_X[4]={150,210,270,330};
 #define WH_P 42
 #define WH_HW 48
 static const int WH_X[3]={134,240,344};
-#define BACK_X0 (CX-44)    /* v6.11: close chevron in detail/system: 88 x 46 px tap area above the title */
+#define BACK_X0 (CX-44)    /* close chevron in detail/system: 88 x 46 px tap area above the title */
 #define BACK_Y0 34
 #define BACK_W 88
 #define BACK_H 46
-/* v6.17: a page's header = chevron (y 22..30) + title (y 44) + one line under it (y 70). The whole header is the close target. */
+/* a page's header = chevron (y 22..30) + title (y 44) + one line under it (y 70). The whole header is the close target. */
 #define PBACK_X0 (CX-80)
 #define PBACK_Y0 14
 #define PBACK_W 160
@@ -5168,19 +4954,16 @@ static const int WH_X[3]={134,240,344};
 #define PG_CHEV_Y 22
 #define PG_TITLE_Y 44
 #define PG_LIVE_Y 70
-/* v6.17: HOLD TO START on a feature page — same hold (HOLD_MS) and same guard as the HOME icon */
+/* HOLD TO START on a feature page — same hold (HOLD_MS) and same guard as the HOME icon */
 #define START_W 232
 #define START_H 48
 #define START_Y 350
 #define START_HIT_W 248
 #define START_HIT_Y 344
 #define START_HIT_H 60
-/* v6.13: the STOP buttons' tap areas (hit) and drawn pills. ONE button: same tap area as v6.6's STOP STEAM (180 x 56), the pill
- * 160 x 44 in F_S (v6.6-v6.12: 150 — "STOP WATER" / "STOP KVÆRN" are 123 / 122 px and need 14 px of space on each side).
- * TWO buttons (main activity + latched steam): two areas of 148 x 56 each side by side, no gap between; the pills 136 x 44 in F_XS. */
-/* v6.17: STOP is the most important control while something runs, so it is the largest and brightest thing below the numbers: ONE button
- * 216 x 54 in F_M (tap area 232 x 60), TWO buttons 152 x 54 in F_S (tap areas 160 x 60, no gap between) — bright red with white text
- * (v6.13-v6.16: 160 x 44 / 136 x 44 in a dark red that read as "disabled"). */
+/* STOP is the most important control while something runs, so it is the largest and brightest thing below the numbers: ONE button
+ * 216 x 54 in F_M (tap area 232 x 60), TWO buttons (main activity + latched steam) 152 x 54 in F_S (tap areas 160 x 60, no gap between),
+ * bright red with white text. */
 #define STOP_PILL1_W 216
 #define STOP_PILL2_W 152
 #define STOP_PILL_H 54
@@ -5193,10 +4976,10 @@ static int stop_font(int n){ return n>1?F_S:F_M; }
 static int diag_hint(int ph){ return ph==PH_ERROR||ph==PH_OFFLINE; }      /* HOME's hint line points to DIAGNOSTICS -> it is a tap target */
 static int hit_test(int x,int y,ms_t now){
     if(view==V_SPLASH||view==V_BYE||view==V_OFF||tr.type) return T_NONE;
-    if((view==V_SYS||view==V_DETAIL)&&in_r(x,y,BACK_X0,BACK_Y0,BACK_W,BACK_H)) return T_BACK;   /* v6.11: close chevron at the top */
+    if((view==V_SYS||view==V_DETAIL)&&in_r(x,y,BACK_X0,BACK_Y0,BACK_W,BACK_H)) return T_BACK;   /* close chevron at the top */
     if(view==V_SYS){
-        if(xsel==X_UPD&&in_r(x,y,CX-LOGB_W/2,LOGB_Y-6,LOGB_W,LOGB_H+12)) return T_LOG;   /* v6.27: CHANGELOG (also when the updater is missing) */
-        if(xsel==X_UPDI&&upd_nnotes()>4&&in_r(x,y,60,124,360,100)) return T_LOG;       /* v6.27: "+N MORE · CHANGELOG" */
+        if(xsel==X_UPD&&in_r(x,y,CX-LOGB_W/2,LOGB_Y-6,LOGB_W,LOGB_H+12)) return T_LOG;   /* CHANGELOG (also when the updater is missing) */
+        if(xsel==X_UPDI&&upd_nnotes()>4&&in_r(x,y,60,124,360,100)) return T_LOG;       /* "+N MORE · CHANGELOG" */
         if(sys_one()){ if(in_r(x,y,170,284,140,64)) return T_CANCEL; return T_NONE; }
         if(xsel==X_BOOTUI){ if(in_c(x,y,84,184,42)) return T_MINUS; if(in_c(x,y,396,184,42)) return T_PLUS; }
         if(xsel==X_DATE){ for(int k=0;k<3;k++) if(in_r(x,y,WH_X[k]-WH_HW,WH_Y-104,2*WH_HW,208)) return T_WH0+k; if(in_r(x,y,CX-132,346,130,54)) return T_ALT; if(in_r(x,y,CX+2,346,130,54)) return T_SAVE; return T_NONE; }
@@ -5215,19 +4998,19 @@ static int hit_test(int x,int y,ms_t now){
         return T_NONE;
     }
     if(page==PG_HOME){
-        if(sres.vis&&in_c(x,y,sres.xcx,SR_X_Y,SR_X_HIT)) return T_SRX;   /* issue #15: the result's ✕ */
+        if(sres.vis&&in_c(x,y,sres.xcx,SR_X_Y,SR_X_HIT)) return T_SRX;   /* the result's ✕ */
         int p=phase_raw(now), sk[2], sn=stop_btns(now,sk);
-        if(sn==1&&steam_hold_shown(now)){ Rect r=stop_hit(2,0); if(in_r(x,y,r.x0,r.y0,r.x1-r.x0,r.y1-r.y0)) return T_STOP; r=stop_hit(2,1); if(in_r(x,y,r.x0,r.y0,r.x1-r.x0,r.y1-r.y0)) return T_STEAMH; }   /* v6.20 */
-        else if(sn){ for(int i=0;i<sn;i++){ Rect r=stop_hit(sn,i); if(in_r(x,y,r.x0,r.y0,r.x1-r.x0,r.y1-r.y0)) return i?T_STOPS:T_STOP; } }   /* v6.13: STOP for grind/brew/water + latched steam */
+        if(sn==1&&steam_hold_shown(now)){ Rect r=stop_hit(2,0); if(in_r(x,y,r.x0,r.y0,r.x1-r.x0,r.y1-r.y0)) return T_STOP; r=stop_hit(2,1); if(in_r(x,y,r.x0,r.y0,r.x1-r.x0,r.y1-r.y0)) return T_STEAMH; }
+        else if(sn){ for(int i=0;i<sn;i++){ Rect r=stop_hit(sn,i); if(in_r(x,y,r.x0,r.y0,r.x1-r.x0,r.y1-r.y0)) return i?T_STOPS:T_STOP; } }   /* STOP for grind/brew/water + latched steam */
         else if(!phase_active(p)) for(int i=0;i<4;i++) if(in_c(x,y,ACT_X[i],ACT_Y,30)) return T_ACT0+i;
         { Rect b; if(bean_pill(&b)&&in_r(x,y,b.x0-4,b.y0-5,b.x1-b.x0+10,b.y1-b.y0+10)) return x>=b.x1-42?T_BEANX:T_BEAN; }
         if(pinfo_hit(x,y)) return T_PINFO;
-        if(diag_hint_shown()&&in_r(x,y,CX-HINT_W/2,236,HINT_W,58)) return T_DIAG;   /* v6.17: "TAP FOR DETAILS" (error / offline) */
+        if(diag_hint_shown()&&in_r(x,y,CX-HINT_W/2,236,HINT_W,58)) return T_DIAG;   /* "TAP FOR DETAILS" (error / offline) */
         if(clean_hint_shown()&&in_r(x,y,CX-HINT_W/2,236,HINT_W,58)) return T_CLEANH;   /* issue #25: "CLEANING IS DUE · TAP" */
-        if(in_r(x,y,CX-GEAR_HW,GEAR_Y-22,2*GEAR_HW,46)) return T_GEAR;          /* v6.11: the gear; v6.17: -> SYSTEM */
+        if(in_r(x,y,CX-GEAR_HW,GEAR_Y-22,2*GEAR_HW,46)) return T_GEAR;          /* the gear -> SYSTEM */
         return T_NONE;
     }
-    if(in_r(x,y,PBACK_X0,PBACK_Y0,PBACK_W,PBACK_H)) return T_BACK;              /* v6.17: every page but HOME closes with its header chevron */
+    if(in_r(x,y,PBACK_X0,PBACK_Y0,PBACK_W,PBACK_H)) return T_BACK;              /* every page but HOME closes with its header chevron */
     if(pg_list(page)){
         if(y>=LIST_VY0&&y<list_vy1(page)&&x>=64&&x<416){
             int n=page_rows(page);
@@ -5236,12 +5019,12 @@ static int hit_test(int x,int y,ms_t now){
         if(pg_feat(page)&&in_r(x,y,CX-START_HIT_W/2,START_HIT_Y,START_HIT_W,START_HIT_H)) return T_START;
         return T_NONE;
     }
-    if(page==PG_DIAG&&y>=LIST_VY0&&y<LIST_VY1){                      /* v6.9: the GRAPH pill (smooth / raw) */
-        float py=DG_GRAPH+12-scroll[PG_DIAG]; if(x>=CX-150&&x<CX+150&&y>=py-8&&y<py+36) return T_GRAPH;   /* v6.11: 44 px high (v6.10: 40) */
+    if(page==PG_DIAG&&y>=LIST_VY0&&y<LIST_VY1){                      /* the GRAPH pill (smooth / raw) */
+        float py=DG_GRAPH+12-scroll[PG_DIAG]; if(x>=CX-150&&x<CX+150&&y>=py-8&&y<py+36) return T_GRAPH;   /* 44 px high */
     }
     return T_NONE;
 }
-/* v6.13: STOP pressed (or the ctrl hook). Queues stop frame(s) and shows "STOPPING …"; stop_step() confirms when the bits are
+/* STOP pressed (or the ctrl hook). Queues stop frame(s) and shows "STOPPING …"; stop_step() confirms when the bits are
  * cleared ("… STOPPED"), or reports an error (no ACK after retransmit / not cleared within STOP_CONFIRM_MS). */
 static void stop_request(int kind,ms_t now){
     if(kind<ACT_GRIND||kind>ACT_STEAM) return;
@@ -5261,53 +5044,51 @@ static void stop_step(ms_t now){
 }
 static void log_open(ms_t now); static void log_enter(int from,int anim,ms_t now);
 static void activate(int t,ms_t now){
-    if(t==T_STOP||t==T_STOPS){ int sk[2]; stop_btns(now,sk); int k=sk[t==T_STOPS]; if(k!=ACT_NONE) stop_request(k,now); return; }   /* v6.13 */
-    if(t>=T_ACT0&&t<=T_ACT3){ nav_open(PG_GRIND+(t-T_ACT0),now); return; }          /* v6.17: a TAP opens the feature's page (v6.6-v6.16: only a toast "HOLD THE BUTTON TO START"); the HOLD still starts */
-    if(t==T_START||t==T_STEAMH){ const char*g=act_guard(t==T_STEAMH?ACT_STEAM:page-PG_GRIND,now); toast_show(g?g:TR(TX_T_HOLD_HINT),g?C_WARN:C_TXT,now); return; }   /* a tap on HOLD TO START (v6.20: or HOLD · STEAM): say what is missing */
-    if(t==T_GEAR){ nav_open(PG_SYS,now); return; }                                   /* v6.11; v6.17: -> SYSTEM */
+    if(t==T_STOP||t==T_STOPS){ int sk[2]; stop_btns(now,sk); int k=sk[t==T_STOPS]; if(k!=ACT_NONE) stop_request(k,now); return; }
+    if(t>=T_ACT0&&t<=T_ACT3){ nav_open(PG_GRIND+(t-T_ACT0),now); return; }          /* a TAP opens the feature's page; the HOLD still starts */
+    if(t==T_START||t==T_STEAMH){ const char*g=act_guard(t==T_STEAMH?ACT_STEAM:page-PG_GRIND,now); toast_show(g?g:TR(TX_T_HOLD_HINT),g?C_WARN:C_TXT,now); return; }   /* a tap on HOLD TO START (or HOLD · STEAM): say what is missing */
+    if(t==T_GEAR){ nav_open(PG_SYS,now); return; }                                   /* -> SYSTEM */
     if(t==T_BEAN){ tag_view_stored(now); return; }
     if(t==T_BEANX){ bean_exit(now); return; }
     if(t==T_SRX){ sr_dismiss(now); return; }                                         /* issue #15: dismiss the result -> the live HOME */
-    if(t==T_DIAG){ nav_open(PG_DIAG,now); return; }                                  /* v6.17 */
-    if(t==T_CLEANH){ clean_open(now); return; }
-    if(t==T_LOG){ log_open(now); return; }                                           /* v6.27: SYSTEM › UPDATES › CHANGELOG */                                      /* issue #25: the reminder on HOME -> the cleaning view (it closes back to HOME) */
-    if(t==T_BACK&&view==V_MAIN){ nav_back(now); return; }                            /* v6.17: a page's header chevron */
+    if(t==T_DIAG){ nav_open(PG_DIAG,now); return; }
+    if(t==T_CLEANH){ clean_open(now); return; }                                      /* issue #25: the reminder on HOME -> the cleaning view (it closes back to HOME) */
+    if(t==T_LOG){ log_open(now); return; }                                           /* SYSTEM › UPDATES › CHANGELOG */
+    if(t==T_BACK&&view==V_MAIN){ nav_back(now); return; }                            /* a page's header chevron */
     if(view==V_SYS&&xsel==X_CLEAN&&(t==T_BACK||t==T_CANCEL)){ if(t==T_BACK) clean_close(now); else clean_cancel(now); return; }   /* issue #25: the chevron always leaves (and disarms); the button is BACK / CANCEL / STOP / CLOSE */
-    if(t==T_BACK) t=T_CANCEL;                                                        /* v6.11: chevron = CANCEL/BACK */
-    if(t==T_GRAPH){ cd.raw=!cd.raw; hf.ok=0; return; }          /* v6.9: display only — no config, no frames, forgotten on restart */
-    if(t==T_PINFO){ char b[96]; snprintf(b,sizeof b,TR(TX_T_PINFO),p_anchor_bar(),P_ANCHOR_RAW); toast_show(b,C_TXT,now); return; }   /* v6.10: the basis for ≈BAR */
+    if(t==T_BACK) t=T_CANCEL;                                                        /* chevron = CANCEL/BACK */
+    if(t==T_GRAPH){ cd.raw=!cd.raw; hf.ok=0; return; }          /* display only — no config, no frames, forgotten on restart */
+    if(t==T_PINFO){ char b[96]; snprintf(b,sizeof b,TR(TX_T_PINFO),p_anchor_bar(),P_ANCHOR_RAW); toast_show(b,C_TXT,now); return; }   /* the basis for ≈BAR */
     if(t==T_CANCEL){ if(view==V_SYS&&xsel==X_DATE){ dte_close(now); return; } if(view==V_SYS){ sys_close(now); return; } if(!sav.active) detail_close(now); return; }
     if(t==T_SAVE){ if(view==V_SYS){ sys_confirm(now); return; } save_begin(now); return; }
     if(t==T_DATE){ dte_open(now); return; }
     if(t>=T_WH0&&t<=T_WH2){ dte_tap(t-T_WH0,tch.y); return; }
     if(t==T_ALT&&view==V_SYS&&xsel==X_DATE){ dte_save(0,now); return; }
     if(t==T_ALT&&view==V_SYS&&xsel==X_TAG){ tag_confirm(now); return; }
-    if(t==T_ALT){ if(view==V_SYS&&xsel==X_UPDI) upd_start(UO_INSTALL,UM_NEXT,now); return; }   /* OTA phase 3: AT NEXT START */
+    if(t==T_ALT){ if(view==V_SYS&&xsel==X_UPDI) upd_start(UO_INSTALL,UM_NEXT,now); return; }   /* AT NEXT START */
     if(t>=T_ROW0){
         Row r[ROW_MAX]; int n=rows_get(page,r), k=t-T_ROW0; if(k>=n) return;
         if(r[k].kind==RK_SET) detail_open(r[k].a,now);
         else if(r[k].kind==RK_SEC) sec_toggle(r[k].a);
         else if(r[k].kind==RK_X&&r[k].a==X_TAG) tag_view_stored(now);   /* CoffeeSense NFC: SYSTEM > NFC TAGS > BEAN CARD */
         else if(r[k].kind==RK_X) sys_open(r[k].a,now);                 /* system action (SYSTEM > STOCK UI) */
-        else if(r[k].kind==RK_UPD) sys_open(X_UPD,now);                /* OTA phase 3: SYSTEM > UPDATES */
+        else if(r[k].kind==RK_UPD) sys_open(X_UPD,now);                /* SYSTEM > UPDATES */
         else if(r[k].kind==RK_CLEAN) clean_open(now);                  /* issue #25: SYSTEM > CLEANING */
         else nav_open(PG_DIAG,now);
         return;
     }
 }
 enum { TE_DOWN, TE_MOVE, TE_UP };
-/* v6.11: SWIPE GUARD. Page switch only for a gesture that STARTED horizontally (axis lock at the first 14 px), is >= 60 px long and
- * at most ~30° from horizontal (|dx| >= 1.7·|dy|). v6.10 allowed |dy| <= 50 regardless of direction, so a diagonal drag (e.g. dx 70, dy 45) on a
- * list that started slightly horizontal switched page. A gesture that starts vertically can never switch page — not even
- * on pages without scrolling (HOME).
- * v6.17: there is no carousel any more. The only horizontal gesture is "swipe RIGHT = back" (same guard), on every page and editor
- * except HOME — a shortcut for the visible chevron. A swipe LEFT does nothing, and nothing on HOME reacts to a swipe. */
+/* SWIPE GUARD. A gesture that STARTED horizontally (axis lock at the first 14 px), is >= 60 px long and at most ~30° from horizontal
+ * (|dx| >= 1.7·|dy|) is a swipe; a diagonal drag must not switch page. A gesture that starts vertically never does, not even on pages
+ * without scrolling (HOME). The only horizontal gesture is "swipe RIGHT = back" (same guard), on every page except HOME — a shortcut
+ * for the visible chevron. A swipe LEFT does nothing, and nothing on HOME reacts to a swipe. */
 static int swipe_h(int axis,int dx,int dy){ return axis==1&&abs(dx)>=60&&10*abs(dx)>=17*abs(dy); }
-/* v6.11: swipe DOWN (>= 70 px, vertically locked, |dy| >= 1.7·|dx|) closes the detail/system view like CANCEL — not if
+/* swipe DOWN (>= 70 px, vertically locked, |dy| >= 1.7·|dx|) closes the detail/system view like CANCEL — not if
  * the gesture started on −/+ (there the press-down has already changed the value) */
 static int swipe_down(int axis,int target,int dx,int dy){ return axis==2&&dy>=70&&10*dy>=17*abs(dx)&&target!=T_MINUS&&target!=T_PLUS; }
-/* ================= v6.14: the physical POWER BUTTON (UI_v6.md §19 + CHANGES-v6.14) =================
- * The bug: the button did nothing in merakiplus — only the touch node (event0) was read. The button is the k62091 node (/dev/input/event1,
+/* ================= the physical POWER BUTTON (docs/ui-guide.md §19) =================
+ * The button is the k62091 node (/dev/input/event1,
  * "Handlers=kbd event1", EV=3 = SYN+KEY, one key). The stock semantics, reversed from demo_v9 (symbols preserved) + the MCU firmware:
  *  - app_powerKey_thread 0x140AB4: open("/dev/input/event1", O_RDWR) — NO EVIOCGRAB; reads struct input_event; for EVERY
  *    EV_KEY (the code is not checked) value is stored in app+0x15A8 (1 = down, 0 = released).
@@ -5362,11 +5143,11 @@ static int pw_cmd8(uint8_t b[15],const struct tm*tm,int ad,int ah,int am){
     b[7]=(uint8_t)tm->tm_hour; b[8]=(uint8_t)tm->tm_min; b[9]=(uint8_t)tm->tm_sec; b[10]=(uint8_t)ad; b[11]=(uint8_t)ah; b[12]=(uint8_t)am;
     uint16_t c=crc16(b,13); b[13]=c&0xFF; b[14]=c>>8; return 15;
 }
-/* v6.16: the cmd8 date/time is stock's model time (_refresh_systime: SoC UTC + zone + DST) — v6.14 used localtime() of the SoC,
- * i.e. UTC on the device (no TZ). The MCU sets its RTC from these bytes, so the alarm below is compared against the same local time.
+/* The cmd8 date/time is stock's model time (_refresh_systime: SoC UTC + zone + DST), not the SoC's localtime() (UTC on the device,
+ * no TZ). The MCU sets its RTC from these bytes, so the alarm below is compared against the same local time.
  * PREVIEW/selftest: clk_fake (default 2026-11-18 15:35:28 UTC = 16:35:28 in zone #48 without DST). */
 static void pw_now_tm(struct tm*tm){ clk_now(tm); }
-/* v6.16: pre-arm state (the cmd8 alarm while on) — see sched_step() */
+/* pre-arm state (the cmd8 alarm while on) — see sched_step() */
 static struct { int sent,ad,ah,am,f8_ok,src; long n_sent,n_ack,mcu_rs; ms_t t_sent; uint8_t f8[15]; } arm;
 static void pw_ack8(const uint8_t*p){ if(pw.f8_ok&&!memcmp(p,pw.f8+3,10)) pw.n_ack8++; if(arm.f8_ok&&!memcmp(p,arm.f8+3,10)) arm.n_ack++; }
 /* for the OFF view: an open detail is reverted (light/language preview back), no transition, no ripple, no held start */
@@ -5377,8 +5158,8 @@ static void pw_view(int v){
     static_dirty=1; force_all=1; ui_kick=1;
 }
 static void pw_off_begin(ms_t now){
-    /* v6.16: the alarm = the next pre-heat occurrence, exactly as stock's performSleepActions -> powerOffSend(day, hour, minute);
-     * no schedule (or no valid clock) -> 0/0/0 as in v6.14 */
+    /* the alarm = the next pre-heat occurrence, exactly as stock's performSleepActions -> powerOffSend(day, hour, minute);
+     * no schedule (or no valid clock) -> 0/0/0 */
     struct tm tm; int ad,ah,am; pw_now_tm(&tm); sched_alarm(clk_utc(),&ad,&ah,&am,NULL);
     pw_cmd8(pw.f8,&tm,ad,ah,am); pw.f8_ok=1; uart_send(pw.f8,15); arm.sent=0;   /* the off frame supersedes any pre-arm */
     pw.state=PW_OFFING; pw.t_req=pw.t_state=now; pw.push_set=0; pw.t_peek=0; pw.t_on1=0; pw.n_off++;
@@ -5389,7 +5170,7 @@ static void pw_fail(ms_t now){   /* PowerOff did not get through: back to ON (th
 }
 static void pw_on(ms_t now){
     pw.state=PW_ON; pw.t_state=now; pw.t_on1=0; pw.t_peek=0; pw.n_on++;
-    arm.sent=0;                          /* v6.16: the MCU woke = CPU reset (0x326): its RAM alarm is gone -> sched_step re-arms */
+    arm.sent=0;                          /* the MCU woke = CPU reset (0x326): its RAM alarm is gone -> sched_step re-arms */
     if(bl_is_off) bl_power(1);
     proto_keepawake(now,1);              /* PowerOn (sub0=[1]) + awake (sub1=[0]) — the same two frames as at startup (stock: app_init PowerOn) */
     pw_view(V_MAIN); toast_show(TR(TX_T_PW_ON),C_OK,now);
@@ -5398,7 +5179,7 @@ static void pw_wake(ms_t now){ pw.state=PW_WAKING; pw.t_state=now; pw.t_on1=0; p
 /* button event from the k62091 node (all EV_KEY codes, like stock); value 2 (autorepeat) does not exist on the node and is ignored */
 static void pw_key(int code,int val,ms_t now){
     pw.n_ev++; pw.key_code=code; pw.key_val=val; pw.t_key=now; ui_kick=1;
-    idle_kick(now);                      /* v6.16 */
+    idle_kick(now);
     if(val==1&&!pw.key_down){
         pw.key_down=1; pw.t_press=pw.t_down=now; pw.key_fired=0; pw.blk_shown=0; pw.n_press++;
         if(pw.state==PW_OFF){ pw.key_fired=1; pw_wake(now); }
@@ -5448,17 +5229,17 @@ static void pw_step(ms_t now){
         break;
     }
 }
-/* ================= v6.16: pre-arm + one-shot use + auto off (the stock semantics are at "TIME & SCHEDULING") =================
+/* ================= pre-arm + one-shot use + auto off (the stock semantics are at "TIME & SCHEDULING") =================
  * PRE-ARM: while ON (link, word 0 = 1, boot push done, write queue idle, not read-only) the alarm stock would send at power-off
  * (sched_alarm) is sent ahead with the same 15-byte cmd8 whenever it differs from what this MCU session last got: after a start,
  * after an MCU restart/wake (its RAM alarm is gone), after a schedule change, and once a day when the occurrence moves on.
  * Never while turning off/off (the power-off frame carries the alarm itself). No schedule and nothing armed -> nothing is sent
- * (v6.15 traffic unchanged); disarming sends alarm 0/0/0 once. At most one cmd8 per ARM_GAP_MS.
+ * Disarming sends alarm 0/0/0 once. At most one cmd8 per ARM_GAP_MS.
  * ONE-SHOT: once its occurrence (once_at) is a minute in the past it is switched off and saved (stock: deal_preheat_data at start).
  * AUTO OFF: no touch, no button and no activity (any active phase, not only brew/steam/grind) for N minutes -> the same power-off as
  * the button (pw_off_begin: cmd8 w. the alarm, 80 ms, cmd6 sub0 len2 [0,0]); a toast warns 30 s before. Only when the power-off
  * itself would be allowed (link, word 0 = 1, not read-only, no SAVE in flight). Stock: fixed 30 min (SleepRefresh 0x149268);
- * v6.23: 30 min is also merakiplus's default (AO_DEF) — OFF only when the user chose OFF. */
+ * 30 min is also merakiplus's default (AO_DEF); OFF only when the user chose OFF. */
 #define ARM_GAP_MS   5000
 #define AO_WARN_MS  30000
 static ms_t idle_t0=0; static int ao_warned=0; static long ao_n=0;
@@ -5487,7 +5268,7 @@ static void sched_step(ms_t now){
     if(left<=AO_WARN_MS&&!ao_warned){ ao_warned=1; toast_show(TR(TX_T_AUTOOFF_SOON),C_WARN,now); toast.dur=AO_WARN_MS; ui_kick=1; }
     if(left<=0){ ao_n++; idle_kick(now); pw_off_begin(now); }
 }
-/* ================= v6.18: SOUND — start jingle + one ready tone PER BOILER (docs/audio.md, UI_v6.md "CHANGES-v6.18") =================
+/* ================= SOUND — start jingle + one ready tone PER BOILER (docs/audio.md) =================
  * STOCK (demo_v9, reversed): one sound thread (playpthread_init 0x137478 -> deal_play 0x13725C) waits on a semaphore that
  * set_volumn_type 0x1374B8 posts with a slot 0..10 (0x1A588C); the slot picks a file under /customer/audio/ (slide, keyboard,
  * LackWater, toasterror, fault, power, preheatCompele, nfc, brewcOrMilk x2, milkTempHight) and plays it with
@@ -5508,7 +5289,7 @@ static void sched_step(ms_t now){
  *  - ONCE per heat-up; RE-ARM only after that boiler has really cooled: stage <= 30, or 15.0 °C below its ready point (so the
  *    dips of a brew or a steam session never re-trigger it).
  *  - START JINGLE once per power-on: OFF/sleep -> on, and the first "on" after a cold boot of the display (SoC uptime < 120 s).
- *  - v6.19: at EVERY "on" (power-on with the jingle, and a Meraki+ start on a machine that was already on — switch from the stock
+ *  - At EVERY "on" (power-on with the jingle, and a Meraki+ start on a machine that was already on — switch from the stock
  *    UI, watchdog restart — without it) a boiler that is already hot (stage 100, decided over the first SND_SETTLE_MS so stale
  *    first samples do not count) counts as announced: a ready tone only for a real cold -> hot transition during the session
  *    (stock plays preheatCompele right after its logo even when both are hot; the user found jingle + 2 tones redundant).
@@ -5531,7 +5312,7 @@ enum { SE_JINGLE=0, SE_READY_E, SE_READY_S, SE_PREVIEW, NSE };
 static const char*const SE_KEY[NSE]={"start_jingle","boiler_ready_extract","boiler_ready_steam","preview"};
 enum { SO_PLAYED=0, SO_OFF, SO_MUTED, SO_SUPPRESSED, SO_NOPLAYER, SO_DROPPED, NSO };
 static const char*const SO_KEY[NSO]={"played","off","muted","suppressed","noplayer","dropped"};
-/* v6.21: the helper and the WAVs live in the UI's own release directory (ota.dir; legacy: /new_customer/merakiplus) */
+/* the helper and the WAVs live in the UI's own release directory (ota.dir; legacy: /new_customer/merakiplus) */
 static const char*const SND_WAV[NSE]={"start.wav","ready_extract.wav","ready_steam.wav","ready_extract.wav"};
 static const char* snd_path_of(int ev){ static char b[NSE][360]; snprintf(b[ev],sizeof b[ev],"%s/audio/%s",ota.dir[0]?ota.dir:OTA_DIR,SND_WAV[ev]); return b[ev]; }
 static const char* snd_helper(void){ static char b[360]; snprintf(b,sizeof b,"%s/merakiplus_snd",ota.dir[0]?ota.dir:OTA_DIR); return b; }
@@ -5656,7 +5437,7 @@ static void snd_tick(ms_t now){
         int power_on=snd.seen_off||snd.cold_boot;
         snd.st=2; snd.t_on=now; snd.cold_boot=0;
         if(power_on) snd_emit(SE_JINGLE,now);
-        snd.settle=1;          /* v6.19: power-on too — a boiler already hot now is announced (only the jingle plays); before: both armed */
+        snd.settle=1;          /* power-on too: a boiler already hot now is announced (only the jingle plays) */
     }
     if(snd.settle){            /* "already hot?" = the LAST sample of the window: the first ones after a (re)start / wake may be stale */
         for(int b=0;b<2;b++){ snd.ready[b]=snd_ready(b); snd.armed[b]=!snd.ready[b]; }
@@ -6055,8 +5836,8 @@ static void diag_nfc_text(char rd[28],uint32_t*rc,char key[28],uint32_t*kc,char 
 }
 static void ui_touch(int ev,int x,int y,ms_t now){
     ui_kick=1;
-    idle_kick(now);                                                  /* v6.16: every touch restarts the auto-off timer (stock touch_feedback_cb) */
-    if(pw_touch(ev,now)) return;                                     /* v6.14: off — the screen shows only the OFF page */
+    idle_kick(now);                                                  /* every touch restarts the auto-off timer (stock touch_feedback_cb) */
+    if(pw_touch(ev,now)) return;                                     /* off: the screen shows only the OFF page */
     if(ev==TE_DOWN){
         memset(&tch,0,sizeof tch); tch.down=1; tch.x0=tch.x=x; tch.y0=tch.y=y; tch.t0=now;
         tch.target=hit_test(x,y,now); tch.scroll0=scroll[page];
@@ -6068,8 +5849,8 @@ static void ui_touch(int ev,int x,int y,ms_t now){
     } else if(ev==TE_MOVE&&tch.down){
         tch.x=x; tch.y=y; int dx=x-tch.x0, dy=y-tch.y0;
         if(!tch.moved&&(abs(dx)>14||abs(dy)>14)){
-            tch.moved=1; tch.axis=abs(dy)>abs(dx)?2:1;                       /* v6.11: axis lock at first movement (1 = horizontal, 2 = vertical) */
-            if(view==V_MAIN&&page!=PG_HOME&&tch.axis==2&&tch.y0>=LIST_VY0) tch.scrolling=1;   /* lists + DIAGNOSE (v6.17: a drag that starts on the header is the close gesture) */
+            tch.moved=1; tch.axis=abs(dy)>abs(dx)?2:1;                       /* axis lock at first movement (1 = horizontal, 2 = vertical) */
+            if(view==V_MAIN&&page!=PG_HOME&&tch.axis==2&&tch.y0>=LIST_VY0) tch.scrolling=1;   /* lists + DIAGNOSE (a drag that starts on the header is the close gesture) */
         }
         if(tch.scrolling) scroll[page]=clampf(tch.scroll0-dy,0,scroll_max(page));
         if(tch.moved&&tch.target>=T_WH0&&tch.target<=T_WH2&&view==V_SYS&&xsel==X_DATE) dte_drag(tch.target-T_WH0,dy,now);
@@ -6078,12 +5859,12 @@ static void ui_touch(int ev,int x,int y,ms_t now){
         if(tch.scrolling) return;
         if(dte.drag>=0){ dte_release(now); return; }                           /* a wheel was dragged: never a swipe */
         int stepper=tch.target==T_MINUS||tch.target==T_PLUS;
-        if(!tr.type&&dx>0&&swipe_h(tch.axis,dx,dy)&&!stepper){                 /* v6.17: swipe right = back (the chevron's shortcut) */
+        if(!tr.type&&dx>0&&swipe_h(tch.axis,dx,dy)&&!stepper){                 /* swipe right = back (the chevron's shortcut) */
             if(view==V_MAIN&&page!=PG_HOME){ nav_back(now); return; }
             if(view==V_DETAIL||view==V_SYS){ activate(T_CANCEL,now); return; }
         }
-        if((view==V_DETAIL||view==V_SYS)&&!tr.type&&swipe_down(tch.axis,tch.target,dx,dy)){ activate(T_CANCEL,now); return; }   /* v6.11: swipe down = close */
-        if(view==V_MAIN&&page!=PG_HOME&&!tr.type&&tch.y0<LIST_VY0&&swipe_down(tch.axis,tch.target,dx,dy)){ nav_back(now); return; }   /* v6.17: pulling the header down closes a page (inside the list a vertical drag scrolls) */
+        if((view==V_DETAIL||view==V_SYS)&&!tr.type&&swipe_down(tch.axis,tch.target,dx,dy)){ activate(T_CANCEL,now); return; }   /* swipe down = close */
+        if(view==V_MAIN&&page!=PG_HOME&&!tr.type&&tch.y0<LIST_VY0&&swipe_down(tch.axis,tch.target,dx,dy)){ nav_back(now); return; }   /* pulling the header down closes a page (inside the list a vertical drag scrolls) */
         if(!tch.moved&&tch.target&&!tch.fired&&tch.target!=T_MINUS&&tch.target!=T_PLUS&&hit_test(tch.x,tch.y,now)==tch.target) activate(tch.target,now);
     }
 }
@@ -6095,28 +5876,28 @@ typedef struct { int ph,eff; uint32_t hi,lo; char hero[16]; const char*unit; cha
                  int sk,conc; const char*chip,*badge;
                  char hint1[72]; const char*hint2,*hint3; uint32_t hc1; char hint2b[72]; char alab[4][16]; int clk, brand, scale;
                  int res, chx; char chipb[48]; uint32_t lcol; int tw; } HomeM;   /* issue #37: tw = the shot time is the hero, the weight is stat 0. issue #15: res = the persistent result is shown (chip text in chipb, chip x, the added line's colour or 0) */
-                 /* v6.17: alab = each icon's target, drawn under it */   /* v6.11: empty-state hint in the chart area (only when the chart is inactive) */   /* v6.6: steam class, concurrent steam, chip text, steam marker (NULL = none) */
+                 /* alab = each icon's target, drawn under it */   /* empty-state hint in the chart area (only when the chart is inactive) */   /* steam class, concurrent steam, chip text, steam marker (NULL = none) */
 /* the three stat labels per HOME state (the selftest measures each trio against the columns, in both languages) */
 enum { SS_IDLE=0, SS_BREW, SS_GRIND, SS_WATER, SS_STEAM, SS_BREW_M, SS_GRIND_M, SS_WATER_M, NSS };   /* _M: concurrent steam — the 3rd field is the milk temperature */
 _Static_assert(SS_GRIND_M-SS_GRIND==SS_BREW_M-SS_BREW&&SS_WATER_M-SS_WATER==SS_BREW_M-SS_BREW,"SS_*_M must be at the same offset from SS_*");
 static const short STAT_SET[NSS][3]={
- [SS_IDLE] ={TX_ST_GROUP,TX_ST_BREWBOILER,TX_ST_STEAMBOILER},   /* at rest: the three temperatures (v6.6-v6.25: GROUP · STEAM · WEIGHT) */
+ [SS_IDLE] ={TX_ST_GROUP,TX_ST_BREWBOILER,TX_ST_STEAMBOILER},   /* at rest: the three temperatures */
  [SS_BREW] ={TX_ST_TIME,TX_ST_BAR,TX_ST_FLOW},
  [SS_GRIND]={TX_ST_TIME,TX_ST_CURRENT,TX_ST_GRINDSTEP},
  [SS_WATER]={TX_ST_TIME,TX_ST_FLOW,TX_ST_BOILER},
- [SS_STEAM]={TX_ST_TIME,TX_ST_BOILER,TX_ST_LEVEL},          /* v6.11: BOILER (the steam context) — "STEAM" next to "LEVEL" reads as "STEAM LEVEL" */
+ [SS_STEAM]={TX_ST_TIME,TX_ST_BOILER,TX_ST_LEVEL},          /* BOILER (the steam context): "STEAM" next to "LEVEL" reads as "STEAM LEVEL" */
  [SS_BREW_M] ={TX_ST_TIME,TX_ST_BAR,TX_ST_MILK},
  [SS_GRIND_M]={TX_ST_TIME,TX_ST_CURRENT,TX_ST_MILK},
  [SS_WATER_M]={TX_ST_TIME,TX_ST_FLOW,TX_ST_MILK},
 };
 #define STAT_PITCH 94
-#define STAT_GAP 16        /* v6.11: minimum space between two stat labels (v6.10: 6 px — "GROUP STEAM BOILER WEIGHT" read as one line) */
-#define SUB_X0 72          /* the HOME subline's area (v6.3: 336 px — also room for °F values and the English texts) */
+#define STAT_GAP 16        /* minimum space between two stat labels (6 px: "GROUP STEAM BOILER WEIGHT" read as one line) */
+#define SUB_X0 72          /* the HOME subline's area (336 px: also room for °F values and the English texts) */
 #define SUB_W 336
 static HomeM hm;
 static int steam_target(void){ return reg_seen[25]?reg[25]:sv(S_STEAMT); }
-#define MILK_RISE10 39     /* the milk probe keeps rising approx. 3.9 °C after auto-stop (STEAMLIVE §5.2: 650 -> 689 in ~11 s) */
-/* v6.9: the hero filter (median-3 + EMA at a 10 Hz rate). key = phase<<8 | source word, set = setpoint/target: if either changes,
+#define MILK_RISE10 39     /* the milk probe keeps rising approx. 3.9 °C after auto-stop (650 -> 689 in ~11 s) */
+/* the hero filter (median-3 + EMA at a 10 Hz rate). key = phase<<8 | source word, set = setpoint/target: if either changes,
  * the number snaps to the raw value. Returns the shown value in raw units (rounded) — RAW when DIAGNOSE → GRAPH is RAW. */
 static int hero_v(int key,int raw,int set,ms_t now){
     if(cd.raw){ hf.ok=0; return raw; }
@@ -6127,7 +5908,7 @@ static int hero_v(int key,int raw,int set,ms_t now){
     }
     return (int)lroundf(hf.f.y);
 }
-/* v6.16: HOME texts — the top line (local clock as stock's update_time; wordmark while the clock is not set) and the planned pre-heat */
+/* HOME texts — the top line (local clock as stock's update_time; wordmark while the clock is not set) and the planned pre-heat */
 #define HOME_BRAND_Y 54
 static int home_clock_text(char*b,size_t n){
     struct tm lt; if(!clk_now(&lt)) return 0;
@@ -6148,7 +5929,7 @@ static int sr_shown(ms_t now){
 static void sr_secs(char*b,size_t n,int ms){ if(ms<0) ms=0; snprintf(b,n,"%d.%d %s",ms/1000,(ms%1000)/100,TR(TX_U_S)); }
 /* the result as HOME's model: the same fields the live view fills, so draw_home draws it with the same widgets (+ the ✕, the frozen
  * curve and the coloured line in the third stat field) */
-#define WMAN_GAUGE 3000.f    /* v6.22: MANUAL hot water — the gauge is full at 300 g (0.1 g); there is no target */
+#define WMAN_GAUGE 3000.f    /* MANUAL hot water: the gauge is full at 300 g (0.1 g); there is no target */
 static void sr_model(HomeM*m,ms_t now){
     char a[24],b[24],tb[24]; int k=sres.kind, shot=k==SRK_SHOT, wg=k==SRK_GRIND||k==SRK_WATER;
     int cph=shot?PH_DONE:(k==SRK_GRIND?PH_GRIND:(k==SRK_WATER?PH_WATER:PH_STEAM));     /* the colour: DONE for a shot, else the activity's own */
@@ -6194,7 +5975,7 @@ static void sr_model(HomeM*m,ms_t now){
     { int w=text_w(m->chip,F_S)+40, tot=w+10+2*SR_X_R; m->chx=CX-tot/2; sres.xcx=m->chx+w+10+SR_X_R; }   /* chip + ✕, centred together */
 }
 /* the rest face follows the brew scale: something on it (>= 2.0 g for 0.4 s) -> the hero is its weight; empty (< 1.0 g for 1.5 s)
- * -> back to the clock. Display only; word 39 conditioned + deadband (w_disp), as the WEIGHT stat showed it up to v6.25. */
+ * -> back to the clock. Display only; word 39 conditioned + deadband (w_disp). */
 #define SCALE_ON10 20
 #define SCALE_OFF10 10
 #define SCALE_ON_MS 400
@@ -6232,23 +6013,23 @@ static void home_model(ms_t now){
     char a[16],b[16]; int ss=SS_IDLE;
     if(e!=PH_READY&&e!=PH_HEAT) scale_reset();                      /* the scale face starts fresh after an activity */
     if(e==PH_GRIND||e==PH_WATER||e==PH_PRE||e==PH_EXT){
-        int wm=e==PH_WATER&&wd.man;                                  /* v6.22: MANUAL hot water has no target — it runs until STOP */
+        int wm=e==PH_WATER&&wd.man;                                  /* MANUAL hot water has no target: it runs until STOP */
         int tgt=(e==PH_GRIND)?sv(S_GRINDW):(e==PH_WATER?(wm?0:sv(S_HOTW)):sv(S_BREWW));
         int src=wm?39:wsl.src, offset=wm?water_net.offset10:0;
-        int w=wdbi(hero_v(ph<<8|src,s16(src)-offset,wm?offset:tgt,now)); if(w<0&&(wm||w>-30))w=0; if(w<-999)w=-999; if(w>9999)w=9999;   /* v6.9: conditioned, deadband */
+        int w=wdbi(hero_v(ph<<8|src,s16(src)-offset,wm?offset:tgt,now)); if(w<0&&(wm||w>-30))w=0; if(w<-999)w=-999; if(w>9999)w=9999;   /* conditioned, deadband */
         fmt_fix(m->hero,sizeof m->hero,w,1); m->unit=TR(TX_U_G);
         fmt_fix(a,sizeof a,tgt,1);
-        snprintf(m->label,sizeof m->label,"%s",TR(e==PH_GRIND?TX_H_DOSE:TX_H_CUP));   /* v6.17: the target is said ONCE — in the sub-line ("STOPS AT 36.0 G"); v6.16 had it in the label too */
+        snprintf(m->label,sizeof m->label,"%s",TR(e==PH_GRIND?TX_H_DOSE:TX_H_CUP));   /* the target is said ONCE: in the sub-line ("STOPS AT 36.0 G") */
         if(ph==PH_DONE) snprintf(m->sub,sizeof m->sub,TR(TX_H_DONE_IN),tb);
         else if(wm) snprintf(m->sub,sizeof m->sub,"%s",TR(TX_H_WATER_MAN));
         else snprintf(m->sub,sizeof m->sub,TR(TX_H_AUTOSTOP_G),a);
         float fr=tgt>0? (float)w/tgt : 0;
         if(e==PH_PRE||e==PH_EXT){
-            float pd=p_disp(now);                                   /* v6.9: gauge + BAR = conditioned pressure (like the chart) */
+            float pd=p_disp(now);                                   /* gauge + BAR = conditioned pressure (like the chart) */
             m->gf=clampf(pd/1600.f,0,1); m->pf=clampf(fr,0,1); m->pvis=1; ss=SS_BREW;
             snprintf(m->svv[0],16,"%s",tb);
-            if(cd.raw) snprintf(m->svv[1],16,"%d",(int)lroundf(pd));   /* v6.10: the RAW view = word 51 as a raw number (label PRESSURE RAW) */
-            else { float pb=p_bar(pd); if(pb<0) snprintf(m->svv[1],16,"%s",TR(TX_ST_PULSE)); else snprintf(m->svv[1],16,"%.1f",pb); }   /* v6.10: ≈bar, pulse > 20 bar = no number */
+            if(cd.raw) snprintf(m->svv[1],16,"%d",(int)lroundf(pd));   /* the RAW view = word 51 as a raw number (label PRESSURE RAW) */
+            else { float pb=p_bar(pd); if(pb<0) snprintf(m->svv[1],16,"%s",TR(TX_ST_PULSE)); else snprintf(m->svv[1],16,"%.1f",pb); }   /* ≈bar; pulse > 20 bar = no number */
             snprintf(m->svv[2],16,"%u",reg[52]);
             if(ph!=PH_DONE){                                        /* issue #37: while brewing the SHOT TIME is the hero — the weight stops itself
                                                                      * (STOPS AT …), the time is what says grind finer / coarser. The weight moves
@@ -6259,17 +6040,17 @@ static void home_model(ms_t now){
             }
         } else {
             m->gf=clampf(fr/1.15f,0,1); m->gmark=1/1.15f;
-            if(wm){ m->gf=clampf((float)w/WMAN_GAUGE,0,1); m->gmark=-1; }   /* v6.22: no target mark; the ring fills over WMAN_GAUGE */
+            if(wm){ m->gf=clampf((float)w/WMAN_GAUGE,0,1); m->gmark=-1; }   /* no target mark; the ring fills over WMAN_GAUGE */
             snprintf(m->svv[0],16,"%s",tb);
             if(e==PH_GRIND){ ss=SS_GRIND; snprintf(m->svv[1],16,"%u",reg[58]); snprintf(m->svv[2],16,"%d",s16(37)); }   /* SIZE = word 37 (signed: 0x181E can report down to -3 on a 0..40 scale) */
             else { ss=SS_WATER; snprintf(m->svv[1],16,"%u",reg[52]); fmt_t10(b,sizeof b,reg[40],1); snprintf(m->svv[2],16,"%s°",b); }
         }
-        /* v6.6: steam CONCURRENT with the main activity (e.g. flush during brew, work_sta 5327): weight and gauge
+        /* steam CONCURRENT with the main activity (e.g. flush during brew, work_sta 5327): weight and gauge
          * stay, the steam marker is shown, and the 3rd stat field becomes the milk temperature */
         if(stm.kind!=SK_NONE&&phase_active(ph)){ m->conc=1; m->sk=stm.kind; ss+=SS_BREW_M-SS_BREW; fmt_t10(b,sizeof b,reg[48],1); snprintf(m->svv[2],16,"%s°",b); }
     } else if(e==PH_STEAM){
         int sk=(ph==PH_DONE)?stm.last_kind:stm.kind, tgt=steam_target(); m->sk=sk;
-        int mk=hero_v(ph<<8|48,reg[48],tgt*4+sk,now);              /* v6.9: conditioned milk temperature */
+        int mk=hero_v(ph<<8|48,reg[48],tgt*4+sk,now);              /* conditioned milk temperature */
         fmt_t10(m->hero,sizeof m->hero,mk,1); m->unit=t_unit(); ss=SS_STEAM;
         fmt_t10(a,sizeof a,tgt,1);
         m->gf=clampf((mk-200)/600.f,0,1);
@@ -6279,7 +6060,7 @@ static void home_model(ms_t now){
             else snprintf(m->sub,sizeof m->sub,"%s",TR(TX_H_WAND_NOSTOP));
             m->gmark=-1;
         } else {                    /* latched (AUTO) — or word 24 not read yet: the target is shown, but without a promise of auto-stop */
-            if(sk==SK_AUTO&&ph!=PH_DONE) snprintf(m->label,sizeof m->label,"%s",TR(TX_H_MILK));   /* v6.17: the sub-line carries the target ("STOPS AT 65.0°") */
+            if(sk==SK_AUTO&&ph!=PH_DONE) snprintf(m->label,sizeof m->label,"%s",TR(TX_H_MILK));   /* the sub-line carries the target ("STOPS AT 65.0°") */
             else snprintf(m->label,sizeof m->label,TR(TX_H_MILK_TGT),a);
             if(ph==PH_DONE){
                 if(sk==SK_AUTO){ fmt_fix(b,sizeof b,use_c()?MILK_RISE10:MILK_RISE10*9/5,-1); snprintf(m->sub,sizeof m->sub,TR(TX_H_DONE_RISE),tb,b); }
@@ -6299,7 +6080,7 @@ static void home_model(ms_t now){
         else if(ph==PH_READY||ph==PH_HEAT){
             if(scale_shown(now)){ int w=scale_w(now); if(w>9999) w=9999; fmt_fix(m->hero,sizeof m->hero,w,1); m->scale=1; }   /* something on the scale: its weight */
             else if(clk_now(&lt)){ fmt_hm(m->hero,sizeof m->hero,lt.tm_hour,lt.tm_min,0); m->clk=1; } else m->brand=1; }
-        else { int bt=hero_v(ph<<8|40,reg[40],set,now);           /* v6.9: conditioned boiler temperature */
+        else { int bt=hero_v(ph<<8|40,reg[40],set,now);           /* conditioned boiler temperature */
                fmt_t10(m->hero,sizeof m->hero,bt,1); m->gf=clampf((bt-200)/1000.f,0,1); m->gmark=clampf((set-200)/1000.f,0,1); }
         m->unit=m->scale?TR(TX_U_G):(m->clk?(SET[S_TIMEMODE].val?"":TR(lt.tm_hour>=12?TX_PM:TX_AM)):(m->brand?"":t_unit())); fmt_t10(a,sizeof a,set,1);
         if(m->clk) snprintf(m->label,sizeof m->label,TR(TX_H_DATE),TR(WD_TX[lt.tm_wday%7]),lt.tm_mday,TR(TX_MO_JAN+clampi(lt.tm_mon,0,11)));
@@ -6309,7 +6090,7 @@ static void home_model(ms_t now){
         switch(ph){
         case PH_OFFLINE: snprintf(m->sub,sizeof m->sub,"%s",TR(TX_H_NORESP)); break;
         case PH_SLEEP:   snprintf(m->sub,sizeof m->sub,"%s",TR(TX_H_WAKING)); break;
-        case PH_BEAN:    snprintf(m->sub,sizeof m->sub,"%s",TR(TX_H_BEAN)); break;   /* v6.25: bean container missing, not sleep */
+        case PH_BEAN:    snprintf(m->sub,sizeof m->sub,"%s",TR(TX_H_BEAN)); break;   /* bean container missing, not sleep */
         case PH_ERROR:   snprintf(m->sub,sizeof m->sub,"%s",err_text()); break;
         case PH_HEAT:    fmt_t10(b,sizeof b,set+BREW_BOIL_OFS10,1); snprintf(m->sub,sizeof m->sub,TR(TX_H_HEATING_TO),b,a); break;   /* where the boiler is heading + what the coffee gets */
         default:         snprintf(m->sub,sizeof m->sub,TR(TX_H_SET_TO),a); break;
@@ -6320,39 +6101,39 @@ static void home_model(ms_t now){
         if(ph==PH_OFFLINE) for(int i=0;i<3;i++) snprintf(m->svv[i],16,"--");
     }
     for(int i=0;i<3;i++) m->sl[i]=TR(STAT_SET[ss][i]);
-    /* v6.11: hint in the empty chart area — what the user can DO now (replaces v6.10's "NO ACTIVITY", which repeated the phase chip).
-     * If a start is possible: "HOLD AN ICON TO START"; otherwise the reason (the guard's text) — and on error/offline a pointer to DIAGNOSE,
+    /* hint in the empty chart area: what the user can DO now.
+     * If a start is possible: "HOLD AN ICON TO START"; otherwise the reason (the guard's text), and on error/offline a pointer to DIAGNOSE,
      * where the raw code (E1/E2/E3) and the link counters are. Line 2 points to the settings (swipe + the gear). */
-    { const char*g=act_guard(ACT_BREW,now); m->hint2=NULL; m->hc1=C_TXT3;      /* the hint line only says why a start is impossible (v6.17-v6.25 also "HOLD = START · TAP = SETTINGS") */
-      if(home_preheat_text(m->hint2b,sizeof m->hint2b)) m->hint2=m->hint2b;    /* v6.16: a planned pre-heat is the second line */
-      if(!g||guard_heat(g)) m->hint1[0]=0;                                     /* readiness: the icons' rings say it (no "HOLD = START" line any more) */
+    { const char*g=act_guard(ACT_BREW,now); m->hint2=NULL; m->hc1=C_TXT3;      /* the hint line only says why a start is impossible */
+      if(home_preheat_text(m->hint2b,sizeof m->hint2b)) m->hint2=m->hint2b;    /* a planned pre-heat is the second line */
+      if(!g||guard_heat(g)) m->hint1[0]=0;                                     /* readiness: the icons' rings say it */
       else if(ph==PH_ERROR) snprintf(m->hint1,sizeof m->hint1,TR(TX_C_ERRCODE),err_code());
       else if(ph==PH_OFFLINE) snprintf(m->hint1,sizeof m->hint1,"%s",TR(TX_C_DIAGREF));
       else if(ph==PH_SLEEP) m->hint1[0]=0;                                   /* the subline already says "WAKING UP…" */
       else { snprintf(m->hint1,sizeof m->hint1,"%s",g); m->hc1=C_TXT2; if(g==TR(TX_G_NOCFG)||g==TR(TX_G_OOR)||g==TR(TX_G_RO)) m->hc1=C_WARN; }
       if(g&&diag_hint(ph)) m->hc1=C_TXT2;
       m->hint3=(!m->hint1[0]&&clr_due())?TR(TX_CL_C_DUE):NULL; }                 /* issue #25: the cleaning reminder (tap = SYSTEM > CLEANING); a blocked start's reason goes first */
-    /* v6.17: what each icon will do, under the icon (grind dose, brew weight, water amount, milk temperature) */
+    /* what each icon will do, under the icon (grind dose, brew weight, water amount, milk temperature) */
     { char u[16];
       fmt_fix(u,sizeof u,sv(S_GRINDW),1); snprintf(m->alab[ACT_GRIND],16,"%s %s",u,TR(TX_U_G));
       fmt_fix(u,sizeof u,sv(S_BREWW),-1); snprintf(m->alab[ACT_BREW],16,"%s %s",u,TR(TX_U_G));
       fmt_fix(u,sizeof u,sv(S_HOTW),-1);  snprintf(m->alab[ACT_WATER],16,"%s %s",u,TR(TX_U_G));
-      int wml=water_manual(); if(wml) snprintf(m->alab[ACT_WATER],16,"%s",TR(TX_A_WATER_MAN));   /* v6.22 */
+      int wml=water_manual(); if(wml) snprintf(m->alab[ACT_WATER],16,"%s",TR(TX_A_WATER_MAN));
       fmt_t10(u,sizeof u,sv(S_STEAMT),0); snprintf(m->alab[ACT_STEAM],16,"%s\xC2\xB0",u);
       for(int k=0;k<4;k++){ static const int si[4]={S_GRINDW,S_BREWW,S_HOTW,S_STEAMT}; if(!SET[si[k]].loaded&&!(k==ACT_WATER&&wml)) snprintf(m->alab[k],16,"--"); } }
     if(m->tw) m->sl[0]=TR(TX_ST_WEIGHT);                              /* issue #37 */
-    if(cd.raw&&(ss==SS_BREW||ss==SS_BREW_M)) m->sl[1]=TR(TX_ST_PRAW);   /* v6.10: the RAW view shows raw numbers — so ≈BAR is not shown above them */
+    if(cd.raw&&(ss==SS_BREW||ss==SS_BREW_M)) m->sl[1]=TR(TX_ST_PRAW);   /* the RAW view shows raw numbers, so ≈BAR is not shown above them */
     m->chip=(ph==PH_STEAM)?steam_label(stm.kind):ph_name(ph);
     m->badge=m->conc?steam_label(m->sk):NULL;
     sres.vis=sr_shown(now); if(sres.vis) sr_model(m,now);           /* issue #15: the persistent result (the hold hint below still applies) */
-    /* pending / hold override the subline. v6.6: steam is "STARTING …" too — display steam starts by
-     * itself approx. 0.2 s after the start write, without the wand switch being activated (STEAMLIVE §3 + §6.3) */
+    /* pending / hold override the subline. Steam is "STARTING …" too: display steam starts by
+     * itself approx. 0.2 s after the start write, without the wand switch being activated */
     if(act.pending!=ACT_NONE&&!phase_active(ph)) snprintf(m->sub,sizeof m->sub,TR(TX_H_STARTING),TR(ACT_NAME[act.pending]));
     else if(tch.down&&!tch.moved&&tch.target>=T_ACT0&&tch.target<=T_ACT3&&!act_guard(tch.target-T_ACT0,now)){
         int k=tch.target-T_ACT0;
         if(k==ACT_GRIND){ fmt_fix(a,sizeof a,sv(S_GRINDW),1); snprintf(m->sub,sizeof m->sub,TR(TX_H_HOLD_GRIND),a); }
         else if(k==ACT_BREW){ fmt_fix(a,sizeof a,sv(S_BREWW),1); snprintf(m->sub,sizeof m->sub,TR(TX_H_HOLD_BREW),a); }
-        else if(k==ACT_WATER&&water_manual()) snprintf(m->sub,sizeof m->sub,"%s",TR(TX_H_HOLD_WATER_MAN));   /* v6.22 */
+        else if(k==ACT_WATER&&water_manual()) snprintf(m->sub,sizeof m->sub,"%s",TR(TX_H_HOLD_WATER_MAN));
         else if(k==ACT_WATER){ fmt_fix(a,sizeof a,sv(S_HOTW),1); snprintf(m->sub,sizeof m->sub,TR(TX_H_HOLD_WATER),a); }
         else { fmt_t10(a,sizeof a,sv(S_STEAMT),1); snprintf(m->sub,sizeof m->sub,TR(TX_H_HOLD_STEAM),a); }
     }
@@ -6388,10 +6169,10 @@ static void arc_targets(ms_t now){
         garc.vis=gk!=0; garc.f_t=hm.gf; garc.mark=hm.gmark;   /* the gauge only while something runs (or its result is shown): at rest the icons' readiness rings say what matters */
         if(ct<1){ int q=(int)(ct*8); garc.c_hi=lerpc(act.c_from_hi,hm.hi,q/8.f); garc.c_lo=lerpc(act.c_from_lo,hm.lo,q/8.f); ui_anim=1; }
         else { garc.c_hi=hm.hi; garc.c_lo=hm.lo; }
-        parc.vis=hm.pvis; parc.c_hi=C_TXT; parc.c_lo=rgb(160,167,180);   /* v6.11: v6.10's C_TXT2 — the progress ring is unchanged (C_TXT2 was raised for text) */ parc.f_t=hm.pf; parc.mark=-1;
+        parc.vis=hm.pvis; parc.c_hi=C_TXT; parc.c_lo=rgb(160,167,180); parc.f_t=hm.pf; parc.mark=-1;
     } else { garc.vis=0; parc.vis=0; }
 }
-/* v6.22: the scale-fault fallback (stock hotWaterUpdate 0x115B40..0x115BD8): on the rising edge of word 35 & 0x1400 a pending water start
+/* The scale-fault fallback (stock hotWaterUpdate 0x115B40..0x115BD8): on the rising edge of word 35 & 0x1400 a pending water start
  * is dropped (hotWaterCancelStartWait) and, on a > 5.1.2 controller whose word 16 is still set, word 16 = 0 is sent ONCE (usart_send(6,16,1)).
  * The controller's own weight branch stops on the same bits; a MANUAL run is not stopped (stock does not either). No config write. */
 static void wd_step(ms_t now){
@@ -6523,7 +6304,7 @@ static void sr_track(ms_t now,int p){
 static void ui_update(ms_t now){
     if(ui_start<0){ ui_start=now; ui_last=now; }
     float dt=(float)(now-ui_last); if(dt>200)dt=200; ui_last=now; ui_anim=0;
-    /* phase tracking (v6.6: the steam class first; the main phase is phase_main — grind/brew/water take precedence over steam) */
+    /* phase tracking (the steam class first; the main phase is phase_main, grind/brew/water take precedence over steam) */
     steam_track(now);
     int p=phase_main(now);
     if(p!=act.raw){
@@ -6535,21 +6316,21 @@ static void ui_update(ms_t now){
     water_net_step(now,p);
     scale_zero_step(now,p);
     sr_track(now,p);                                                /* issue #15: the persistent result */
-    if(p==PH_WATER&&reg_seen[19]&&reg[19]!=0) wd.man=1;            /* v6.22: this water run is MANUAL (word 19) — sticky until the next activity */
+    if(p==PH_WATER&&reg_seen[19]&&reg[19]!=0) wd.man=1;            /* this water run is MANUAL (word 19): sticky until the next activity */
     wd_step(now);
     int ph=p; if(p>=PH_HEAT&&!phase_active(p)&&now-act.t_done<8000) ph=PH_DONE;
     if(ph!=act.ph){ act.c_from_hi=garc.c_hi; act.c_from_lo=garc.c_lo; act.t_col=now; act.ph=ph; }
     /* pending activity: ACK result / start timeout */
-    if(act.pending==ACT_STEAM&&steam_bits()) act.pending=ACT_NONE;  /* v6.20: steam on top of a brew does not change phase_main */
+    if(act.pending==ACT_STEAM&&steam_bits()) act.pending=ACT_NONE;  /* steam on top of a brew does not change phase_main */
     if(act.pending!=ACT_NONE){
         if(wq.seq!=act.seq&&wq.result==WR_FAIL&&!wq_busy()){ act.pending=ACT_NONE; toast_show(TR(TX_T_NOACK),C_ERR,now); }
         else if(now-act.t_req>(act.pending==ACT_STEAM?15000:3500)){ act.pending=ACT_NONE; toast_show(TR(TX_T_NOSTART),C_WARN,now); }
     }
-    stop_step(now);                                                  /* v6.13: manual STOP — confirmation / failure */
+    stop_step(now);                                                  /* manual STOP: confirmation / failure */
     clr_step(now); clean_step(now);                                  /* issue #25: the back-flush view's state + nothing stays armed */
     save_step(now);
-    /* v6.17: a feature page is the setup for something that is NOT running. As soon as an activity runs (started here, on the machine or
-     * by the wand), the UI is on HOME — the one live view, where STOP is. SYSTEM / DIAGNOSTICS and open editors stay (deliberate). */
+    /* a feature page is the setup for something that is NOT running. As soon as an activity runs (started here, on the machine or
+     * by the wand), the UI is on HOME, the one live view, where STOP is. SYSTEM / DIAGNOSTICS and open editors stay (deliberate). */
     if(view==V_MAIN&&pg_feat(page)&&phase_active(p)&&!tr.type) go_page(PG_HOME,-1,now);
     /* boot state is live (stat + /proc), but only while it is actually shown */
     if((view==V_SYS||(view==V_MAIN&&(page==PG_SYS||page==PG_DIAG)))&&(now-bs.t>=1000||now<bs.t)){
@@ -6566,7 +6347,6 @@ static void ui_update(ms_t now){
         s->loaded=link_up(now)&&reg_seen[s->def]; s->val=s->loaded?reg[s->def]:0;
         if(view==V_DETAIL&&sel==i) edit_val=edit_orig=s->val;
     }
-    /* splash -> home */
     if(view==V_SPLASH&&now-ui_start>=SPLASH_MS&&!tr.type){
         memcpy(snapA,canvas,(size_t)W*H*4); view=V_MAIN; static_dirty=1; garc.f_d=0; act.gkind=-1; arc_targets(now); garc.f_d=0; compose(now);
         memcpy(snapB,canvas,(size_t)W*H*4); fade_to(now,320);
@@ -6577,11 +6357,11 @@ static void ui_update(ms_t now){
             ui_anim=1;
             if(!tch.fired&&now-tch.t0>=HOLD_MS){ tch.fired=1; act_request(tch.target-T_ACT0,now); }
         }
-        if(tch.target==T_STEAMH&&view==V_MAIN&&page==PG_HOME){      /* v6.20: HOLD · STEAM during a brew */
+        if(tch.target==T_STEAMH&&view==V_MAIN&&page==PG_HOME){      /* HOLD · STEAM during a brew */
             ui_anim=1;
             if(!tch.fired&&now-tch.t0>=HOLD_MS){ tch.fired=1; act_request(ACT_STEAM,now); }
         }
-        if(tch.target==T_START&&view==V_MAIN&&pg_feat(page)){      /* v6.17: HOLD TO START on the feature page — the same request as the icon's hold */
+        if(tch.target==T_START&&view==V_MAIN&&pg_feat(page)){      /* HOLD TO START on the feature page: the same request as the icon's hold */
             ui_anim=1;
             if(!tch.fired&&now-tch.t0>=HOLD_MS){ int k=page-PG_GRIND; tch.fired=1; act_request(k,now); if(act.pending==k) go_page(PG_HOME,-1,now); }
         }
@@ -6658,11 +6438,11 @@ static void overlays_draw(ms_t now){
 }
 
 /* ================= page: HOME ================= */
-enum { W_CHIP=1, W_LABEL, W_HERO, W_SUB, W_CHART, W_STATS, W_ACT, W_FOOT, W_LIST, W_SCROLL, W_DHERO, W_DCHG, W_MINUS, W_PLUS, W_CANCEL, W_SAVE, W_DIAG, W_SPL, W_XNOTE, W_XFOOT, W_BYE, W_GEAR, W_BACKCH, W_OFF, W_CLOCK, W_LIVE, W_START, W_LOG, W_LOGB };   /* v6.16: W_CLOCK = HOME's top line (clock / wordmark); v6.17: W_LIVE / W_START (a page's live line, HOLD TO START) */
-/* v6.9: latest chart scale (state JSON "chart" + selftest) */
-static struct { int mode,active,full,top,raw_max,disp_max,ticks,bticks,n,clip,na,wmax,wtop; } cst;   /* v6.15: + wmax/wtop (weight line, mode 0) */
+enum { W_CHIP=1, W_LABEL, W_HERO, W_SUB, W_CHART, W_STATS, W_ACT, W_FOOT, W_LIST, W_SCROLL, W_DHERO, W_DCHG, W_MINUS, W_PLUS, W_CANCEL, W_SAVE, W_DIAG, W_SPL, W_XNOTE, W_XFOOT, W_BYE, W_GEAR, W_BACKCH, W_OFF, W_CLOCK, W_LIVE, W_START, W_LOG, W_LOGB };   /* W_CLOCK = HOME's top line (clock / wordmark); W_LIVE / W_START = a page's live line (HOLD TO START) */
+/* latest chart scale (state JSON "chart" + selftest) */
+static struct { int mode,active,full,top,raw_max,disp_max,ticks,bticks,n,clip,na,wmax,wtop; } cst;   /* wmax/wtop: weight line, mode 0 */
 static int cmp_int(const void*a,const void*b){ int x=*(const int*)a,y=*(const int*)b; return (x>y)-(x<y); }
-/* v6.10: the chart, when it shows pressure (latest drawing: active, mode 0), and the BAR field during brew are tap targets for the basis toast */
+/* the chart, when it shows pressure (latest drawing: active, mode 0), and the BAR field during brew are tap targets for the basis toast */
 static int pinfo_hit(int x,int y){
     if(cst.active&&cst.mode==0&&in_r(x,y,118,240,244,54)) return 1;
     return (hm.eff==PH_PRE||hm.eff==PH_EXT)&&in_r(x,y,CX-STAT_PITCH/2,298,STAT_PITCH,40);
@@ -6691,8 +6471,8 @@ static void draw_chart(Rect r,ms_t now,const HomeM*m){
         int idx=(g_head+GN-g_n+i)%GN; ms_t t=g_t[idx]; if(t<t0||t>now) continue;
         int c=(int)((t-t0)*(w-1)/40000); if(c<0||c>=w) continue;
         int r1= mode==1? (g_w[idx]<0?0:g_w[idx]) : (mode==2? (g_m[idx]>200?g_m[idx]-200:0) : g_p[idx]);          /* raw */
-        /* v6.9: the pressure curve (mode 0) is drawn only for samples during brew/pre-inf./water (g_a). Outside the activity, word 51 is
-         * maintenance/pump pulses (BREW.md §5-7, STEAMLIVE.md §5.3) — they are shown as small ticks on the baseline. */
+        /* the pressure curve (mode 0) is drawn only for samples during brew/pre-inf./water (g_a). Outside the activity, word 51 is
+         * maintenance/pump pulses; they are shown as small ticks on the baseline. */
         int ia= mode!=0||g_a[idx];
         int v1= raw? r1 : (!ia? 0 : (int)lroundf(mode==1? fmaxf(graph_weight(idx),0) : (mode==2? fmaxf(g_md[idx]-200,0) : g_pd[idx])));   /* what is drawn (weight: deadband) */
         if(ia){ if(r1>cr[c]) cr[c]=r1; } else if(r1>ci[c]) ci[c]=r1;
@@ -6701,7 +6481,7 @@ static void draw_chart(Rect r,ms_t now,const HomeM*m){
         vs[nv]=v1; rs[nv]=raw||ia?r1:0; nv++;
         if(mode==0){ int w2=raw?g_w[idx]:(int)lroundf(graph_weight(idx)); if(w2>c2[c]) c2[c]=w2; if(w2>m2) m2=w2; }
     }
-    int active=phase_active(m->ph)||m->ph==PH_DONE||(mode==0&&(raw?mr>=40:nact>0));   /* v6.9: the idle chart is "active" when the window contains a brew/water */
+    int active=phase_active(m->ph)||m->ph==PH_DONE||(mode==0&&(raw?mr>=40:nact>0));   /* the idle chart is "active" when the window contains a brew/water */
     cst.mode=mode; cst.active=active; cst.raw_max=mr; cst.disp_max=m1; cst.n=nv; cst.ticks=0; cst.bticks=0; cst.clip=0; cst.na=0;
     cst.wmax=mode==0?m2:0; cst.wtop=mode==0?(int)((m2<100?100:m2)*1.08f):0;
     Rect bp;
@@ -6709,7 +6489,7 @@ static void draw_chart(Rect r,ms_t now,const HomeM*m){
         char nm[NFC_TXT*2]; bean_pill_name(nm,sizeof nm); int pw_=bp.x1-bp.x0, ph=bp.y1-bp.y0, pr=pressed(T_BEAN);
         rrect(bp.x0,bp.y0,pw_,ph,ph/2.f,pr?C_SURF3:rgb(14,16,21),pr?255:225); text_at(bp.x0+13,bp.y0+7,IC_BEAN,F_IC,C_ACC,255); text_at(bp.x0+40,bp.y0+12,nm,F_XS,C_TXT,255);
         sr_close(bp.x1-18,bp.y0+ph/2.f,12,pressed(T_BEANX));
-        const char*l2=m->hint1[0]?m->hint1:(m->hint3?m->hint3:m->hint2);   /* hint1 is only set when a start is blocked (no standing "HOLD = START" hint any more) */ if(l2) text_c(CX,281,l2,F_XS,l2==m->hint1?m->hc1:(l2==m->hint3?C_TXT2:C_TXT3),255);   /* a reason a start is blocked, or the planned pre-heat */
+        const char*l2=m->hint1[0]?m->hint1:(m->hint3?m->hint3:m->hint2);   /* hint1 is only set when a start is blocked */ if(l2) text_c(CX,281,l2,F_XS,l2==m->hint1?m->hc1:(l2==m->hint3?C_TXT2:C_TXT3),255);   /* a reason a start is blocked, or the planned pre-heat */
         cst.full=cst.top=0; return;
     }
     if(!active){
@@ -6721,8 +6501,8 @@ static void draw_chart(Rect r,ms_t now,const HomeM*m){
             text_at(cp.x0+14,cp.y0+7,IC_CLEAN,F_IC,C_ACC,255); text_at(cp.x0+44,cp.y0+12,m->hint3,F_XS,C_TXT,255); text_at(cp.x1-22,cp.y0+12,">",F_XS,C_TXT3,255);
             if(m->hint2) text_c(CX,281,m->hint2,F_XS,C_TXT3,255);
             cst.full=cst.top=0; return; } }
-        if(h1&&m->hint2){ text_c(CX,r.y0+8,h1,F_XS,c1,255); text_c(CX,r.y0+26,m->hint2,F_XS,C_TXT3,255); }   /* v6.11: hint instead of "NO ACTIVITY" */
-        else if(h1||m->hint2) text_c(CX,r.y0+17,h1?h1:m->hint2,F_XS,h1?c1:C_TXT3,255);   /* v6.17: one line, centred */
+        if(h1&&m->hint2){ text_c(CX,r.y0+8,h1,F_XS,c1,255); text_c(CX,r.y0+26,m->hint2,F_XS,C_TXT3,255); }
+        else if(h1||m->hint2) text_c(CX,r.y0+17,h1?h1:m->hint2,F_XS,h1?c1:C_TXT3,255);   /* one line, centred */
         cst.full=cst.top=0;
         return;
     }
@@ -6730,7 +6510,7 @@ static void draw_chart(Rect r,ms_t now,const HomeM*m){
     int stgt=steam_target(), tline=(mode==1)||(mode==2&&m->sk!=SK_WAND);   /* wand/flush has no target: no target line */
     int floor1= mode==0? 400 : (mode==1? sv(S_GRINDW) : stgt-200);
     int full1=floor1; float top;
-    if(raw||cd.scale==CS_MAX){ if(m1>full1) full1=m1; if(full1<1) full1=1; top=full1*1.08f; }   /* v6.8 */
+    if(raw||cd.scale==CS_MAX){ if(m1>full1) full1=m1; if(full1<1) full1=1; top=full1*1.08f; }
     else {
         int lv=0;
         if(cd.scale==CS_PCT){ int na=0; for(int i=0;i<nv;i++) if(rs[i]>=(mode==0?40:1)) vs[na++]=rs[i];   /* p90 of the ACTIVE raw samples */
@@ -6749,7 +6529,7 @@ static void draw_chart(Rect r,ms_t now,const HomeM*m){
     int last=-1; float ly=0, ytop=(float)(yb-h);
     for(int i=0;i<w;i++){
         if(c1[i]<0) continue;
-        float y=yb-c1[i]*s1; if(y<ytop){ y=ytop; cst.clip++; }   /* v6.9: above the top -> clipped at the ceiling (the v6.8 scale never gets up here) */
+        float y=yb-c1[i]*s1; if(y<ytop){ y=ytop; cst.clip++; }   /* above the top: clipped at the ceiling */
         for(int yy=(int)y;yy<yb;yy++) pset(x0+i,yy,pc,22+(yy-(int)y<40?40-(yy-(int)y):0));
         if(last>=0&&i-last<=3) capsule(x0+last+0.5f,ly,x0+i+0.5f,y,0.9f,pc,255);
         last=i; ly=y;
@@ -6764,14 +6544,13 @@ static void draw_chart(Rect r,ms_t now,const HomeM*m){
         last=i; ly=y;
     }
     { const char*cap=TR(mode==0?TX_C_PRESS:(mode==1?TX_C_WEIGHT:TX_C_MILK)); text_at(r.x0+4,r.y0+1,cap,F_XS,pc,235); }
-    if(raw) text_r(r.x1-4,r.y0+1,TR(TX_C_RAW),F_XS,C_WARN,235);                  /* v6.9: the raw view is marked (instead of the right-hand heading) */
+    if(raw) text_r(r.x1-4,r.y0+1,TR(TX_C_RAW),F_XS,C_WARN,235);                  /* the raw view is marked (instead of the right-hand heading) */
     else if(mode==0||tline) text_r(r.x1-4,r.y0+1,TR(mode==0?TX_C_WEIGHT:TX_C_TARGET),F_XS,C_TXT2,235);
 }
-/* v6.11: the sub-line at idle (TARGET 87.0°, NO CONNECTION …, errors in plain language) is the screen's most important message -> F_S when it
- * fits in the field; during activities (AUTO-STOP AT …) and for too-long text F_XS as before */
-/* v6.17: the activity sub-lines are short now ("STOPS AT 36.0 G"), so they get F_S too — readable from where you stand while brewing */
+/* the sub-line is F_S when it fits in the field (the idle messages: TARGET 87.0°, NO CONNECTION …, errors, are the screen's most important
+ * text), else F_XS. Activity sub-lines are short ("STOPS AT 36.0 G") and get F_S too, readable from where you stand while brewing */
 static int sub_font(const HomeM*m){ return text_wf(m->sub,F_S)<=SUB_W-8?F_S:F_XS; }
-/* v6.11: gear (settings) drawn with primitives — no new glyph in the font */
+/* gear (settings) drawn with primitives: no new glyph in the font */
 static void draw_gear(float cx,float cy,float r,uint32_t c,uint32_t hole){
     for(int k=0;k<8;k++){ float a=k*(float)M_PI/4.f, ca=cosf(a), sa=sinf(a); capsule(cx+ca*r*0.55f,cy+sa*r*0.55f,cx+ca*r*0.92f,cy+sa*r*0.92f,r*0.16f,c,255); }
     disc(cx,cy,r*0.70f,c,255); disc(cx,cy,r*0.30f,hole,255);
@@ -6825,7 +6604,7 @@ static void sr_chart(Rect r){
 }
 static void draw_home(ms_t now){
     const HomeM*m=&hm; uint32_t h; char b[64];
-    { char c[24]; int ok=home_clock_text(c,sizeof c), top=!(m->clk||m->brand||m->scale);   /* v6.16: the clock (stock update_time format) instead of the wordmark; not at all on the rest face (clock / wordmark / scale) */
+    { char c[24]; int ok=home_clock_text(c,sizeof c), top=!(m->clk||m->brand||m->scale);   /* the clock (stock update_time format) instead of the wordmark; not at all on the rest face (clock / wordmark / scale) */
       if(W_begin(W_CLOCK,R(CX-70,HOME_BRAND_Y-6,140,24),hs(hi(hi(H0,ok),top),ok?c:""))){
           if(!top){} else if(ok) text_c(CX,HOME_BRAND_Y-2,c,F_S,C_TXT2,255); else brand_c(CX,HOME_BRAND_Y,F_XS,C_TXT3,255);
           W_end(); } }
@@ -6841,7 +6620,7 @@ static void draw_home(ms_t now){
         if(crc){ snprintf(b,sizeof b,TR(TX_H_CRC),rx_bad); int cw2=text_w(b,F_XS)+20; rrect(x+w+8,78,cw2,24,12,mix(C_SURF,C_WARN,44),255); text_at(x+w+18,85,b,F_XS,C_WARN,255); }
         W_end();
     }
-    /* v6.6: during concurrent steam the steam badge (STEAM·WAND / STEAM·AUTO) sits on the label line — the main activity's
+    /* during concurrent steam the steam badge (STEAM·WAND / STEAM·AUTO) sits on the label line — the main activity's
      * target stays in the sub-line ("AUTO-STOP AT … G"), so both activities are named on screen */
     if(W_begin(W_LABEL,R(110,110,260,18),hi(hs(hs(H0,m->label),m->badge?m->badge:""),m->conc))){
         if(m->badge){
@@ -6874,16 +6653,16 @@ static void draw_home(ms_t now){
     }
     /* action row */
     int running=phase_active(m->ph); int akind=m->ph==PH_GRIND?0:(m->ph==PH_WATER?2:(m->ph==PH_STEAM?3:1));
-    int st_on=stm.kind!=SK_NONE, sk[2], sn=stop_btns(now,sk);   /* v6.6: steam STOP only for latched steam; v6.13: + STOP for grind/brew/water */
+    int st_on=stm.kind!=SK_NONE, sk[2], sn=stop_btns(now,sk);   /* steam STOP only for latched steam; + STOP for grind/brew/water */
     int hk=-1;                                                       /* no hold progress is drawn: the finger covers it */
     if(tch.down&&!tch.moved&&tch.target>=T_ACT0&&tch.target<=T_ACT3) hk=tch.target-T_ACT0;
-    int sh=sn==1&&steam_hold_shown(now), she=sh&&!act_guard(ACT_STEAM,now), shp=pressed(T_STEAMH);   /* v6.20 */
+    int sh=sn==1&&steam_hold_shown(now), she=sh&&!act_guard(ACT_STEAM,now), shp=pressed(T_STEAMH);
     int up=link_up(now); float rp[2]={boiler_prog(0),boiler_prog(1)};   /* readiness ring per boiler */
     h=hi(hi(hi(H0,m->ph),hk),act.pending); h=hi(h,pressed(T_STOP)); h=hi(h,pressed(T_STOPS)); h=hi(hi(h,sh*4+she*2+shp),ui_lang);
     h=hi(hi(hi(h,up),(int)(rp[0]*200)),(int)(rp[1]*200));  h=hi(h,sn*25+(sk[0]+1)*5+sk[1]+1); h=hi(h,stm.kind); if(running) h=hi(h,(int)((now/66)&0x7FFFFFFF)); h=hi(h,sv(S_GRINDMODE)*4+sv(S_HOTMODE)); for(int i=0;i<NSET;i++) h=hi(h,set_oor(&SET[i]));
     for(int i=0;i<4;i++) h=hs(h,m->alab[i]);
-    if(W_begin(W_ACT,R(72,338,336,82),h)){                        /* v6.17: 336 x 82 (STOP 216 / 2 x 152, + the icons' targets); v6.13: 296 x 64 */
-        if(sh){                                                       /* v6.20: STOP BREW (left) + HOLD · STEAM (right; the start button's look, in steam's colour) */
+    if(W_begin(W_ACT,R(72,338,336,82),h)){                        /* 336 x 82 (STOP 216 / 2 x 152, + the icons' targets) */
+        if(sh){                                                       /* STOP BREW (left) + HOLD · STEAM (right; the start button's look, in steam's colour) */
             draw_pill_btn(stop_pill(2,0),TR(STOP_BTN[sk[0]]),stop_font(2),C_STOP_T,C_STOP_B,C_STOP_FG,pressed(T_STOP));
             Rect r=stop_pill(2,1); int w=r.x1-r.x0, hh=r.y1-r.y0; float rr=hh/2.f; uint32_t ac=ph_hi(PH_STEAM);
             rrect(r.x0,r.y0+2,w,hh,rr,rgb(0,0,0),70);
@@ -6895,9 +6674,9 @@ static void draw_home(ms_t now){
         } else {
             for(int i=0;i<4;i++){
                 int en=!running&&!act_guard(i,now); uint32_t ac=ph_hi(ACT_PH[i]); int pr=(hk==i);
-                if(running&&(i==akind||(i==ACT_STEAM&&st_on))){   /* active activity (v6.6: also steam on top of another): filled button + pulsing ring */
+                if(running&&(i==akind||(i==ACT_STEAM&&st_on))){   /* active activity (also steam on top of another): filled button + pulsing ring */
                     uint32_t on_c=(i==ACT_STEAM)?ph_hi(PH_STEAM):m->hi;
-                    float pu=0.5f+0.5f*sinf((float)(now&0xFFFFFF)/260.f);   /* v6.6: the phase is taken from the lower 24 bits — a float can't hold a clock of several days in ms */
+                    float pu=0.5f+0.5f*sinf((float)(now&0xFFFFFF)/260.f);   /* the phase is taken from the lower 24 bits: a float can't hold a clock of several days in ms */
                     ring(ACT_X[i],ACT_Y,27.5f+pu*2,29.5f+pu*2,on_c,(int)(150-90*pu));
                     disc(ACT_X[i],ACT_Y,25,on_c,255);
                     float iw2=text_wf(ACT_ICON[i],F_IC); text_at(ACT_X[i]-iw2/2,ACT_Y-10,ACT_ICON[i],F_IC,rgb(16,18,22),255);
@@ -6913,12 +6692,12 @@ static void draw_home(ms_t now){
                 } else ring(ACT_X[i],ACT_Y,24,25.2f,C_SURF3,255);
                 float iw=text_wf(ACT_ICON[i],F_IC);
                 text_at(ACT_X[i]-iw/2,ACT_Y-10,ACT_ICON[i],F_IC,en?ac:C_DIS,255);
-                if(!running) text_c(ACT_X[i],ACT_LAB_Y,m->alab[i],F_XS,en?C_TXT2:C_DIS,255);   /* v6.17: the icon's target (dimmed while its boiler heats: the hero is the one temperature) */
+                if(!running) text_c(ACT_X[i],ACT_LAB_Y,m->alab[i],F_XS,en?C_TXT2:C_DIS,255);   /* the icon's target (dimmed while its boiler heats: the hero is the one temperature) */
             }
         }
         W_end();
     }
-    /* v6.11: visible path to the settings; v6.17: the gear opens SYSTEM (each feature's settings are behind its own icon), no page dots */
+    /* visible path to the settings: the gear opens SYSTEM (each feature's settings are behind its own icon) */
     if(W_begin(W_GEAR,R(CX-22,GEAR_Y-20,44,40),hi(H0,pressed(T_GEAR)))){
         int pr=pressed(T_GEAR); uint32_t bg=pr?C_SURF3:C_SURF2;
         disc(CX,GEAR_Y+1,15,rgb(0,0,0),60); disc(CX,GEAR_Y,15,bg,255); ring(CX,GEAR_Y,14,15.2f,C_LINE,255);
@@ -6928,9 +6707,9 @@ static void draw_home(ms_t now){
 
 /* ================= page: SETTINGS LIST ================= */
 /* HOME: discreet title line at the top inside the gauge ring — the wordmark w/ "+" badge */
-static void static_home(void){ }   /* v6.16: the wordmark is drawn by W_CLOCK (draw_home) — it gives way to the clock */
-/* v6.17: a page's title. Feature pages: the feature's icon in its colour + its name (the same icon as on HOME, so the page is
- * recognisably "the thing behind that button"); SYSTEM / DIAGNOSTICS: the name. No descriptive sub-line any more. */
+static void static_home(void){ }   /* the wordmark is drawn by W_CLOCK (draw_home) */
+/* a page's title. Feature pages: the feature's icon in its colour + its name (the same icon as on HOME, so the page is
+ * recognisably "the thing behind that button"); SYSTEM / DIAGNOSTICS: the name. */
 static const char* page_title(int pg){ return pg==PG_DIAG?TR(TX_PG_DIAG):(pg==PG_LOG?TR(TX_PG_LOG):TR(TIER_NAME[clampi(tier_of_page(pg),0,4)])); }
 static float page_title_w(int pg){ return text_wf(page_title(pg),F_M)+(pg_feat(pg)?text_wf(ACT_ICON[pg-PG_GRIND],F_IC)+8:0); }
 static void static_page_title(void){
@@ -6963,16 +6742,16 @@ static void draw_scroll_ind(float content_h){
         W_end();
     }
 }
-/* v6.2: texts for the system-action rows at the bottom of SYSTEM (shared w/ the selftest's layout check) */
+/* texts for the system-action rows at the bottom of SYSTEM (shared w/ the selftest's layout check) */
 /* short = the list row's sub-line (<= 300 px); long = the detail view's note w/ the actual path */
 static const char* boot_lock_text(int l,int lng){
     if(l==BL_NOMOUNT) return TR(lng?TX_BL_NOMOUNT_L:TX_BL_NOMOUNT);
     if(l==BL_NOBIN)   return TR(lng?TX_BL_NOBIN_L:TX_BL_NOBIN);
     return TR(lng?TX_BL_VENDOR_L:TX_BL_VENDOR);
 }
-/* BOOT.md §9.1: "exists -> our UI (B) at boot; does not exist -> original (A) at boot" — but never
- * "our UI" if slot B is not mounted (then A starts) or does not contain merakiplus. From v6.3
- * the product name is shown instead of "our UI". */
+/* boot choice: "exists -> our UI (B) at boot; does not exist -> original (A) at boot", but never
+ * "our UI" if slot B is not mounted (then A starts) or does not contain merakiplus. The product
+ * name is shown instead of "our UI". */
 static const char* boot_state_text(void){
     int k=boot_next_kind();
     return TR(k==BN_OURS?TX_BS_OURS:(k==BN_ORIGINAL?TX_BS_ORIG:TX_BS_SLOTB));
@@ -6996,7 +6775,7 @@ static int row_val_font(const char*label,const char*val,int xr,int*room){
     if(text_w(val,F_M)<=*room) return F_M;
     return text_w(val,F_S)<=*room?F_S:F_XS;
 }
-/* v6.17: the close chevron of a PAGE (feature / SYSTEM / DIAGNOSTICS): the same glyph as the editors' (v6.11), at the very top;
+/* the close chevron of a PAGE (feature / SYSTEM / DIAGNOSTICS): the same glyph as the editors', at the very top;
  * the tap area is the whole header (PBACK_*). */
 static void draw_pback(void){
     int pr=pressed(T_BACK);
@@ -7007,7 +6786,7 @@ static void draw_pback(void){
         W_end();
     }
 }
-/* v6.17: the line under a page's title (shared w/ the selftest). Feature pages: WHY start is not possible (the guard's text, amber) —
+/* the line under a page's title (shared w/ the selftest). Feature pages: WHY start is not possible (the guard's text, amber) —
  * otherwise the live values that matter before starting: what is on the scale, how hot the boiler / group / milk is.
  * (TX_G_WAIT is transient — a write is on its way — and is not shown: the line would flicker after every SAVE.) SYSTEM: product + version. */
 /* SYSTEM's line under the title: the version + the OTA state that matters (vendor update > fallback > failed trial > trial) */
@@ -7024,7 +6803,7 @@ static uint32_t ota_line(char*o,size_t n,int ro){
 #define LIVE_W 296
 static uint32_t page_live_text(int pg,char*o,size_t n,ms_t now){
     char a[16],b[16]; o[0]=0;
-    if(pg==PG_SYS) return ota_line(o,n,ro_mode);                                   /* v6.21: + TRIAL / FALLBACK / FAILED / vendor update */
+    if(pg==PG_SYS) return ota_line(o,n,ro_mode);                                   /* + TRIAL / FALLBACK / FAILED / vendor update */
     if(!pg_feat(pg)) return C_TXT3;
     int k=pg-PG_GRIND, up=link_up(now); const char*g=act_guard(k,now);
     if(g&&g!=TR(TX_G_WAIT)&&!guard_heat(g)){ snprintf(o,n,"%s",g); return C_WARN; }   /* heating: the live temperatures, in amber (the pill below says HEATING) */
@@ -7036,7 +6815,7 @@ static uint32_t page_live_text(int pg,char*o,size_t n,ms_t now){
 #undef LV_T
     return guard_heat(g)?C_WARN:C_TXT2;
 }
-/* v6.17: a section header's summary on SYSTEM (shared w/ the selftest): what you would otherwise have to open the section to see */
+/* a section header's summary on SYSTEM (shared w/ the selftest): what you would otherwise have to open the section to see */
 static void sec_summary(int sc,char*o,size_t n){
     o[0]=0;
     if(sc==SEC_DISPLAY) snprintf(o,n,"%s",TR(TX_UL_EN+ui_lang));
@@ -7072,7 +6851,7 @@ static void draw_start(ms_t now){
  * polled (sub33). Read-only: nothing is sent and the calibration is never written. Scale 1..30; 0..40 when the gear-40 point is
  * calibrated (word 75 != 0xFFFF and word 75 - word 65 >= 100), where 0x181E can report down to -3: values outside the scale pin to its
  * ends (the tab still shows the number). No link / word 37 not polled yet: "--", no marker (HOLD TO START is dimmed by its guard).
- * Orientation (v6.25, hw-confirmed): MIRRORED like the physical dial on the bean container — FINE / FIN at the RIGHT end, COARSE / GROV
+ * Orientation (hw-confirmed): MIRRORED like the physical dial on the bean container — FINE / FIN at the RIGHT end, COARSE / GROV
  * at the LEFT, numbers ascending right-to-left; the marker's screen fraction from the left is 1 - t. */
 static GSize gsize(ms_t now){
     GSize s; s.ok=link_up(now)&&reg_seen[37]; s.g=s.ok?s16(37):0;
@@ -7123,7 +6902,7 @@ static void gs_draw(int oy,ms_t now,int rec,int rlo,int rhi,int step,uint32_t sc
     if(step||!rbw||rbx>x0+wc) text_at(x0-4,fy,TR(TX_GS_COARSE),F_XS,C_TXT3,255);
     if(step||!rbw||rbx+rbw<x1-wf) text_r(x1+4,fy,TR(TX_GS_FINE),F_XS,C_TXT3,255);
 }
-#define WMAN_Y0 170          /* v6.22: the manual-only WATER page's three lines (title F_S, two F_XS lines) */
+#define WMAN_Y0 170          /* the manual-only WATER page's three lines (title F_S, two F_XS lines) */
 static void draw_list(ms_t now){
     Row rw[ROW_MAX]; int n=rows_get(page,rw), vy1=list_vy1(page); int sc=(int)lroundf(scroll[page]); int prow=-1;
     draw_pback();
@@ -7135,7 +6914,7 @@ static void draw_list(ms_t now){
     for(int k=0;k<n;k++){ h=hi(h,rw[k].kind*64+rw[k].a); if(rw[k].kind==RK_SET){ const Setting*q=&SET[rw[k].a]; h=hi(hi(h,q->val),q->loaded); } }
     h=hi(h,sv(S_TUNIT));
     if(page==PG_GRIND) h=hi(hi(gs_sig(h,now),tagl.on?tagl.card.gs:-1),tagl.on?bean_age(tagl.card.rd):-1);                                  /* the grind size ruler */
-    int wman=page==PG_WATER&&n==0; if(wman) h=hi(h,100+wd_why());      /* v6.22: the manual-only WATER page */
+    int wman=page==PG_WATER&&n==0; if(wman) h=hi(h,100+wd_why());      /* the manual-only WATER page */
     char ups[32]; uint32_t upc=upd_summary(ups,sizeof ups);
     if(page==PG_SYS){ char sm[40]; h=hi(hi(hi(h,bs.flag*8+bs.lock),switch_locked()),switch_mode()); for(int q=0;q<NSEC;q++){ sec_summary(q,sm,sizeof sm); h=hs(h,sm); } h=hi(hs(h,dgs),(int)dgc); h=hi(hs(h,ups),(int)upc); }
     Rect vr=R(60,LIST_VY0,360,vy1-LIST_VY0);
@@ -7156,25 +6935,25 @@ static void draw_list(ms_t now){
                 int xr=lock?388:372;
                 if(*u&&s->kind==K_NUM){ int uw=text_w(u,F_XS); text_r(xr,y+21,u,F_XS,C_TXT3,255); xr-=uw+6; }
                 int vf=F_M, room=0;
-                if(s->kind==K_ENUM||(s->flags&SF_HHMM)||i==S_TZ){ vf=row_val_font(lab,b,xr,&room); if(vf==F_XS) fit_text(b,F_XS,room); }   /* v6.16: + clock times, zone label */   /* long enum names: M -> S -> XS -> … */
+                if(s->kind==K_ENUM||(s->flags&SF_HHMM)||i==S_TZ){ vf=row_val_font(lab,b,xr,&room); if(vf==F_XS) fit_text(b,F_XS,room); }   /* clock times, zone label */   /* long enum names: M -> S -> XS -> … */
                 text_r(xr,y+(vf==F_M?16:(vf==F_S?18:20)),b,vf,oor?C_ERR:(lock?C_TXT3:C_ACC),255); xr-=text_w(b,vf);
                 if(s->hint&&!lock&&!oor) text_r(xr-7,y+21,"≈",F_XS,C_WARN,255);                   /* estimate marker */
                 if(!lock) text_at(380,y+19,">",F_XS,C_TXT3,255);
-            } else if(rw[k].kind==RK_SEC){   /* v6.17: section header — name, summary, chevron (right = closed, down = open) */
+            } else if(rw[k].kind==RK_SEC){   /* section header: name, summary, chevron (right = closed, down = open) */
                 int open=(rw[k].a==sec_open); char sm[40]; sec_summary(rw[k].a,sm,sizeof sm-4);
                 rrect_g(72,y,336,ROW_H,16,pr?C_SURF3:(open?C_SURF3:C_SURF2),pr?C_SURF2:(open?C_SURF2:C_SURF),255);
                 text_at(94,y+18,TR(SEC_NAME[rw[k].a]),F_S,open?C_ACC:C_TXT,255);
                 if(sm[0]&&!open){ fit_text(sm,F_XS,372-(94+text_w(TR(SEC_NAME[rw[k].a]),F_S)+14)); text_r(366,y+20,sm,F_XS,C_TXT3,255); }
                 if(open){ capsule(378,y+22,384,y+28,1.3f,C_ACC,255); capsule(384,y+28,390,y+22,1.3f,C_ACC,255); }
                 else text_at(380,y+19,">",F_XS,C_TXT3,255);
-            } else if(rw[k].kind==RK_X){     /* v6.2: system actions — two-line rows (label + explanation) */
+            } else if(rw[k].kind==RK_X){     /* system actions: two-line rows (label + explanation) */
                 const char*label,*sub,*val; int lock; xrow_text(rw[k].a,&label,&sub,&val,&lock);
                 rrect_g(72,y,336,ROW_H,16,pr?C_SURF3:C_SURF2,pr?C_SURF2:C_SURF,255);
                 text_at(94,y+10,label,F_S,lock?C_TXT2:C_TXT,255);
                 text_at(94,y+31,sub,F_XS,lock?C_WARN:C_TXT3,255);
                 if(val) text_r(lock?388:372,y+8,val,F_M,lock?C_TXT3:C_ACC,255);
                 if(!lock) text_at(380,y+(val?12:19),">",F_XS,C_TXT3,255);
-            } else if(rw[k].kind==RK_UPD){   /* OTA phase 3: the UPDATES entry w. the version / what is new */
+            } else if(rw[k].kind==RK_UPD){   /* the UPDATES entry w. the version / what is new */
                 rrect_g(72,y,336,ROW_H,16,pr?C_SURF3:C_SURF2,pr?C_SURF2:C_SURF,255);
                 text_at(94,y+18,TR(TX_UPD_ROW),F_S,C_TXT,255);
                 char u[32]; snprintf(u,sizeof u,"%s",ups); int room=366-(94+text_w(TR(TX_UPD_ROW),F_S)+14), uf=text_w(u,F_S)<=room?F_S:F_XS;
@@ -7186,7 +6965,7 @@ static void draw_list(ms_t now){
                 text_at(94,y+18,TR(TX_CL_ROW),F_S,C_TXT,255);
                 { char cv[40]; int due=clean_row_text(cv,sizeof cv); text_r(366,y+20,cv,F_XS,due?C_WARN:C_TXT3,255); }
                 text_at(380,y+19,">",F_XS,C_TXT3,255);
-            } else {                          /* v6.17: the DIAGNOSTICS entry (advanced) w. the machine's status */
+            } else {                          /* the DIAGNOSTICS entry (advanced) w. the machine's status */
                 rrect_g(72,y,336,ROW_H,16,pr?C_SURF3:C_SURF2,pr?C_SURF2:C_SURF,255);
                 text_at(94,y+18,TR(TX_PG_DIAG),F_S,C_TXT,255);
                 text_r(366,y+18,dgs,F_S,dgc,255);
@@ -7195,7 +6974,7 @@ static void draw_list(ms_t now){
         }
         if(page==PG_GRIND){ int lo=0,hi_=0; if(tagl.on&&bean_gs_ok(&tagl.card)) bean_range(tagl.card.gs,bean_age(tagl.card.rd),&lo,&hi_); gs_draw(-sc,now,lo?tagl.card.gs:0,lo,hi_,0,0); }
         if(c0>=0){ int ya=c0<LIST_VY0?LIST_VY0:c0, yb=c1>vy1?vy1:c1; if(yb>ya) fill_rect(64,ya,2,yb-ya,C_ACC,150); }   /* the open section's rows are tied together by a thin accent rail */
-        if(wman){   /* v6.22: no dosing — what HOLD TO START does here, and why there is no weight target (docs/water-dosing-compat.md §5.2) */
+        if(wman){   /* no dosing: what HOLD TO START does here, and why there is no weight target (docs/water-dosing-compat.md §5.2) */
             static const short WHY[3]={TX_W_WHY_OLD,TX_W_WHY_UNK,TX_W_WHY_FAULT}; int why=wd_why();
             text_c(CX,WMAN_Y0,TR(TX_W_MAN_T),F_S,C_TXT,255);
             text_c(CX,WMAN_Y0+34,TR(TX_W_MAN_RUN),F_XS,C_TXT2,255);
@@ -7210,9 +6989,7 @@ static void draw_list(ms_t now){
 
 /* ================= page: STEPPER DETAIL ================= */
 /* texts for the detail view (shared w/ the selftest's layout check) */
-/* v6.17: the two footer lines ("CONTROLLER NOW + CONFIG" / "STOCK UI: AFTER RESTART", file paths, "SHOWN FROM CONFIG.JSON" …) are gone:
- * they described the implementation on every single editor. What matters is said once — by the SAVED toast, by the row's note, and by
- * the STOCK UI section the stock-only rows now live in. */
+/* the editor has no footer: what matters is said once, by the SAVED toast, by the row's note, and by the STOCK UI section. */
 static void detail_text(int i,char*l,size_t n){
     const Setting*s=&SET[i]; char a[24],b[24]; int lock=(s->flags&SF_LOCK)!=0, sens=(s->flags&SF_SENSOR)!=0;
     if(sens) snprintf(l,n,"%s",TR(TX_D_MEASURED));
@@ -7220,13 +6997,13 @@ static void detail_text(int i,char*l,size_t n){
     else if(s->kind==K_ENUM){ if(s->max-s->min==1) snprintf(l,n,"%s / %s",TR(s->opts[0]),TR(s->opts[1])); else snprintf(l,n,TR(TX_D_NOPTS),s->max-s->min+1); }
     else { const char*u=set_unit(i); set_fmt(i,s->lo,a,sizeof a); set_fmt(i,s->hi,b,sizeof b); snprintf(l,n,*u?"%s - %s %s":"%s - %s",a,b,u); }
 }
-/* v6.17: is the stepper worth holding? (hold = repeat w. acceleration; shown as a micro-hint while the value is unchanged) */
+/* is the stepper worth holding? (hold = repeat w. acceleration; shown as a micro-hint while the value is unchanged) */
 static int detail_holdable(const Setting*s){ return s->kind==K_NUM&&!(s->flags&SF_LOCK)&&s->step>0&&(s->hi-s->lo)/s->step>=20; }
 static void static_detail(void){
     const Setting*s=&SET[sel]; char l[72]; int lock=(s->flags&SF_LOCK)!=0, sens=(s->flags&SF_SENSOR)!=0;
     detail_text(sel,l,sizeof l);
     text_c(CX,82,TR(s->label),F_S,C_TXT2,255);
-    /* range line (+ visible hint when max/mapping is an estimate, PARITY §6.6) */
+    /* range line (+ visible hint when max/mapping is an estimate) */
     if(s->hint&&!lock){
         const char*hint=TR(s->hint);
         float w1=text_wf(l,F_XS), w2=text_wf(" · ",F_XS), w3=text_wf(hint,F_XS); float x=CX-(w1+w2+w3)/2;
@@ -7234,16 +7011,16 @@ static void static_detail(void){
     } else text_c(CX,106,l,F_XS,C_TXT3,255);
     text_c(CX,254,TR(s->note),F_XS,(lock&&!sens&&s->mcu!=M_NONE)?C_WARN:C_TXT3,255);
 }
-/* v6.11: close chevron at the top of the detail/system view (tap = CANCEL/BACK; swiping down does the same). The down arrow is
+/* close chevron at the top of the detail/system view (tap = CANCEL/BACK; swiping down does the same). The down arrow is
  * the "pull down to close" handle; the tap field is 88 x 46 px (BACK_*). */
-/* v6.17: the editor's status line (shared w/ the selftest): SAVING… / out of spec / CHANGED · WAS … / the zone's place names / — when the
- * value is untouched — the one thing about −/+ you cannot see: holding repeats and accelerates. Otherwise empty ("SAVED VALUE" is gone). */
+/* the editor's status line (shared w/ the selftest): SAVING… / out of spec / CHANGED · WAS … / the zone's place names / when the
+ * value is untouched, the one thing about −/+ you cannot see: holding repeats and accelerates. Otherwise empty. */
 static uint32_t detail_status(char*l,size_t n){
     const Setting*s=&SET[sel]; char o[40]; int lock=(s->flags&SF_LOCK)!=0; l[0]=0;
     if(sav.active){ snprintf(l,n,"%s",TR(TX_D_SAVING)); return C_ACC; }
     if(!lock&&!set_valid(s,edit_val)){ snprintf(l,n,"%s",TR(TX_D_OOR)); return C_ERR; }
     if(edit_val!=edit_orig){ set_fmt(sel,edit_orig,o,sizeof o); snprintf(l,n,TR(TX_D_CHANGED),o,s->kind==K_NUM?set_unit(sel):""); return C_ACC; }
-    if(sel==S_TZ&&edit_val>=0&&edit_val<TZ_N){ snprintf(l,n-4,"%s",TZT[edit_val].name); fit_text(l,F_XS,276); return C_TXT2; }   /* v6.16: the zone's place names */
+    if(sel==S_TZ&&edit_val>=0&&edit_val<TZ_N){ snprintf(l,n-4,"%s",TZT[edit_val].name); fit_text(l,F_XS,276); return C_TXT2; }
     if(detail_holdable(s)) snprintf(l,n,"%s",TR(TX_D_HOLDFAST));
     return C_TXT3;
 }
@@ -7297,7 +7074,7 @@ static void draw_detail(ms_t now){
     }
 }
 
-/* ================= v6.2: SYSTEM ACTION (BOOT UI / SWITCH / EXIT REMINDER) =================
+/* ================= SYSTEM ACTION (BOOT UI / SWITCH / EXIT REMINDER) =================
  * Same geometry as the stepper detail: title 82, sub-line 106, hero 128..218, status 228,
  * note 254, buttons 286..346, two footer lines 398/416. All text comes from sys_text(), which
  * the selftest also measures against the circle's chord. */
@@ -7314,10 +7091,9 @@ static void sys_text(SysT*t){
         t->title=TR(TX_X_BOOTUI); t->sub=boot_state_text(); t->hero=lock?boot_next_name():TR(x_edit?TX_BN_OURS:TX_BN_ORIGINAL); t->ok=TR(TX_B_SAVE);
         if(lock) t->status=TR(TX_D_LOCKED);
         else if(chg){ snprintf(st,sizeof st,TR(TX_Y_CHANGED),TR(x_orig?TX_BN_OURS:TX_BN_ORIGINAL)); t->status=st; t->c_status=C_ACC; }
-        /* v6.17: unchanged = no status line ("SAVED CHOICE" was noise) */
         t->note=lock?boot_lock_text(bs.lock,1):TR(TX_BH1); if(lock) t->c_note=C_WARN;
         if(lock){ t->l1=TR(bs.flag?TX_Y_FLAG_YES:TX_Y_FLAG_NO); t->l2=TR(TX_Y_FLAG_HANDSOFF); }
-        else { t->l1=TR(TX_BH2); t->l2=TR(TX_BH3); }               /* the §9.1 help text */
+        else { t->l1=TR(TX_BH2); t->l2=TR(TX_BH3); }
     } else if(xsel==X_SWITCH){
         int cont=switch_mode()==SWM_CONT;
         snprintf(sb,sizeof sb,TR(TX_Y_NEXT),boot_next_name());      /* the runtime switch does not touch the boot choice */
@@ -7333,7 +7109,7 @@ static void sys_text(SysT*t){
             if(bs.sw_pid){ t->l1=TR(TX_Y_BACK_GESTURE1); t->l2=TR(TX_Y_BACK_GESTURE2); }
             else { t->l1=TR(TX_Y_NOSWITCHER); t->c_l1=C_WARN; t->l2=TR(bs.flag?TX_Y_BACK_RESTART:TX_Y_BACK_TELNET); }
         }
-    } else if(xsel==X_UPD){                         /* OTA phase 3: the UPDATES view */
+    } else if(xsel==X_UPD){                         /* the UPDATES view */
         static char hv[32],pg[96]; int lk=upd_lock_tx(0);
         uint32_t c=ota_line(sb,sizeof sb,ro_mode); (void)c;
         t->title=TR(TX_UPD_TITLE); t->sub=sb; t->ok=TR(TX_UPD_B_CHECK); t->cancel=TR(TX_B_BACK);
@@ -7348,7 +7124,7 @@ static void sys_text(SysT*t){
         else { static char ls[96]; upd_last_text(ls,sizeof ls); t->status=ls; t->c_status=upd.t_check&&!upd.ok?C_WARN:C_TXT2; }
         t->note=TR(lk?lk:TX_UPD_CONSENT); t->c_note=lk?C_WARN:C_TXT2;
         t->l1=TR(TX_UPD_F1); t->l2=TR(TX_UPD_F2);
-    } else if(xsel==X_UPDI){                        /* OTA phase 3: the install view — notes + the user's choice */
+    } else if(xsel==X_UPDI){                        /* the install view: notes + the user's choice */
         static char tt[64],pg[96]; char v[24],c[24]; int lk=upd_lock_tx(1);
         if(upd_avail()) snprintf(v,sizeof v,"V%s",upd.version); else ota_ver(ota.pend,v,sizeof v);
         snprintf(tt,sizeof tt,TR(TX_UPD_I_TITLE),v); t->title=tt;
@@ -7403,7 +7179,7 @@ static void sys_text(SysT*t){
         t->l1=TR(TX_Y_EXIT_F1); t->l2=TR(TX_Y_EXIT_F2); t->c_l1=C_TXT3;
     }
 }
-/* the exit reminder's body text (the v6.1 integration note): TX_Y_EXIT_L1 / _L2 + the command TX_Y_EXIT_CMD */
+/* the exit reminder's body text: TX_Y_EXIT_L1 / _L2 + the command TX_Y_EXIT_CMD */
 static int sys_hero_font(const char*hero){ if(xsel==X_BOOTUI) return F_H; int f=F_XL; while(f>F_M&&text_wf(hero,f)>296) f=(f==F_XL)?F_L:F_M; return f; }   /* BOOT UI: both choices in the SAME font */
 static void static_sys(void){
     if(xsel==X_TAG&&card_grind()) return;                                   /* the bean card draws its own head (draw_bean) */
@@ -7479,8 +7255,8 @@ static void draw_sys(ms_t now){
             text_c(CX,188+9,TR(TX_Y_EXIT_CMD),F_M,C_ACC,255);
             W_end();
         }
-    } else if(xsel==X_UPDI){                        /* OTA phase 3: up to four lines of the signed release notes instead of a hero */
-        int nl=upd_nnotes(), sh=nl>4?3:nl, pm=pressed(T_LOG);           /* v6.27: more than four -> three + "+N MORE · CHANGELOG" (a tap opens it) */
+    } else if(xsel==X_UPDI){                        /* up to four lines of the signed release notes instead of a hero */
+        int nl=upd_nnotes(), sh=nl>4?3:nl, pm=pressed(T_LOG);           /* more than four -> three + "+N MORE · CHANGELOG" (a tap opens it) */
         uint32_t h=hi(hi(H0,xsel),pm*2+ui_lang); for(int k=0;k<UPD_NOTES;k++) h=hs(h,upd.notes[k]);
         if(W_begin(W_DHERO,R(60,128,360,92),h)){
             if(!nl) text_c(CX,166,TR(TX_UPD_I_NONOTES),F_XS,C_TXT3,255);
@@ -7577,7 +7353,7 @@ static void draw_sys(ms_t now){
         else draw_pill_btn(R(248,292,124,48),t.ok,xsel==X_UPD||xsel==X_TAG?F_XS:F_S,C_SURF2,C_SURF,C_DIS,0);
         W_end();
     }
-    if(xsel==X_UPD&&W_begin(W_LOGB,R(CX-LOGB_W/2-4,LOGB_Y-4,LOGB_W+8,LOGB_H+8),hi(hi(H0,pressed(T_LOG)),ui_lang))){   /* v6.27: SYSTEM › UPDATES › CHANGELOG */
+    if(xsel==X_UPD&&W_begin(W_LOGB,R(CX-LOGB_W/2-4,LOGB_Y-4,LOGB_W+8,LOGB_H+8),hi(hi(H0,pressed(T_LOG)),ui_lang))){   /* SYSTEM › UPDATES › CHANGELOG */
         draw_pill_btn(R(CX-LOGB_W/2,LOGB_Y,LOGB_W,LOGB_H),TR(TX_LOG_B),F_XS,C_SURF2,C_SURF,C_TXT2,pressed(T_LOG)); W_end();
     }
     if(W_begin(W_XFOOT,R(70,392,340,40),hi(hs(hs(H0,t.l1),t.l2),(int)t.c_l1))){
@@ -7596,7 +7372,7 @@ static void draw_bye(void){
     }
 }
 
-/* ================= v6.14: TURNING OFF… / OFF / TURNING ON… (the power button) =================
+/* ================= TURNING OFF… / OFF / TURNING ON… (the power button) =================
  * Black page, power symbol (ring w/ opening at the top + bar), title and one or two lines. The backlight goes off 1.5 s after the off press
  * (like stock), so the OFF page is only seen for a moment — or for 8 s after a tap on the screen. */
 #define OFF_IC_Y 178
@@ -7614,13 +7390,13 @@ static void draw_off(ms_t now){
 }
 
 /* ================= page: DIAGNOSE ================= */
-static void static_diag(void){ static_page_title(); }   /* v6.17: title only (the sub-line listed the sections) */
+static void static_diag(void){ static_page_title(); }
 #define DG_N 16
 #define DG_NB 6
 #define DG_FULL_W 336
 #define DG_COL_L 154
 #define DG_COL_R 326
-/* v6.11: cell i -> slot (0..7 = the STATUS block at the top, 8..15 = RAW COUNTERS); even = left column */
+/* cell i -> slot (0..7 = the STATUS block at the top, 8..15 = RAW COUNTERS); even = left column */
 static const signed char DG_SLOT[DG_N]={0,1,8,9,10,2,11,3,4,12,13,14,15,5,6,7};
 static int dg_cell_y(int i){ int k=DG_SLOT[i]; return k<8? DG_Y0+(k/2)*DG_P : DG_RAW+28+((k-8)/2)*DG_P; }
 static const short DG_LAB[DG_N+DG_NB]={TX_DL_LINK,TX_DL_PHASE,TX_DL_RXOK,TX_DL_RXCRC,TX_DL_WORKSTA,TX_DL_E123,TX_DL_CMD6,TX_DL_AWAKE,TX_DL_MAINS,TX_DL_CURRENT,TX_DL_FRAMEMS,TX_DL_MIRROR,TX_DL_CFGMD5,TX_DL_VERSION,TX_DL_BP_A,TX_DL_BP_B,
@@ -7642,7 +7418,7 @@ static void diag_boot_text(char v[DG_NB][28],uint32_t col[DG_NB],char*exe,size_t
     snprintf(evt,vn-4,"%s",bs.sw_log==2?bs.sw_evt:TR(bs.sw_log==1?TX_DG_NOEVT:TX_DG_NOLOG));
     utf8_trim(evt); fit_text(evt,F_XS,DG_FULL_W);
 }
-/* v6.5: boot-push status per block (0 = sub1 len30, 1 = sub112 len3) */
+/* boot-push status per block (0 = sub1 len30, 1 = sub112 len3) */
 static const char* bp_text(int blk,uint32_t*col){
     int r=blk?bp.rb:bp.ra, sent=blk?bp.state==BP_B:bp.state==BP_A; *col=C_TXT;
     if(r==BPR_OK){ *col=C_OK; return TR(TX_DV_OK); }
@@ -7668,7 +7444,7 @@ static void diag_top_text(char v[DG_N][28],uint32_t col[DG_N],ms_t now){
     uint32_t bc[2]; snprintf(v[14],28,"%s",bp_text(0,&bc[0])); snprintf(v[15],28,"%s",bp_text(1,&bc[1]));
     for(int i=0;i<DG_N;i++){ uint32_t c=C_TXT; if(i==0) c=up?C_OK:C_ERR; if(i==3&&(rx_bad||rx_resync)) c=C_WARN; if(i>=14) c=bc[i-14]; if(i==5&&(reg[34]|reg[35]|reg[36])) c=C_ERR; if(i==6&&(wq.n_fail||wq.n_block)) c=C_WARN; if(i==1) c=ph_hi(act.ph); col[i]=c; }
 }
-/* v6.6: cell label. After a re-push the boot-push row is labelled "RE-PUSH 2 · 1-30" | "112-114" (2 = the boot push has been resent
+/* cell label. After a re-push the boot-push row is labelled "RE-PUSH 2 · 1-30" | "112-114" (2 = the boot push has been resent
  * from scratch twice after an MCU restart), the first in the accent colour; the cells show the outcome of the LATEST push.
  * Without a re-push — and for all other cells — the label is the table's text. */
 static uint32_t diag_label(int i,char*o,size_t n){
@@ -7682,7 +7458,7 @@ static void diag_lang_text(char*o,size_t n){
     static const short f[]={[LS_DEFAULT]=TX_DG_LANG_DEFAULT,[LS_FILE]=TX_DG_LANG_FILE,[LS_UNKNOWN]=TX_DG_LANG_UNKNOWN,[LS_SESSION]=TX_DG_LANG_SESSION};
     snprintf(o,n,TR(f[lang_src]),TR(TX_UL_EN+ui_lang));
 }
-/* v6.7: the NET line (shared w/ the selftest): wpa_supplicant pid / IP / net watchdog state. F_S; if the line gets too wide
+/* the NET line (shared w/ the selftest): wpa_supplicant pid / IP / net watchdog state. F_S; if the line gets too wide
  * (5-digit pid + 15-char IP + CONNECTING), it is drawn in F_XS so it is never clipped by the circle. */
 static int diag_net_font(const char*t){ return text_wf(t,F_S)<=DG_FULL_W?F_S:F_XS; }
 static void diag_net_text(char*o,size_t n,uint32_t*col){
@@ -7691,7 +7467,7 @@ static void diag_net_text(char*o,size_t n,uint32_t*col){
     snprintf(o,n,"%s / %s / %s",pid,net_ipstr(net.p.ip,ipb,sizeof ipb),TR(TX_NS_OFF+s));
     *col=s==NS_UP?C_OK:(s==NS_OFF?C_TXT2:C_WARN);
 }
-/* v6.10: the PRESSURE · ESTIMATE block (shared w/ the selftest): the anchor line, the now line (raw word 51 -> ≈bar; above P_EST_MAX a pulse —
+/* the PRESSURE · ESTIMATE block (shared w/ the selftest): the anchor line, the now line (raw word 51 -> ≈bar; above P_EST_MAX a pulse —
  * at idle "MAINTENANCE PULSE", during an activity "PULSE, NO PRESSURE", never a bar value) and note line 2 (the limit) */
 static void diag_press_text(char*anc,size_t an,char*nw,size_t nn,uint32_t*col){
     snprintf(anc,an,TR(TX_DV_PANCH),p_anchor_bar(),P_ANCHOR_RAW,(double)p_k());
@@ -7703,8 +7479,8 @@ static void dg_caption(int yc,const char*cap,Rect vr){
     int tw=text_w(cap,F_XS);
     if(yc+11>=vr.y0&&yc<=vr.y1){ text_c(CX,yc,cap,F_XS,C_ACC,255); hspan(yc+5,84,CX-tw/2-12,C_LINE,255); hspan(yc+5,CX+tw/2+12,396,C_LINE,255); }
 }
-/* v6.22: the CONTROLLER block's texts (shared w/ the selftest): the firmware string as reported (words 80..87, read-only) and the hot water
- * capability the gate derives from it. Owners quote this line in bug reports ("SYSTEM › DIAGNOSTICS › CONTROLLER"). */
+/* the CONTROLLER block's texts (shared w/ the selftest): the firmware string as reported (words 80..87, read-only) and the hot water
+ * capability the gate derives from it. */
 static void diag_mcu_text(char ver[28],uint32_t*vc,char wdt[28],uint32_t*wc){
     char b[20]; int v[3], st=mcu_ver_read(b,sizeof b,v);
     if(st==MV_NONE){ snprintf(ver,28,"%s",TR(TX_DV_MCU_NONE)); *vc=C_TXT2; }
@@ -7714,7 +7490,7 @@ static void diag_mcu_text(char ver[28],uint32_t*vc,char wdt[28],uint32_t*wc){
     else if(wd_ver_dosing()){ snprintf(wdt,28,"%s",TR(TX_DV_WD_FAULT)); *wc=C_WARN; }
     else { snprintf(wdt,28,"%s",TR(TX_DV_WD_MAN)); *wc=C_TXT2; }
 }
-/* v6.14: the POWER BUTTON block's texts (shared w/ the selftest) */
+/* the POWER BUTTON block's texts (shared w/ the selftest) */
 static void diag_pw_text(char st[28],uint32_t*stc,char w0[28],char cnt[28],char key[40],char*node,size_t nn,ms_t now){
     static const short S[4]={TX_DV_PW_ON,TX_DV_PW_OFFING,TX_DV_PW_OFF,TX_DV_PW_WAKING};
     snprintf(st,28,"%s",TR(S[pw.state])); *stc=pw.state==PW_ON?C_OK:(pw.state==PW_OFF?C_TXT2:C_WARN);
@@ -7723,7 +7499,7 @@ static void diag_pw_text(char st[28],uint32_t*stc,char w0[28],char cnt[28],char 
     if(pw.n_ev) snprintf(key,40,TR(TX_DV_PW_KEY),pw.key_code,pw.key_val,(long)((now-pw.t_key)/1000)); else snprintf(key,40,"%s",TR(TX_DV_PW_NOKEY));
     if(pw.kbd_ok) snprintf(node,nn,LC "%s",pw.node); else snprintf(node,nn,"%s",TR(TX_DV_PW_NONODE));   /* the path as a code span (lower case) */
 }
-/* v6.16: the TIME · SCHEDULE block's texts (shared w/ the selftest) */
+/* the TIME · SCHEDULE block's texts (shared w/ the selftest) */
 static void diag_time_text(char clk[28],uint32_t*cc,char zone[40],char ao[28],char al[40],char nx[72],ms_t now){
     struct tm lt; int64_t u=clk_utc(); int ok=clk_now(&lt), d=ok&&SET[S_DST].val&&dst_on(tz_idx(),u);
     if(ok){ fmt_hm(clk,28,lt.tm_hour,lt.tm_min,1); *cc=C_TXT; } else { snprintf(clk,28,"%s",TR(TX_DV_T_NOTSET)); *cc=C_WARN; }
@@ -7738,10 +7514,10 @@ static void draw_diag(ms_t now){
     diag_top_text(v,col,now); diag_net_text(nets,sizeof nets,&netc); diag_press_text(panc,sizeof panc,pnow,sizeof pnow,&pcol);
     diag_boot_text(v+DG_N,col+DG_N,exe,sizeof exe,evt,sizeof evt,pids,sizeof pids);
     diag_lang_text(lng,sizeof lng); draw_pback();
-    char pst[28],pw0[28],pcnt[28],pkey[40],pnode[80]; uint32_t pstc; diag_pw_text(pst,&pstc,pw0,pcnt,pkey,pnode,sizeof pnode,now);   /* v6.14 */
-    char tck[28],tzn[40],tao[28],tal[40],tnx[72]; uint32_t tcc; diag_time_text(tck,&tcc,tzn,tao,tal,tnx,now);   /* v6.16 */
-    char mver[28],mwd[28]; uint32_t mvc,mwc; diag_mcu_text(mver,&mvc,mwd,&mwc);                                   /* v6.22 */
-    char nrd[28],nky[28],nla[28],nct[28],nrec[72]; uint32_t nrc,nkc,nrecc; diag_nfc_text(nrd,&nrc,nky,&nkc,nla,nct,nrec,&nrecc);   /* CoffeeSense NFC */
+    char pst[28],pw0[28],pcnt[28],pkey[40],pnode[80]; uint32_t pstc; diag_pw_text(pst,&pstc,pw0,pcnt,pkey,pnode,sizeof pnode,now);
+    char tck[28],tzn[40],tao[28],tal[40],tnx[72]; uint32_t tcc; diag_time_text(tck,&tcc,tzn,tao,tal,tnx,now);
+    char mver[28],mwd[28]; uint32_t mvc,mwc; diag_mcu_text(mver,&mvc,mwd,&mwc);
+    char nrd[28],nky[28],nla[28],nct[28],nrec[72]; uint32_t nrc,nkc,nrecc; diag_nfc_text(nrd,&nrc,nky,&nkc,nla,nct,nrec,&nrecc);
     int sc=(int)lroundf(scroll[PG_DIAG]); float mx=scroll_max(PG_DIAG);
     uint32_t h=hi(hi(hi(hi(hi(H0,sc),ui_lang),repush_count()),cd.raw),pressed(T_GRAPH)); for(int i=0;i<DG_N+DG_NB;i++) h=hi(hs(h,v[i]),(int)col[i]); h=hs(hs(hs(hs(h,exe),evt),pids),lng); h=hi(hs(h,nets),(int)netc); h=hi(hs(hs(h,panc),pnow),(int)pcol);
     h=hi(hs(hs(hs(hs(hs(h,pst),pw0),pcnt),pkey),pnode),(int)pstc);
@@ -7756,46 +7532,46 @@ static void draw_diag(ms_t now){
             { char lb[48]; uint32_t lc=diag_label(i,lb,sizeof lb); text_c(cx,y,lb,F_XS,lc,255); }
             text_c(cx,y+16,v[i],F_S,col[i],255);
         }
-        dg_caption(DG_BOOT-28-sc,TR(TX_DG_CAP),vr);                               /* section heading */
+        dg_caption(DG_BOOT-28-sc,TR(TX_DG_CAP),vr);
         for(int k=0;k<3;k++){   /* full-width lines: PIDs, exe path, latest switch */
             int y=DG_BOOT+(3+k)*DG_P-sc; if(y+30<vr.y0||y>vr.y1) continue;
             text_c(CX,y,TR(k==0?TX_DG_L_PID:(k==1?TX_DG_L_EXE:TX_DG_L_EVT)),F_XS,C_TXT3,255);
             if(k==0) text_c(CX,y+16,pids,F_S,C_TXT,255);
             else text_c(CX,y+16,k==2?evt:exe,F_XS,(k==2&&bs.sw_log!=2)?C_TXT2:C_TXT,255);
         }
-        { int y=DG_BOOT+6*DG_P-sc;                                                  /* v6.7: NET — wpa pid / IP / state */
+        { int y=DG_BOOT+6*DG_P-sc;                                                  /* NET — wpa pid / IP / state */
           if(y+30>=vr.y0&&y<=vr.y1){ text_c(CX,y,TR(TX_DG_L_NET),F_XS,C_TXT3,255); text_c(CX,y+16,nets,diag_net_font(nets),netc,255); } }
-        { int y=DG_GRAPH-sc;                                                        /* v6.9: GRAPH — smooth / raw (tap) */
+        { int y=DG_GRAPH-sc;                                                        /* GRAPH — smooth / raw (tap) */
           if(y+40>=vr.y0&&y<=vr.y1){ text_c(CX,y,TR(TX_DG_L_GRAPH),F_XS,C_TXT3,255);
               uint32_t gc=cd.raw?C_WARN:C_TXT; rrect(CX-150,y+12,300,26,13,cd.raw?mix(C_SURF,C_WARN,40):C_SURF2,255);
               if(pressed(T_GRAPH)) rrect(CX-150,y+12,300,26,13,rgb(255,255,255),36);
               text_c(CX,y+18,TR(cd.raw?TX_DV_G_RAW:TX_DV_G_SMOOTH),F_XS,gc,255); } }
-        /* v6.10: PRESSURE · ESTIMATE — anchor (pre-infusion in the capture = config pressure), current value (raw -> ≈bar / pulse), caveat */
+        /* PRESSURE · ESTIMATE — anchor (pre-infusion in the capture = config pressure), current value (raw -> ≈bar / pulse), caveat */
         dg_caption(DG_PRESS-sc,TR(TX_DG_PCAP),vr);
         { int y=DG_PRESS+28-sc;
           if(y+30>=vr.y0&&y<=vr.y1){ text_c(CX,y,TR(TX_DG_L_PANCH),F_XS,C_TXT3,255); text_c(CX,y+16,panc,F_S,C_TXT,255); }
-          y+=DG_P; if(y+30>=vr.y0&&y<=vr.y1){ text_c(CX,y,TR(TX_DG_L_PNOW),F_XS,C_TXT3,255); text_c(CX,y+16,pnow,F_S,pcol,255); } }   /* v6.17: the two caveat lines moved to docs/calibration.md */
-        dg_caption(DG_RAW-sc,TR(TX_DG_RAWCAP),vr);                               /* v6.11: RAW COUNTERS (the cells are drawn in the loop above) */
-        /* v6.14: POWER BUTTON — state, the controller's word 0, press/off/on, latest key event, node */
+          y+=DG_P; if(y+30>=vr.y0&&y<=vr.y1){ text_c(CX,y,TR(TX_DG_L_PNOW),F_XS,C_TXT3,255); text_c(CX,y+16,pnow,F_S,pcol,255); } }   /* the two caveat lines are in docs/calibration.md */
+        dg_caption(DG_RAW-sc,TR(TX_DG_RAWCAP),vr);                               /* RAW COUNTERS (the cells are drawn in the loop above) */
+        /* POWER BUTTON — state, the controller's word 0, press/off/on, latest key event, node */
         dg_caption(DG_PWR-sc,TR(TX_DG_PWCAP),vr);
         { static const short L[4]={TX_DL_PW_STATE,TX_DL_PW_W0,TX_DL_PW_COUNT,TX_DL_PW_LAST}; const char*vv[4]={pst,pw0,pcnt,pkey};
           for(int k=0;k<4;k++){ int cx=(k&1)?DG_COL_R:DG_COL_L, y=DG_PWR+28+(k/2)*DG_P-sc; if(y+30<vr.y0||y>vr.y1) continue;
               text_c(cx,y,TR(L[k]),F_XS,C_TXT3,255); text_c(cx,y+16,vv[k],k==3?F_XS:F_S,k==0?pstc:C_TXT,255); }
           int y=DG_PWR+28+2*DG_P-sc;
           if(y+30>=vr.y0&&y<=vr.y1){ text_c(CX,y,TR(TX_DG_L_PWNODE),F_XS,C_TXT3,255); text_c(CX,y+16,pnode,F_XS,pw.kbd_ok?C_TXT:C_WARN,255); } }
-        /* v6.16: TIME · SCHEDULE — local clock, zone + DST, auto off + idle time, last cmd8 alarm sent (day h:m · sent/acked), next pre-heat */
+        /* TIME · SCHEDULE — local clock, zone + DST, auto off + idle time, last cmd8 alarm sent (day h:m · sent/acked), next pre-heat */
         dg_caption(DG_TIME-sc,TR(TX_DG_TCAP),vr);
         { static const short L[4]={TX_DL_T_CLOCK,TX_DL_T_ZONE,TX_DL_T_AUTOOFF,TX_DL_T_ALARM}; const char*vv[4]={tck,tzn,tao,tal};
           for(int k=0;k<4;k++){ int cx=(k&1)?DG_COL_R:DG_COL_L, y=DG_TIME+28+(k/2)*DG_P-sc; if(y+30<vr.y0||y>vr.y1) continue;
               text_c(cx,y,TR(L[k]),F_XS,C_TXT3,255); text_c(cx,y+16,vv[k],k==0?F_S:F_XS,k==0?tcc:C_TXT,255); }
           int y=DG_TIME+28+2*DG_P-sc;
           if(y+30>=vr.y0&&y<=vr.y1){ text_c(CX,y,TR(TX_DG_L_NEXT),F_XS,C_TXT3,255); text_c(CX,y+16,tnx,F_XS,sch.on?C_TXT:C_TXT2,255); } }
-        /* v6.18: SOUND — mode · volume (amber: muted / no player), the last event and what became of it */
+        /* SOUND — mode · volume (amber: muted / no player), the last event and what became of it */
         dg_caption(DG_SND-sc,TR(TX_DG_SNDCAP),vr);
         { char sm[40], sl[64]; uint32_t smc=snd_diag_text(sm,sizeof sm,sl,sizeof sl); const short L[2]={TX_DL_SND,TX_DL_SND_LAST}; const char*vv[2]={sm,sl};
           for(int k=0;k<2;k++){ int cx=k?DG_COL_R:DG_COL_L, y=DG_SND+28-sc; if(y+30<vr.y0||y>vr.y1) continue;
               text_c(cx,y,TR(L[k]),F_XS,C_TXT3,255); text_c(cx,y+16,vv[k],F_XS,k?C_TXT:smc,255); } }
-        /* v6.22: CONTROLLER — firmware string (words 80..87) · hot water capability (AUTO + MANUAL / MANUAL ONLY / MANUAL · SCALE FAULT) */
+        /* CONTROLLER — firmware string (words 80..87) · hot water capability (AUTO + MANUAL / MANUAL ONLY / MANUAL · SCALE FAULT) */
         dg_caption(DG_MCU-sc,TR(TX_DG_MCUCAP),vr);
         { const short L[2]={TX_DL_MCU_VER,TX_DL_MCU_WD}; const char*vv[2]={mver,mwd}; const uint32_t cc[2]={mvc,mwc};
           for(int k=0;k<2;k++){ int cx=k?DG_COL_R:DG_COL_L, y=DG_MCU+28-sc; if(y+30<vr.y0||y>vr.y1) continue;
@@ -7807,7 +7583,7 @@ static void draw_diag(ms_t now){
               text_c(cx,y,TR(L[k]),F_XS,C_TXT3,255); text_c(cx,y+16,vv[k],F_XS,cc[k],255); }
           int y=DG_NFC+28+2*DG_P-sc;
           if(y+30>=vr.y0&&y<=vr.y1){ char r2[80]; snprintf(r2,sizeof r2,"%s",nrec); fit_text(r2,F_XS,DG_FULL_W); text_c(CX,y,TR(TX_DG_L_NFCREC),F_XS,C_TXT3,255); text_c(CX,y+16,r2,F_XS,nrecc,255); } }
-        /* v6.3: ABOUT — UI language (+ source), wordmark w/ version, tagline */
+        /* ABOUT — UI language (+ source), wordmark w/ version, tagline */
         dg_caption(DG_ABOUT-sc,TR(TX_DG_ABOUT),vr);
         { int y=DG_ABOUT+28-sc;
           if(y+30>=vr.y0&&y<=vr.y1){ text_c(CX,y,TR(TX_DG_L_LANG),F_XS,C_TXT3,255); text_c(CX,y+16,lng,F_S,(lang_src==LS_UNKNOWN||lang_src==LS_SESSION)?C_WARN:C_TXT,255); }   /* amber: the file has an unknown value / could not be written */
@@ -7823,7 +7599,7 @@ static void draw_diag(ms_t now){
     draw_scroll_ind(DG_BOTTOM-DG_Y0+16);
 }
 
-/* ================= v6.27: SYSTEM › UPDATES › CHANGELOG (docs/ui-guide.md §25) =================
+/* ================= SYSTEM › UPDATES › CHANGELOG (docs/ui-guide.md §25) =================
  * A scrollable page with the "On the machine" notes of every release this build knows — its own and every earlier one, built in
  * from CHANGELOG.md (src/merakiplus_changelog.h, tools/gen_changelog_h.py) — newest first. The release that runs is marked RUNNING
  * NOW, every other one that has a directory in rel/ INSTALLED; an installed release this build has no notes for (older than v6.26, or
@@ -8051,7 +7827,7 @@ static int bean_bg_on(void){ return bb.st==BB_OK&&((view==V_MAIN&&page==PG_HOME&
 static void static_build(void){
     memcpy(bgbase,bgpure,(size_t)W*H*4);
     cv=bgbase; set_clip(FULL);
-    if(view==V_OFF) memset(bgbase,0,(size_t)W*H*4);                   /* v6.14: the OFF page is black (the backlight is off anyway) */
+    if(view==V_OFF) memset(bgbase,0,(size_t)W*H*4);                   /* the OFF page is black (the backlight is off anyway) */
     else if(view==V_DETAIL) static_detail();
     else if(view==V_SYS){ if(xsel==X_TAG&&tcv.mode!=CV_NONE) bean_bg_paint(tcv.c.t[CT_BGN],1); tx_halo=bean_bg_on(); static_sys(); tx_halo=0; }
     else if(view==V_MAIN){
@@ -8076,7 +7852,7 @@ static void compose(ms_t now){
     else if(view==V_DETAIL) draw_detail(now);
     else if(view==V_SYS) draw_sys(now);
     else if(view==V_BYE) draw_bye();
-    else if(view==V_OFF) draw_off(now);                               /* v6.14 */
+    else if(view==V_OFF) draw_off(now);
     else if(page==PG_HOME) draw_home(now);
     else if(page==PG_DIAG) draw_diag(now);
     else if(page==PG_LOG) draw_log();
@@ -8096,11 +7872,11 @@ static const uint32_t* ui_frame(ms_t now){
     return canvas;
 }
 
-/* protocol maintenance: keep-awake = word1 written as 0 (FIX: v4 wrote 1 = sleep/drain) */
+/* protocol maintenance: keep-awake = word1 written as 0 (1 would sleep/drain) */
 static ms_t ka_next=0;
 static void proto_keepawake(ms_t now,int first){
     if(ro_mode) return;
-    if(pw.state!=PW_ON) return;            /* v6.14: switched off with the button — keep-awake does not fight it (the MCU is asleep and does not reply) */
+    if(pw.state!=PW_ON) return;            /* switched off with the button — keep-awake does not fight it (the MCU is asleep and does not reply) */
     SIM_KA_HOLD
     if(first){ uint16_t on=1, awake=0; wq_push(0,&on,1); wq_push(1,&awake,1); ka_next=now+30000; return; }
     int asleep=link_up(now)&&reg_seen[1]&&reg[1]!=0;
@@ -8109,7 +7885,7 @@ static void proto_keepawake(ms_t now,int first){
     }
 }
 
-/* ---- BOOT-PUSH (PARITY §1.4) — v6.4: SIM/preview; v6.5: ALSO THE DEVICE ----
+/* ---- BOOT-PUSH (PARITY §1.4) ----
  * At startup the stock UI's fuart_thread sends its config mirror to the controller:
  *     cmd6 sub1 len30 (words 1..30)   +   cmd6 sub112 len3 (words 112..114)
  * merakiplus now does the same in all build types. Without it, after a slot B boot (where the stock UI
@@ -8130,10 +7906,10 @@ static void proto_keepawake(ms_t now,int first){
  * work_sta (word 33) has been read: if grind/brew/water/steam is running (phase_active), the push is SKIPPED
  * (BPR_SKIP) — it is not deferred and not repeated by a later SAVE. The controller then has the
  * values that activity was started with; every SAVE and every start block still writes its words.
- * Without the guard (the SIM contract, unchanged from v6.4) the push is instead DEFERRED until the activity has ended.
+ * Without the guard (the SIM contract) the push is instead DEFERRED until the activity has ended.
  * An activity that starts AFTER the decision defers the remaining blocks (both modes). */
-/* v6.7 — WORD 113 IN THE BOOT PUSH: the lo byte (breakTime) is sent as 0, not as config's breakTime. Stock's own
- * boot push was captured on the device (boot/ondevice/GROUND-TRUTH.md): sub112 len3 = 04 01 | 00 06 | 46 00, i.e.
+/* WORD 113 IN THE BOOT PUSH: the lo byte (breakTime) is sent as 0, not as config's breakTime. Stock's own
+ * boot push was captured on the device: sub112 len3 = 04 01 | 00 06 | 46 00, i.e.
  * word 113 = 0x0600 with breakTime = 5 in config — fuart_thread clears the lo byte at boot. PARITY §1.3's
  * packing (time<<8 | breakTime) applies to the SAVE path (setting_mcu_push / act_push), which is unchanged. No effect
  * on brewing: the controller (0x1E10) overwrites the lo byte itself on the next brew. The hi byte (pre-inf. time >= 5)
@@ -8143,7 +7919,7 @@ static void boot_push_words(uint16_t a[30],uint16_t p[3]){   /* a[k] = word k+1 
     a[1-1]=0; a[2-1]=(uint16_t)sv(S_GRINDMODE); a[4-1]=(uint16_t)sv(S_GRINDW); a[5-1]=60;
     a[11-1]=(uint16_t)sv(S_BREWT); a[13-1]=60; a[14-1]=(uint16_t)sv(S_STEAMG); a[15-1]=60;
     a[17-1]=(uint16_t)sv(S_HOTW); a[23-1]=(uint16_t)sv(S_BREWW); a[25-1]=(uint16_t)sv(S_STEAMT);
-    p[0]=pack112(sv(S_PISW),sv(S_PIPRESS)); p[1]=pack113(sv(S_PITIME),0); p[2]=(uint16_t)sv(S_HEADT);   /* v6.7: word 113 lo = 0 — see below */
+    p[0]=pack112(sv(S_PISW),sv(S_PIPRESS)); p[1]=pack113(sv(S_PITIME),0); p[2]=(uint16_t)sv(S_HEADT);   /* word 113 lo = 0, see above */
 }
 static int boot_push_cfg_ok(void){ for(int i=0;i<NSET;i++) if(SET[i].mcu!=M_NONE&&!SET[i].loaded) return 0; return 1; }
 static void boot_push_start(int guard){ bp.state=BP_WAIT_A; bp.ra=bp.rb=BPR_NONE; bp.guard=guard; bp.t0_set=0; }
@@ -8173,12 +7949,12 @@ static void boot_push_step(ms_t now){
 static int bp_failed(int r){ return r==BPR_NOACK||r==BPR_BLOCKED||r==BPR_NOCFG; }
 static void boot_push_resave(void){ if(bp_on&&bp.state==BP_DONE&&(bp_failed(bp.ra)||bp_failed(bp.rb))) boot_push_start(0); }
 
-/* ---- MCU RESTART -> RE-PUSH (v6.6; the open item in CHANGES-v6.5 item 8) ----
+/* ---- MCU RESTART -> RE-PUSH ----
  * The controller's register file lives in RAM and gets fixed power-on defaults at every MCU startup (REGISTERMAP §2:
  * word 4 = 180, 11 = 920, 14 = 4, 17 = 360, 23 = 360, 25 = 550, 112 = 0, 113 = 0, 114 = 50). If the MCU
  * restarts while merakiplus is running, the boot push is gone. The stock UI has the same gap; merakiplus closes it:
  *  (a) THE VERSION QUERY COMES BACK. The MCU sends cmd 0x89 every 20 ms from its startup until it
- *      has received a reply (PROTOCOL §2.2) — and only then (0 of them in 12 min of live traffic, STEAMLIVE §2). A 0x89
+ *      has received a reply (PROTOCOL §2.2) — and only then (none seen in 12 min of live traffic). A 0x89
  *      arriving more than RP_STRAY_MS after the boot push left WAITING is therefore an MCU startup
  *      AFTER our push. (The first handshake precedes the push; a straggler from it falls within
  *      RP_STRAY_MS.) Once the burst has settled (RP_SETTLE_MS without a new 0x89) and any push in progress
@@ -8228,20 +8004,20 @@ static void repush_step(ms_t now){
     repush_begin(RPC_DEF,now);
 }
 
-/* ---- the main loop's timers (v6.6) ----
+/* ---- the main loop's timers ----
  * Gathered in one place and in 64 bits, so the selftest runs EXACTLY the code main() runs (the wraparound test
  * drives loop_poll / loop_graph / loop_render_due / loop_rendered across 2^31 and 2^32 ms).
- * The deadlines are absolute times in ms_t; with the 32-bit clock up to and including v6.5 a deadline in
- * the clock's last milliseconds could be skipped and only become true again 49.7 days later. */
+ * The deadlines are absolute times in ms_t; with a 32-bit clock a deadline in the clock's last milliseconds
+ * could be skipped and only become true again 49.7 days later. */
 static struct { ms_t poll, slow, ext, render, graph, ft_reset; unsigned alt; } lt;
-/* poll: sub0/sub33 @50 ms alternating + sub56 @200 ms (~10 Hz, like v4) + words 112..114 @1 s */
+/* poll: sub0/sub33 @50 ms alternating + sub56 @200 ms (~10 Hz) + words 112..114 @1 s */
 static void loop_poll(ms_t now){
     if(now>=lt.poll){ lt.poll=now+50; if(lt.alt++&1) frame_query(33,7); else frame_query(0,56); }
     if(now>=lt.slow){ lt.slow=now+200; frame_query(56,56); }
     if(now>=lt.ext){ lt.ext=now+1000; frame_query(112,3); }
 }
 static void loop_graph(ms_t now){
-    if(reg_seen[51]&&now-lt.graph>=100){ lt.graph=now; graph_push(now,reg[51],wsrc_tick(now)); }   /* v6.9: latched weight source */
+    if(reg_seen[51]&&now-lt.graph>=100){ lt.graph=now; graph_push(now,reg[51],wsrc_tick(now)); }   /* latched weight source */
 }
 static int loop_render_due(ms_t now){ if(ui_kick){ ui_kick=0; lt.render=now; } return now>=lt.render; }
 static void loop_rendered(ms_t now,float ft){
@@ -8252,7 +8028,7 @@ static void loop_rendered(ms_t now,float ft){
 /* ====================================================================== */
 /* ================= main: device / SIM / preview ======================= */
 /* ====================================================================== */
-/* ---- v6.21 OTA (docs/ota-plan.md §5.4/5.5): the healthy marker, the one-time notices, the exec-reload ---- */
+/* ---- OTA (docs/ota-plan.md §5.4/5.5): the healthy marker, the one-time notices, the exec-reload ---- */
 static void ota_step(ms_t now){
     if(!ota.marked){                                /* healthy: >= 60 s running AND the controller answering for >= 30 s in a row */
         if(link_up(now)){ if(ota.link0<0) ota.link0=now; } else ota.link0=-1;
@@ -8317,7 +8093,7 @@ static void inp_open(void){
      * (needed for tinj injection from another process). */
     if(!getenv("MERAKIPLUS_NOGRAB")){ if(ioctl(ifd,EVIOCGRAB,1)!=0) perror("EVIOCGRAB"); }
 }
-/* v6.14: THE POWER BUTTON — the k62091 node, read-only and WITHOUT EVIOCGRAB (stock does not grab it either; app_powerKey_thread
+/* THE POWER BUTTON — the k62091 node, read-only and WITHOUT EVIOCGRAB (stock does not grab it either; app_powerKey_thread
  * 0x140AB4 opens /dev/input/event1). Selection: MERAKIPLUS_KBD=<path> -> else the event node (not the touch node) whose name contains
  * "k62091" -> else the first one with EV_KEY and without EV_ABS -> else /dev/input/event1, if it can be opened. */
 static int kfd=-1;
@@ -8348,7 +8124,7 @@ static int scalex(int v){ return (int)((long)(v-absx_min)*W/(absx_max-absx_min+1
 static int scaley(int v){ return (int)((long)(v-absy_min)*H/(absy_max-absy_min+1)); }
 #ifdef SIM_RT
 /* ====================================================================== */
-/* ================= SIM-HAL (v6.4 · sim/CONTRACT.md) =================== */
+/* ================= SIM-HAL (sim/CONTRACT.md) =================== */
 /* ====================================================================== */
 /* Everything from here to #endif exists ONLY in the SIM build. It replaces the device's three file nodes
  * (fb0, ttyS1, event0) and adds a test surface on top — the UI, protocol, save and drawing code
@@ -8404,7 +8180,7 @@ static void sim_env_path(const char*name,char*dst,size_t n,int required){
     if(strlen(e)>=n) sim_die(2,"%s is too long (%d chars, max %d)",name,(int)strlen(e),(int)n-1);
     snprintf(dst,n,"%s",e);
 }
-/* v6.16: "YYYY-MM-DDTHH:MM:SSZ" (UTC) -> seconds; -1 = malformed */
+/* "YYYY-MM-DDTHH:MM:SSZ" (UTC) -> seconds; -1 = malformed */
 static int64_t sim_parse_utc(const char*e){
     int Y,M,D,h,m,sec; if(sscanf(e,"%d-%d-%dT%d:%d:%d",&Y,&M,&D,&h,&m,&sec)!=6||M<1||M>12||D<1||D>31||h<0||h>23||m<0||m>59||sec<0||sec>59) return -1;
     return days_civil(Y,M,D)*86400+h*3600LL+m*60LL+sec;
@@ -8423,14 +8199,14 @@ static void sim_env(void){
     if((e=getenv("MERAKIPLUS_BAKDIR"))){ if(strlen(e)>=sizeof cfg_bakdir) sim_die(2,"MERAKIPLUS_BAKDIR is too long"); } else snprintf(cfg_bakdir,sizeof cfg_bakdir,"%s/new_customer/merakiplus/cfgbak",sysroot);
     if((e=getenv("MERAKIPLUS_LANGFILE"))){ if(strlen(e)>=sizeof lang_path) sim_die(2,"MERAKIPLUS_LANGFILE is too long"); } else snprintf(lang_path,sizeof lang_path,"%s/new_customer/merakiplus/lang",sysroot);
     if((e=getenv("MERAKIPLUS_SCHEDFILE"))){ if(strlen(e)>=sizeof sched_path) sim_die(2,"MERAKIPLUS_SCHEDFILE is too long"); snprintf(sched_path,sizeof sched_path,"%s",e); }
-    else snprintf(sched_path,sizeof sched_path,"%s/new_customer/merakiplus/schedule",sysroot);   /* v6.16 */
+    else snprintf(sched_path,sizeof sched_path,"%s/new_customer/merakiplus/schedule",sysroot);
     if((e=getenv("MERAKIPLUS_SOUNDFILE"))){ if(strlen(e)>=sizeof snd_path) sim_die(2,"MERAKIPLUS_SOUNDFILE is too long"); snprintf(snd_path,sizeof snd_path,"%s",e); }
-    else snprintf(snd_path,sizeof snd_path,"%s/new_customer/merakiplus/sound",sysroot);         /* v6.18 */
+    else snprintf(snd_path,sizeof snd_path,"%s/new_customer/merakiplus/sound",sysroot);
     if((e=getenv("MERAKIPLUS_CLEANFILE"))){ if(strlen(e)>=sizeof clr_path) sim_die(2,"MERAKIPLUS_CLEANFILE is too long"); snprintf(clr_path,sizeof clr_path,"%s",e); }
     else snprintf(clr_path,sizeof clr_path,"%s/new_customer/merakiplus/clean",sysroot);         /* issue #25: the cleaning record */
     if((e=getenv("MERAKIPLUS_PRESETFILE"))){ if(strlen(e)>=sizeof pre_path) sim_die(2,"MERAKIPLUS_PRESETFILE is too long"); snprintf(pre_path,sizeof pre_path,"%s",e); }
-    else snprintf(pre_path,sizeof pre_path,"%s/new_customer/merakiplus/presets",sysroot);       /* CoffeeSense NFC */
-    if((e=getenv("MERAKIPLUS_SIM_CLOCK"))&&*e){ int64_t u=sim_parse_utc(e); if(u<0) sim_die(2,"MERAKIPLUS_SIM_CLOCK: expected YYYY-MM-DDTHH:MM:SSZ"); clk_off=u-(int64_t)time(NULL); }   /* v6.16: the wall clock (UTC) */
+    else snprintf(pre_path,sizeof pre_path,"%s/new_customer/merakiplus/presets",sysroot);
+    if((e=getenv("MERAKIPLUS_SIM_CLOCK"))&&*e){ int64_t u=sim_parse_utc(e); if(u<0) sim_die(2,"MERAKIPLUS_SIM_CLOCK: expected YYYY-MM-DDTHH:MM:SSZ"); clk_off=u-(int64_t)time(NULL); }   /* the wall clock (UTC) */
     sim_env_path("MERAKIPLUS_SIM_TTY",sim_tty,sizeof sim_tty,1);
     sim_env_path("MERAKIPLUS_SIM_FB",sim_fb_path,sizeof sim_fb_path-8,1);
     sim_env_path("MERAKIPLUS_SIM_STATE",sim_state_path,sizeof sim_state_path,1);
@@ -8438,11 +8214,11 @@ static void sim_env(void){
     sim_env_path("MERAKIPLUS_SIM_CTRL",sim_ctrl_path,sizeof sim_ctrl_path,0);
     bl_enabled=0;                                          /* the backlight sysfs is never written in SIM */
     if(getenv("MERAKIPLUS_SIM_NOBOOTPUSH")) bp_on=0;
-    if(getenv("MERAKIPLUS_SIM_BOOTPUSH_GUARD")) sim_bp_guard=1;   /* v6.5: the device's activity guard (skip instead of defer) */
-    bp_guard_cfg=sim_bp_guard;                             /* v6.6: a re-push uses the same guard choice as the boot push */
-    if((e=getenv("MERAKIPLUS_SIM_UPTIME_MS"))&&*e){ sim_clk_off=0; sim_clk_off=strtoll(e,NULL,0)-(int64_t)now_ms(); sim_t0=now_ms(); }   /* v6.6: the clock starts at a chosen value (wraparound test) */
+    if(getenv("MERAKIPLUS_SIM_BOOTPUSH_GUARD")) sim_bp_guard=1;   /* the device's activity guard (skip instead of defer) */
+    bp_guard_cfg=sim_bp_guard;                             /* a re-push uses the same guard choice as the boot push */
+    if((e=getenv("MERAKIPLUS_SIM_UPTIME_MS"))&&*e){ sim_clk_off=0; sim_clk_off=strtoll(e,NULL,0)-(int64_t)now_ms(); sim_t0=now_ms(); }   /* the clock starts at a chosen value (wraparound test) */
     if(!getenv("MERAKIPLUS_SIM_NOPROVISION")) sim_provision();
-    /* v6.7: the wifi MODEL. Default = healthy stack (like runtime B: stock's wpa_supplicant is alive); "cold" = slot B cold start
+    /* the wifi MODEL. Default = healthy stack (like runtime B: stock's wpa_supplicant is alive); "cold" = slot B cold start
      * (no wlan0, no supplicant, no IP); "off" = the watchdog disabled. The log lives in the sandbox's /tmp. */
     { e=getenv("MERAKIPLUS_SIM_NET"); nm_reset(e&&!strcmp(e,"cold")); sim_net_on=!(e&&!strcmp(e,"off")); mkdir(rp("/tmp"),0755); mkdir(rp("/appconfigs"),0755); }
 }
@@ -8497,7 +8273,7 @@ static void inp_open(void){
     if(ifd<0) sim_die(4,"open touch %s: %s",sim_touch_path,strerror(errno));
     sim_tfd_w=open(sim_touch_path,O_WRONLY|O_NONBLOCK);    /* own write end: no EOF when the runner closes between injections */
 }
-static void dev_release_impl(void){                        /* BOOT.md §9.2 step 1 in SIM: UART + touch are released (fb is memory) */
+static void dev_release_impl(void){                        /* step 1 of the release in SIM: UART + touch are released (fb is memory) */
     uart_flush();
     if(ufd>=0){ tcdrain(ufd); close(ufd); ufd=-1; }
     if(ifd>=0){ close(ifd); ifd=-1; }
@@ -8527,7 +8303,7 @@ static void jb_s(JB*j,const char*s){
 /* ---- state that exists only for the state JSON ---- */
 static const char*const PH_KEY[NPHASE]={"OFFLINE","SLEEP","BEAN","ERROR","HEAT","READY","GRIND","PRE","EXT","WATER","STEAM","DONE"};
 static const char*const ACT_KEY[4]={"grind","brew","water","steam"};
-static const char*const STOP_KEY[4]={"grind_stop","brew_stop","water_stop","steam_stop"};   /* v6.13: ctrl action + layout names */
+static const char*const STOP_KEY[4]={"grind_stop","brew_stop","water_stop","steam_stop"};   /* ctrl action + layout names */
 /* parity_spec id -> SET[] row (sim_e2e.py checks the table against parity_spec.json + --dump-table) */
 static const struct { const char*id; int idx; } SIM_PARAM[]={
  {"grind_weight",S_GRINDW},{"grind_mode",S_GRINDMODE},{"brew_weight",S_BREWW},{"brew_temp",S_BREWT},
@@ -8536,10 +8312,10 @@ static const struct { const char*id; int idx; } SIM_PARAM[]={
  {"hotwater_mode",S_HOTMODE},{"hotwater_temp",S_HOTT},{"ui_language",S_UILANG},{"backlight",S_BL},{"volume",S_VOL},
  {"temp_unit",S_TUNIT},{"language",S_LANG},{"hotwater_shortcut",S_HOTSC},{"sumtime",S_DST},{"cleartip",S_CLEARTIP},
  {"timemode",S_TIMEMODE},{"automatically",S_AUTOTIME},{"timezone",S_TZ},
- {"preheat",S_PREHEAT},{"preheat_at",S_PHAT},{"preheat_repeat",S_PHREP},{"auto_off",S_AUTOOFF},   /* v6.16: merakiplus's own (schedule file) */
- {"sound",S_SOUND},{"ready_tone",S_SNDRDY},                                                          /* v6.18: merakiplus's own (sound file) */
+ {"preheat",S_PREHEAT},{"preheat_at",S_PHAT},{"preheat_repeat",S_PHREP},{"auto_off",S_AUTOOFF},   /* merakiplus's own (schedule file) */
+ {"sound",S_SOUND},{"ready_tone",S_SNDRDY},                                                          /* merakiplus's own (sound file) */
  {"nfc_tags",S_NFC},
- {"clean_reminder",S_CLEANREM}};                                                                    /* issue #25: merakiplus's own (clean file) */                                                                                /* CoffeeSense NFC: merakiplus's own (presets file) */
+ {"clean_reminder",S_CLEANREM}};                                                                    /* merakiplus's own (presets file, clean file) */
 #define SIM_NPARAM ((int)(sizeof SIM_PARAM/sizeof SIM_PARAM[0]))
 static int sim_param_idx(const char*id){
     for(int k=0;k<SIM_NPARAM;k++) if(!strcmp(SIM_PARAM[k].id,id)) return SIM_PARAM[k].idx;
@@ -8563,7 +8339,7 @@ static void sim_save_track(void){
         ssave.state=SSV_PENDING; ssave.idx=sav.idx; ssave.val=sav.val; snprintf(ssave.param,sizeof ssave.param,"%s",sim_param_id(sav.idx));
     }
     if(ssave.state==SSV_PENDING&&!sav.active){
-        ssave.state=(SET[ssave.idx].val==ssave.val)?SSV_OK:SSV_FAIL;   /* since v6.5 the boot-push retry after a SAVE lives in save_step() (all build types) */
+        ssave.state=(SET[ssave.idx].val==ssave.val)?SSV_OK:SSV_FAIL;   /* the boot-push retry after a SAVE lives in save_step() (all build types) */
     }
 }
 
@@ -8579,7 +8355,7 @@ static int sim_fb_write(const char*path){
     return 1;
 }
 
-/* ---- state JSONL (contract §3 + addendum, see sim/CONTRACT.md "ADDENDUM v6.4") ---- */
+/* ---- state JSONL (contract §3 + addendum, see sim/CONTRACT.md "ADDENDUM") ---- */
 static long sim_frames=0; static ms_t sim_state_last=-100000; static double sim_ft_sum=0; static float sim_ft_win=0, sim_ft_peak=0;
 static uint32_t sim_sig=0;
 static int sim_bye_on=0; static ms_t sim_bye_until=0;
@@ -8593,22 +8369,22 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
     if(!sim_sf) return;
     static char buf[12288]; JB j={buf,buf+sizeof buf-4};
     static const char*const VW[]={"splash","main","detail","sys","bye","off"};
-    static const char*const TAB[]={"home","grind","brew","water","steam","system","diag"};   /* v6.17: one page per feature + SYSTEM (v6.4-v6.16: home/brew/steam/system/diag) */
-    static const short SHOWN[]={0,1,2,3,4,6,9,11,14,16,17,19,20,22,23,24,25,33,34,35,36,37,38,39,40,41,42,44,45,46,47,48,50,51,52,58,62,63,112,113,114};   /* v6.6: + 44, 46 (the wand switch); v6.18: + 62, 63 (heat stages); issue #25: + 20, 45 (cleaning armed, the lever) */
+    static const char*const TAB[]={"home","grind","brew","water","steam","system","diag"};   /* one page per feature + SYSTEM */
+    static const short SHOWN[]={0,1,2,3,4,6,9,11,14,16,17,19,20,22,23,24,25,33,34,35,36,37,38,39,40,41,42,44,45,46,47,48,50,51,52,58,62,63,112,113,114};   /* 44, 46 = the wand switch; 62, 63 = heat stages; issue #25: 20, 45 = cleaning armed, the lever */
     int pr=phase_raw(now); struct stat st; char rn[340], stamp[160]="", a[40], b[40];
     static uint32_t last_h; jb(&j,"\"client\":\"merakiplus-sim\",\"version\":\"" MERAKIPLUS_VERSION "\"");
     jb(&j,",\"view\":\"%s\",\"view_raw\":\"%s\",\"page\":\"%s\",\"tab\":\"%s\"",view==V_BYE?"bye":"main",VW[view],sim_page_key(),TAB[page]);
     jb(&j,",\"phase\":\"%s\",\"phase_ui\":\"%s\",\"work_sta\":%u,\"link_up\":%s",PH_KEY[pr],PH_KEY[act.ph],reg[33],link_up(now)?"true":"false");
-    if(reg[34]|reg[35]|reg[36]){ jb(&j,",\"err\":{\"id\":\"%s\",\"code\":\"%s\"}",STR_ID[err_id()],err_code()); } else jb(&j,",\"err\":null");   /* v6.24: what HOME's error subline says (language-neutral) */
-    /* v6.6: phase = the contract's phase_raw() (steam first, unchanged); phase_main = HOME's main activity; steam = the steam path */
+    if(reg[34]|reg[35]|reg[36]){ jb(&j,",\"err\":{\"id\":\"%s\",\"code\":\"%s\"}",STR_ID[err_id()],err_code()); } else jb(&j,",\"err\":null");   /* what HOME's error subline says (language-neutral) */
+    /* phase = the contract's phase_raw() (steam first, unchanged); phase_main = HOME's main activity; steam = the steam path */
     { static const char*const SKK[]={"none","unknown","auto","wand"}; int on=link_up(now)&&steam_bits(), pm=phase_main(now);
       jb(&j,",\"phase_main\":\"%s\",\"phases\":[",PH_KEY[pm]);
       if(phase_active(pm)&&pm!=PH_STEAM) jb(&j,"\"%s\"%s",PH_KEY[pm],on?",":""); if(on) jb(&j,"\"STEAM\""); if(!phase_active(pm)) jb(&j,"%s\"%s\"",on?",":"",PH_KEY[pm]);
       jb(&j,"],\"steam\":{\"on\":%s,\"kind\":\"%s\",\"last_kind\":\"%s\",\"concurrent\":%s,\"wand_sw\":%s,\"wand_seen\":%s,\"ord24\":%u,\"target\":%d,\"milk\":%u,\"stop_btn\":%s}",
          on?"true":"false",SKK[stm.kind],SKK[stm.last_kind],(on&&phase_active(pm)&&pm!=PH_STEAM)?"true":"false",wand_sw()?"true":"false",stm.wand?"true":"false",reg[24],steam_target(),reg[48],steam_stop_visible()?"true":"false"); }
-    { int sk[2], sn=link_up(now)?stop_btns(now,sk):0;               /* v6.13: the STOP buttons (left -> right) + latest stop request */
+    { int sk[2], sn=link_up(now)?stop_btns(now,sk):0;               /* the STOP buttons (left -> right) + latest stop request */
       jb(&j,",\"stop\":{\"btns\":["); for(int i=0;i<sn;i++) jb(&j,"%s\"%s\"",i?",":"",ACT_KEY[sk[i]]);
-      jb(&j,"],\"steam_hold\":%s",(sn==1&&steam_hold_shown(now))?(act_guard(ACT_STEAM,now)?"\"dim\"":"\"on\""):"null");   /* v6.20 */
+      jb(&j,"],\"steam_hold\":%s",(sn==1&&steam_hold_shown(now))?(act_guard(ACT_STEAM,now)?"\"dim\"":"\"on\""):"null");
       jb(&j,",\"pending\":"); if(stp.active) jb(&j,"\"%s\"",ACT_KEY[stp.kind]); else jb(&j,"null");
       jb(&j,",\"last\":"); if(stp.n_req) jb(&j,"\"%s\"",ACT_KEY[stp.kind]); else jb(&j,"null");
       jb(&j,",\"req\":%ld,\"ok\":%ld,\"fail\":%ld}",stp.n_req,stp.n_ok,stp.n_fail); }
@@ -8616,7 +8392,7 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
     { static const char*const CLK[]={"idle","prep","arming","armed","run","rest","done","stopped"};
       jb(&j,",\"clean\":{\"state\":\"%s\",\"armed\":%s,\"lever\":%s,\"pump\":%s,\"pulses\":%d,\"arms\":%ld,\"runs\":%ld,\"done\":%ld,\"aborted\":%ld,\"disarms\":%ld,\"remind\":%d,\"due\":%s,\"age\":%d,\"last\":%d,\"since\":%d}",
          CLK[clampi(cln.st,0,7)],clean_reg()?"true":"false",clean_lever()?"true":"false",cln.pump?"true":"false",cln.pulses,cln.n_arm,cln.n_run,cln.n_done,cln.n_abort,cln.n_disarm,clr.remind,clr_due()?"true":"false",clr_age(),clr.last,clr.since); }
-    /* v6.22 (addendum): the water dosing gate — controller firmware string (words 80..87), its state, dosing, scale fault, the start kind */
+    /* the water dosing gate (addendum) — controller firmware string (words 80..87), its state, dosing, scale fault, the start kind */
     { static const char*const MVK[]={"none","ok","bad","copy"}; char vb[20]; int vv[3], vs=mcu_ver_read(vb,sizeof vb,vv); Row wr[ROW_MAX];
       jb(&j,",\"water\":{\"mcu_ver\":"); jb_s(&j,vb);
       jb(&j,",\"ver_state\":\"%s\",\"ver_dosing\":%s,\"dosing\":%s,\"scale_fault\":%s,\"start\":\"%s\",\"run_manual\":%s,\"rows\":%d,\"fault_n\":%ld,\"fault_stops\":%ld}",
@@ -8631,7 +8407,7 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
          g.lo,g.hi,g.hi==40?"true":"false",g.ok?"true":"false",(double)g.t,(g.ok&&(g.g<g.lo||g.g>g.hi))?"true":"false");
       for(int v=g.lo,c=0;v<=g.hi;v++) if(gs_label(&g,v)) jb(&j,"%s%d",c++?",":"",v);
       jb(&j,"],\"drawn\":%s,\"start\":\"%s\"}",(view==V_MAIN&&page==PG_GRIND)?"true":"false",act_guard(ACT_GRIND,now)?"dim":"on"); }
-    /* OTA phase 3: SYSTEM › UPDATES — what the user started and what the helper reported (status file); reload = INSTALL NOW is
+    /* OTA: SYSTEM › UPDATES — what the user started and what the helper reported (status file); reload = INSTALL NOW is
      * waiting for an idle machine (the device then execs the launcher; the SIM has no launcher and only reports it) */
     { char us[32]; upd_summary(us,sizeof us);
       jb(&j,",\"updates\":{\"running\":%s,\"op\":\"%s\",\"mode\":\"%s\",\"phase\":",upd_busy()?"true":"false",upd.op==UO_CHECK?"check":(upd.op==UO_INSTALL?"install":""),
@@ -8642,7 +8418,7 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
       jb_s(&j,us); jb(&j,",\"notes\":["); for(int k=0;k<UPD_NOTES;k++){ if(k) jb(&j,","); jb_s(&j,upd.notes[k]); } jb(&j,"],\"helper\":%s}",upd_have()?"true":"false"); }
     jb(&j,",\"regs\":{"); for(unsigned k=0;k<sizeof SHOWN/sizeof SHOWN[0];k++) jb(&j,"%s\"%d\":%u",k?",":"",SHOWN[k],reg[SHOWN[k]]);
     jb(&j,"},\"regs_s\":{\"38\":%d,\"39\":%d}",s16(38),s16(39));
-    /* v6.18 (addendum): the sound engine — events by name with their outcome; log = newest first "event:outcome" */
+    /* the sound engine (addendum) — events by name with their outcome; log = newest first "event:outcome" */
     { static const char*const MK[]={"off","on","stock"};
       jb(&j,",\"audio\":{\"mode\":\"%s\",\"ready_mask\":%d,\"vol\":%d,\"machine\":%d,\"armed\":[%d,%d],\"ready\":[%d,%d],\"cold_boot\":%s",
          MK[clampi(SET[S_SOUND].val,0,2)],SET[S_SNDRDY].val,snd_vol(),snd.st,snd.armed[0],snd.armed[1],snd.ready[0],snd.ready[1],snd.cold_boot?"true":"false");
@@ -8650,17 +8426,17 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
       jb(&j,",\"n_suppressed\":%d,\"n_muted\":%d,\"n_off\":%d,\"log\":\"",snd.n_out[SO_SUPPRESSED],snd.n_out[SO_MUTED],snd.n_out[SO_OFF]);
       for(int k=snd.log_n-1;k>=0;k--) jb(&j,"%s%s:%s",k==snd.log_n-1?"":",",SE_KEY[(int)snd.log[k].ev],SO_KEY[(int)snd.log[k].out]);
       jb(&j,"\",\"file\":"); jb_s(&j,snd.last_file); jb(&j,",\"last\":"); if(snd.log_n) jb(&j,"\"%s\"",SE_KEY[(int)snd.log[0].ev]); else jb(&j,"null"); jb(&j,"}"); }
-    /* v6.9 (addendum): display conditioning + latest chart scale (display only — regs above are raw) */
+    /* display conditioning (addendum) + latest chart scale (display only — regs above are raw) */
     jb(&j,",\"cond\":{\"raw\":%s,\"a_chart\":%.3f,\"a_hero\":%.3f,\"med\":%d,\"scale\":\"%s\",\"pct\":%d,\"hold\":%d,\"head\":%.2f,\"hero_snaps\":%d,\"wdb\":%.1f,\"gate\":%d}",
        cd.raw?"true":"false",cd.a_chart,cd.a_hero,cd.med,CS_KEY[cd.scale],cd.pct,cd.hold,cd.head,hf.n_snap,(double)CD_WDB,cd.gate);
-    /* v6.9: the weight source (latch) and the displayed weight (0.1 g, signed, conditioned + deadband) — regs/regs_s are raw */
+    /* the weight source (latch) and the displayed weight (0.1 g, signed, conditioned + deadband) — regs/regs_s are raw */
     jb(&j,",\"weight\":{\"src\":%d,\"switches\":%d,\"shown\":%d}",wsl.src,wsl.n_sw,w_disp(wsl.src,now));
-    { float pb=p_bar((float)reg[51]);                       /* v6.10: the pressure estimate (display only; regs are raw) — bar = null above P_EST_MAX (pulse) */
+    { float pb=p_bar((float)reg[51]);                       /* the pressure estimate (display only; regs are raw) — bar = null above P_EST_MAX (pulse) */
       jb(&j,",\"press\":{\"raw\":%u,\"k\":%.6f,\"anchor_bar\":%d,\"p0\":%d,\"max_bar\":%.1f",reg[51],(double)p_k(),p_anchor_bar(),P_ANCHOR_RAW,(double)P_EST_MAX);
       if(pb<0.f) jb(&j,",\"bar\":null,\"pulse\":true}"); else jb(&j,",\"bar\":%.2f,\"pulse\":false}",(double)pb); }
     jb(&j,",\"chart\":{\"mode\":%d,\"active\":%s,\"full\":%d,\"top\":%d,\"raw_max\":%d,\"disp_max\":%d,\"ticks\":%d,\"base_ticks\":%d,\"clipped\":%d,\"n\":%d,\"n_active\":%d",
        cst.mode,cst.active?"true":"false",cst.full,cst.top,cst.raw_max,cst.disp_max,cst.ticks,cst.bticks,cst.clip,cst.n,cst.na);
-    /* v6.15: graph reset on activity start — buf = samples in the ring, w_max/w_top = the weight line's max + axis top (mode 0),
+    /* graph reset on activity start — buf = samples in the ring, w_max/w_top = the weight line's max + axis top (mode 0),
      * resets/reanchors = counters, act_ms = ms since the current curve started (-1 = none since start) */
     jb(&j,",\"buf\":%d,\"w_max\":%d,\"w_top\":%d,\"resets\":%d,\"reanchors\":%d,\"act_ms\":%lld}",
        g_n,cst.wmax,cst.wtop,gr.resets,gr.reanchors,(long long)(gr.resets?now-gr.t0:-1));
@@ -8721,7 +8497,7 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
     jb(&j,",\"repush\":{\"count\":%d,\"ver\":%d,\"defaults\":%d,\"last\":\"%s\",\"armed\":%s,\"ver_reqs\":%u,\"defaults_sig\":%s}",repush_count(),rps.n_ver,rps.n_def,
        rps.last==RPC_VER?"ver":(rps.last==RPC_DEF?"defaults":"none"),rps.armed?"true":"false",ver_n,mcu_defaults_sig()?"true":"false");
     jb(&j,",\"ka_hold\":%s,\"backlight_preview\":%d",sim_ka_hold?"true":"false",sim_bl);
-    { struct tm lt; int64_t u=clk_utc(); int ok=clk_now(&lt), d=ok&&SET[S_DST].val&&dst_on(tz_idx(),u); char c[24]="", st[72]="";   /* v6.16: clock + schedule */
+    { struct tm lt; int64_t u=clk_utc(); int ok=clk_now(&lt), d=ok&&SET[S_DST].val&&dst_on(tz_idx(),u); char c[24]="", st[72]="";   /* clock + schedule */
       if(ok) fmt_hm(c,sizeof c,lt.tm_hour,lt.tm_min,1);
       jb(&j,",\"clock\":{\"utc\":%lld,\"valid\":%s,\"local\":\"%04d-%02d-%02dT%02d:%02d:%02d\",\"wday\":%d,\"timemode\":%d,\"tz\":%d,\"dst\":%s,\"shown\":",
          (long long)u,ok?"true":"false",lt.tm_year+1900,lt.tm_mon+1,lt.tm_mday,lt.tm_hour,lt.tm_min,lt.tm_sec,lt.tm_wday,SET[S_TIMEMODE].val,tz_idx(),d?"true":"false"); jb_s(&j,c); jb(&j,"}");
@@ -8730,10 +8506,10 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
          sch.on,sch.hm/60,sch.hm%60,REP_KEY[sch.rep],AO_MIN[sch.ao],(long long)sch.once_at,sch.src==SCS_FILE?"file":(sch.src==SCS_SESSION?"session":"default"),ad,ah,am,(long long)(w?at:0));
       jb(&j,",\"armed\":"); if(arm.n_sent) jb(&j,"[%d,%d,%d]",arm.ad,arm.ah,arm.am); else jb(&j,"null");
       jb(&j,",\"arm_sent\":%ld,\"arm_ack\":%ld,\"idle_s\":%d,\"auto_offs\":%ld,\"home\":",arm.n_sent,arm.n_ack,(int)((now-idle_t0)/1000),ao_n); if(hp) jb_s(&j,st); else jb(&j,"null"); jb(&j,"}"); }
-    { static const char*const PWS[]={"on","turning_off","off","turning_on"};   /* v6.14: the power button */
+    { static const char*const PWS[]={"on","turning_off","off","turning_on"};   /* the power button */
       jb(&j,",\"power\":{\"state\":\"%s\",\"backlight_off\":%s,\"presses\":%ld,\"short\":%ld,\"offs\":%ld,\"ons\":%ld,\"blocked\":%ld,\"fails\":%ld,\"ack8\":%ld,\"auto_on\":%ld,\"wake_timeouts\":%ld}",
          PWS[pw.state],bl_is_off?"true":"false",pw.n_press,pw.n_short,pw.n_off,pw.n_on,pw.n_blk,pw.n_fail,pw.n_ack8,pw.n_auto,pw.n_wto); }
-    { static const char*const NSK[]={"off","down","starting","connecting","up"}; char ipb[20];   /* v6.7: the net watchdog */
+    { static const char*const NSK[]={"off","down","starting","connecting","up"}; char ipb[20];   /* the net watchdog */
       jb(&j,",\"net\":{\"enabled\":%s,\"state\":\"%s\",\"iface\":%s,\"ifup\":%s,\"wpa_pid\":%d,\"dhcp_pid\":%d,\"carrier\":%s,\"ip\":\"%s\",\"gw\":%s,\"heals\":%d,\"boots\":%d,\"heal_ms\":%d,\"init_runs\":%d,\"wpa_starts\":%d,\"dhcp_starts\":%d,\"conf_writes\":%d,\"fails\":%d}",
          net.on?"true":"false",NSK[net.on?net.state:NS_OFF],net.p.iface?"true":"false",net.p.ifup?"true":"false",net.p.wpa_pid,net.p.dhcp_pid,net.p.carrier?"true":"false",net_ipstr(net.p.ip,ipb,sizeof ipb),net.p.gw?"true":"false",
          net.n_heal,net.n_boot,(int)net.heal_ms,net.n_init,net.n_wpa,net.n_dhcp,net.n_conf,net.n_fail); }
@@ -8802,7 +8578,7 @@ static void sim_go_main(void){
     sel=-1; xsel=-1; x_from_switch=0; tr.type=TR_NONE; static_dirty=1; force_all=1; ui_kick=1;
 }
 static void sim_set_page(int np){ if(page!=np){ page=np; static_dirty=1; if(np==PG_HOME) act.gkind=-1; } }
-/* v6.17: the page a row lives on — and, on SYSTEM, its section opened (as the user would have had to) */
+/* the page a row lives on — and, on SYSTEM, its section opened (as the user would have had to) */
 static void sim_set_row(int idx){ sim_set_page(PG_T0+SET[idx].tier); if(SET[idx].tier==4&&sec_of_set(idx)>=0){ sec_open=sec_of_set(idx); scroll[PG_SYS]=clampf((float)(sec_open*ROW_P),0,scroll_max(PG_SYS)); } }
 static void sim_set_stock(void){ sim_set_page(PG_SYS); sec_open=SEC_STOCK; scroll[PG_SYS]=clampf((float)(SEC_STOCK*ROW_P),0,scroll_max(PG_SYS)); }
 /* SAVE as via stepper + SAVE: open the row, set the value the stepper would show, tap SAVE (save_begin) */
@@ -8834,7 +8610,7 @@ static int sim_action_now(int kind,ms_t now){
  * sends. Same band and trigger guard as the frame policy (words 26/27/30 and start words cannot
  * be set), and all other words must lie within their spec range — the only relaxation is word1 ∈ {0,1}.
  * word1=1 also pauses merakiplus's keep-awake (otherwise the UI wakes the controller again within
- * 3 s — that is the v6 behaviour); a raw_write w/ word1=0 lifts the pause. */
+ * 3 s); a raw_write w/ word1=0 lifts the pause. */
 static int sim_raw_push(int sub,const uint16_t*w,int len){
     if(ro_mode||wq.n>=WQ_MAX||len<1||len>WQ_WMAX||sub<0||sub>255) return 0;
     int end=sub+len;
@@ -8877,13 +8653,13 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
         jb(&j,"{\"ok\":%s,\"bytes\":%d",sim_fb_write(path)?"true":"false",W*H*4);
     }
     else if(!strcmp(cmd,"exit")){ sim_rc=js_int(kv,n,"code",0); run=0; jb(&j,"{\"ok\":true"); }
-    else if(!strcmp(cmd,"key")){   /* v6.14: the power button (SIM has no k62091 node): {"cmd":"key","value":1|0[,"code":116]} */
+    else if(!strcmp(cmd,"key")){   /* the power button (SIM has no k62091 node): {"cmd":"key","value":1|0[,"code":116]} */
         int v=js_int(kv,n,"value",-1), c=js_int(kv,n,"code",116);
         if(v!=0&&v!=1) jb(&j,"{\"ok\":false,\"error\":\"value must be 0 or 1\"");
         else { pw_key(c,v,now); jb(&j,"{\"ok\":true,\"power\":\"%s\"",pw.state==PW_ON?"on":(pw.state==PW_OFF?"off":(pw.state==PW_OFFING?"turning_off":"turning_on"))); } }
     else if(!strcmp(cmd,"action")){
         int kind=-1; for(int k=0;k<4;k++) if(!strcmp(name,ACT_KEY[k])) kind=k;
-        int stk=-1; for(int k=0;k<4;k++) if(!strcmp(name,STOP_KEY[k])) stk=k;     /* v6.13: grind_stop / brew_stop / water_stop (+ steam_stop as before) */
+        int stk=-1; for(int k=0;k<4;k++) if(!strcmp(name,STOP_KEY[k])) stk=k;     /* grind_stop / brew_stop / water_stop (+ steam_stop) */
         if(stk>=0){ int n0=wq.n; stop_request(stk,now); ui_kick=1; jb(&j,"{\"ok\":%s",wq.n>n0?"true":"false"); }
         else if(kind<0) jb(&j,"{\"ok\":false,\"error\":\"unknown activity\"");
         else if((wq_busy()||sav.active)&&act.pending==ACT_NONE){ sim_def_kind=2; sim_def_a=kind; sim_def_until=now+600; jb(&j,"{\"ok\":true,\"deferred\":true"); }
@@ -8898,7 +8674,7 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
     else if(!strcmp(cmd,"page")){
         char param[40]=""; js_str(kv,n,"param",param,sizeof param); int ok=1;
         sim_go_main();
-        /* v6.17: grind | brew | water | steam | system by name ("settings" + tab 0..4 = the same five pages; tab 1 = BREW is the default);
+        /* grind | brew | water | steam | system by name ("settings" + tab 0..4 = the same five pages; tab 1 = BREW is the default);
          * "section" (display | clock | schedule | stock) opens that SYSTEM section */
         static const char*const PGN[]={"grind","brew","water","steam","system"}; int np=-1; char sn[16]="";
         for(int k=0;k<5;k++) if(!strcmp(name,PGN[k])) np=PG_GRIND+k;
@@ -8911,8 +8687,8 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
         else if(!strcmp(name,"diag")){ if(page!=PG_DIAG){ diag_from=PG_SYS; go_page(PG_DIAG,1,now); } }
         else if(!strcmp(name,"detail")){ int idx=param[0]?sim_param_idx(param):S_GRINDW; if(idx<0) ok=0; else { sim_set_row(idx); detail_open(idx,now); } }
         else if(!strcmp(name,"sys")){ sim_set_stock(); sys_open(js_int(kv,n,"x",X_BOOTUI)==X_SWITCH?X_SWITCH:X_BOOTUI,now); }
-        else if(!strcmp(name,"updates")){ sim_set_page(PG_SYS); sec_open=-1; scroll[PG_SYS]=scroll_max(PG_SYS); sys_open(X_UPD,now); }   /* OTA phase 3 */
-        else if(!strcmp(name,"log")){ log_enter(X_UPD,0,now); }   /* v6.27: SYSTEM › UPDATES › CHANGELOG */
+        else if(!strcmp(name,"updates")){ sim_set_page(PG_SYS); sec_open=-1; scroll[PG_SYS]=scroll_max(PG_SYS); sys_open(X_UPD,now); }
+        else if(!strcmp(name,"log")){ log_enter(X_UPD,0,now); }   /* SYSTEM › UPDATES › CHANGELOG */
         else if(!strcmp(name,"clean")){ sim_set_page(PG_SYS); sec_open=-1; scroll[PG_SYS]=scroll_max(PG_SYS); clean_open(now); }          /* issue #25: SYSTEM > CLEANING */
         else ok=0;
         jb(&j,"{\"ok\":%s,\"page\":\"%s\"",ok?"true":"false",sim_page_key());
@@ -8945,13 +8721,13 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
         int oor=0; for(int i=0;i<NSET;i++) oor+=set_oor(&SET[i]);
         jb(&j,"{\"ok\":%s,\"oor\":%d",cfg_ok?"true":"false",oor);
     }
-    else if(!strcmp(cmd,"clock")){                          /* v6.16: the wall clock — {"utc":"YYYY-MM-DDTHH:MM:SSZ"} and/or {"advance_s":N} */
+    else if(!strcmp(cmd,"clock")){                          /* the wall clock — {"utc":"YYYY-MM-DDTHH:MM:SSZ"} and/or {"advance_s":N} */
         char u[40]=""; js_str(kv,n,"utc",u,sizeof u); int adv=js_int(kv,n,"advance_s",0), ok=1;
         if(u[0]){ int64_t t=sim_parse_utc(u); if(t<0) ok=0; else clk_off=t-(int64_t)time(NULL); }
         if(ok) clk_off+=adv; ui_kick=1; static_dirty=1;
         jb(&j,"{\"ok\":%s,\"utc\":%lld",ok?"true":"false",(long long)clk_utc());
     }
-    else if(!strcmp(cmd,"cond")){                           /* v6.9: display conditioning — all fields optional; without fields = read */
+    else if(!strcmp(cmd,"cond")){                           /* display conditioning — all fields optional; without fields = read */
         char sc[8]=""; js_str(kv,n,"scale",sc,sizeof sc);
         cd.a_chart=clampf((float)js_num(kv,n,"a_chart",cd.a_chart),0.01f,1); cd.a_hero=clampf((float)js_num(kv,n,"a_hero",cd.a_hero),0.01f,1);
         cd.med=js_int(kv,n,"med",cd.med)>=3?3:1; cd.hold=clampi(js_int(kv,n,"hold",cd.hold),1,50); cd.pct=clampi(js_int(kv,n,"pct",cd.pct),50,100);
@@ -8962,7 +8738,7 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
         jb(&j,"{\"ok\":true,\"raw\":%s,\"a_chart\":%.3f,\"a_hero\":%.3f,\"med\":%d,\"scale\":\"%s\",\"hold\":%d,\"pct\":%d,\"head\":%.2f,\"gate\":%d",
            cd.raw?"true":"false",cd.a_chart,cd.a_hero,cd.med,CS_KEY[cd.scale],cd.hold,cd.pct,cd.head,cd.gate);
     }
-    else if(!strcmp(cmd,"net")){                            /* v6.7: the wifi model — kill | ip_drop | if_down | cold | ap_down | ap_up | status */
+    else if(!strcmp(cmd,"net")){                            /* the wifi model — kill | ip_drop | if_down | cold | ap_down | ap_up | status */
         int ok=1; char ipb[20];
         if(!strcmp(name,"kill")){ nm.wpa_pid=0; nm.dhcp_pid=0; nm.carrier=0; }                       /* kill wpa_supplicant (+ udhcpc): the IP and the route stay on wlan0 */
         else if(!strcmp(name,"ip_drop")){ nm.ip=0; nm.gw=0; }                                       /* ifconfig wlan0 0.0.0.0 */
@@ -8974,7 +8750,7 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
         if(ok&&strcmp(name,"status")) net.t_probe=0;        /* evaluate in the next loop iteration */
         jb(&j,"{\"ok\":%s,\"state\":%d,\"wpa_pid\":%d,\"ip\":\"%s\",\"heals\":%d",ok?"true":"false",net.state,nm.wpa_pid,net_ipstr(nm.ip,ipb,sizeof ipb),net.n_heal);
     }
-    else if(!strcmp(cmd,"layout")){                         /* addendum: the REAL tap targets in the current view (hit_test's geometry) */
+    else if(!strcmp(cmd,"layout")){                         /* the REAL tap targets in the current view (hit_test's geometry) */
         jb(&j,"{\"ok\":true,\"page\":\"%s\",\"targets\":[",sim_page_key()); int c=0;
 #define LT_C(nm,x,y,r) jb(&j,"%s{\"name\":\"%s\",\"x\":%d,\"y\":%d,\"r\":%d}",c++?",":"",nm,x,y,r)
 #define LT_R(nm,x,y,w,h) jb(&j,"%s{\"name\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",c++?",":"",nm,(x)+(w)/2,(y)+(h)/2,w,h)
@@ -8982,16 +8758,16 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
             int locked=(view==V_SYS)?sys_locked():((SET[sel].flags&SF_LOCK)!=0);
             if(view==V_SYS&&xsel==X_CLEAN&&clean_live()) LT_R(cln.st==CL_RUN||cln.st==CL_REST?"stop":"cancel",170,284,140,64);   /* issue #25 */
             else if(locked) LT_R("back",170,284,140,64);
-            else if(view==V_SYS&&xsel==X_UPDI){ LT_R("next_start",CX-4-UPD_BTN_W,284,UPD_BTN_W,64); LT_R("install_now",CX+4,284,UPD_BTN_W,64); }   /* OTA phase 3 */
+            else if(view==V_SYS&&xsel==X_UPDI){ LT_R("next_start",CX-4-UPD_BTN_W,284,UPD_BTN_W,64); LT_R("install_now",CX+4,284,UPD_BTN_W,64); }
             else if(view==V_SYS&&xsel==X_DATE){ static const char*const WN[3]={"wheel_day","wheel_month","wheel_year"}; for(int k=0;k<3;k++) LT_R(WN[k],WH_X[k]-WH_HW,WH_Y-104,2*WH_HW,208); LT_R("only_now",CX-132,346,130,54); LT_R("save_to_tag",CX+2,346,130,54); }
             else if(view==V_SYS&&xsel==X_TAG&&card_grind()){ LT_R("roast_date",CX-132,BC_DY-5,264,44); LT_R("clear",CX-132,BC_BY-3,130,52); LT_R("done",CX+2,BC_BY-3,130,52); }
             else { if(view==V_DETAIL||xsel==X_BOOTUI){ LT_C("minus",84,184,42); LT_C("plus",396,184,42); } LT_R("cancel",100,284,136,64); LT_R("save",244,284,136,64); }
             if(view==V_SYS) LT_R("close",BACK_X0,BACK_Y0,BACK_W,BACK_H);
-            if(view==V_SYS&&xsel==X_UPD) LT_R("changelog",CX-LOGB_W/2,LOGB_Y-6,LOGB_W,LOGB_H+12);                    /* v6.27 */
+            if(view==V_SYS&&xsel==X_UPD) LT_R("changelog",CX-LOGB_W/2,LOGB_Y-6,LOGB_W,LOGB_H+12);
             if(view==V_SYS&&xsel==X_UPDI&&upd_nnotes()>4) LT_R("changelog",60,124,360,100);
         } else if(view==V_MAIN&&page==PG_HOME){
-            int sk[2], sn=stop_btns(now,sk);                                   /* v6.13: STOP for grind/brew/water + latched steam */
-            if(sn==1&&steam_hold_shown(now)){ Rect r=stop_hit(2,0); LT_R(STOP_KEY[sk[0]],r.x0,r.y0,r.x1-r.x0,r.y1-r.y0); r=stop_hit(2,1); LT_R("steam_hold",r.x0,r.y0,r.x1-r.x0,r.y1-r.y0); }   /* v6.20 */
+            int sk[2], sn=stop_btns(now,sk);                                   /* STOP for grind/brew/water + latched steam */
+            if(sn==1&&steam_hold_shown(now)){ Rect r=stop_hit(2,0); LT_R(STOP_KEY[sk[0]],r.x0,r.y0,r.x1-r.x0,r.y1-r.y0); r=stop_hit(2,1); LT_R("steam_hold",r.x0,r.y0,r.x1-r.x0,r.y1-r.y0); }
             else if(sn){ for(int i=0;i<sn;i++){ Rect r=stop_hit(sn,i); LT_R(STOP_KEY[sk[i]],r.x0,r.y0,r.x1-r.x0,r.y1-r.y0); } }
             else if(!phase_active(phase_raw(now))) for(int k=0;k<4;k++) LT_C(ACT_KEY[k],ACT_X[k],ACT_Y,30);   /* tap = the feature's page, hold = start */
             if(diag_hint_shown()) LT_R("diag",CX-HINT_W/2,236,HINT_W,58);
@@ -8999,7 +8775,7 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
             { Rect b; if(bean_pill(&b)){ LT_R("bean",b.x0-4,b.y0-5,b.x1-42-b.x0+4,b.y1-b.y0+10); LT_R("bean_exit",b.x1-42,b.y0-5,48,b.y1-b.y0+10); } }
             if(sres.vis) LT_C("result_close",sres.xcx,SR_X_Y,SR_X_HIT);      /* issue #15 */
             LT_R("gear",CX-GEAR_HW,GEAR_Y-22,2*GEAR_HW,46);
-        } else if(view==V_MAIN){                                               /* v6.17: every page but HOME: "back" (the header) */
+        } else if(view==V_MAIN){                                               /* every page but HOME: "back" (the header) */
             LT_R("back",PBACK_X0,PBACK_Y0,PBACK_W,PBACK_H);
             if(pg_list(page)){
                 static const char*const SECK[]={"sec_display","sec_clock","sec_schedule","sec_stock","sec_nfc"};
@@ -9101,13 +8877,13 @@ static void inp_poll(ms_t now){
 }
 
 #ifdef DEVICE_RT
-/* BOOT.md §9.2 step 1: stop own activity — UART, touch grab and fb are released BEFORE stock A is started */
+/* step 1: stop own activity — UART, touch grab and fb are released BEFORE stock A is started */
 static void dev_release_impl(void){
     uart_flush();
     if(ufd>=0){ tcdrain(ufd); close(ufd); ufd=-1; }
     if(ifd>=0){ ioctl(ifd,EVIOCGRAB,0); close(ifd); ifd=-1; }
-    if(kfd>=0){ close(kfd); kfd=-1; }                                       /* v6.14 */
-    if(bl_is_off) bl_power(1);                                              /* v6.14: the stock UI must not start in the dark */
+    if(kfd>=0){ close(kfd); kfd=-1; }
+    if(bl_is_off) bl_power(1);                                              /* the stock UI must not start in the dark */
     if(fbmem){ munmap(fbmem,fblen); fbmem=NULL; }
     if(ffd>=0){ close(ffd); ffd=-1; }
 }
@@ -9115,7 +8891,7 @@ static void dev_reacquire_impl(void){      /* the stock UI did not come up: mera
     uart_open(); fb_open(); inp_open(); kbd_open();
     RL full; full.n=1; full.r[0]=FULL; pres_prev=full;
 }
-/* v6.7: the net watchdog alone, without screen/UART/touch — for status and for the self-heal proof on the device:
+/* the net watchdog alone, without screen/UART/touch — for status and for the self-heal proof on the device:
  *   merakiplus --net-status            (read-only: probe + comparison of the conf file with what config.json yields)
  *   merakiplus --net-watch [seconds]   (same net_step() as the UI's main loop; also logs to stdout) */
 static int net_cli(int argc,char**argv){
@@ -9163,56 +8939,56 @@ int main(int argc,char**argv){
     if(getenv("MERAKIPLUS_READONLY")) ro_mode=1;
     if((e=getenv("MERAKIPLUS_ROOT"))) snprintf(sysroot,sizeof sysroot,"%s",e);
     if((e=getenv("MERAKIPLUS_LANGFILE"))) snprintf(lang_path,sizeof lang_path,"%s",e);
-    if((e=getenv("MERAKIPLUS_SCHEDFILE"))) snprintf(sched_path,sizeof sched_path,"%s",e);   /* v6.16 */
-    if((e=getenv("MERAKIPLUS_SOUNDFILE"))) snprintf(snd_path,sizeof snd_path,"%s",e);       /* v6.18 */
+    if((e=getenv("MERAKIPLUS_SCHEDFILE"))) snprintf(sched_path,sizeof sched_path,"%s",e);
+    if((e=getenv("MERAKIPLUS_SOUNDFILE"))) snprintf(snd_path,sizeof snd_path,"%s",e);
     if((e=getenv("MERAKIPLUS_PRESETFILE"))) snprintf(pre_path,sizeof pre_path,"%s",e);      /* CoffeeSense NFC: the presets file (nfc= + [tag]) */
     if(getenv("MERAKIPLUS_SWITCH_DRY")) sw_dry=1;
     if(getenv("MERAKIPLUS_NOBOOTPUSH")) bp_on=0;
     SIM_ENV
     bs.self_pid=(int)getpid();
-    lang_load();                           /* v6.3: UI language BEFORE the first frame (splash); missing/unreadable/unknown -> English */
-    ota_init(now_ms());                    /* v6.21: release directory, launcher environment, OTA state, vendor-update traces */
+    lang_load();                           /* UI language BEFORE the first frame (splash); missing/unreadable/unknown -> English */
+    ota_init(now_ms());                    /* release directory, launcher environment, OTA state, vendor-update traces */
     gfx_init(); settings_load();
     boot_refresh();                        /* warm up (binary marker scan of slot B) during splash, not on the first tap */
     uart_open(); fb_open(); inp_open();
 #ifdef DEVICE_RT
-    kbd_open();                            /* v6.14: the power button (k62091) */
+    kbd_open();                            /* the power button (k62091) */
 #endif
     SIM_START
     ms_t t0=now_ms();
-    net_start(t0,NET_ENABLED);             /* v6.7: wifi at startup + self-heal (first evaluation in the first loop iteration) */
+    net_start(t0,NET_ENABLED);             /* wifi at startup + self-heal (first evaluation in the first loop iteration) */
     proto_keepawake(t0,1);                 /* power=1 + word1=0 (awake) */
 #ifdef DEVICE_RT
-    if(bp_on&&!ro_mode) boot_push_start(1);   /* v6.5: boot push like stock (sub1 len30 + sub112 len3) w/ activity guard */
+    if(bp_on&&!ro_mode) boot_push_start(1);   /* boot push like stock (sub1 len30 + sub112 len3) w/ activity guard */
 #endif
     RL full; full.n=1; full.r[0]=FULL; pres_prev=full;
     while(run){
         ms_t now=now_ms();
         uint8_t b[512]; int n;
         while((n=read(ufd,b,sizeof b))>0) rx_feed(b,n,now);
-        rx_feed(b,0,now);                  /* v6.5: the resync watchdog must also run when nothing arrives */
+        rx_feed(b,0,now);                  /* the resync watchdog must also run when nothing arrives */
         wq_step(now);
-        loop_poll(now);                    /* v6.6: the timers live in lt (64 bit) — see loop_poll() */
+        loop_poll(now);                    /* the timers live in lt (64 bit) — see loop_poll() */
         proto_keepawake(now,0);
         uart_flush();
         loop_graph(now);
         inp_poll(now);
 #ifdef DEVICE_RT
-        kbd_poll(now);                     /* v6.14: the power button */
+        kbd_poll(now);                     /* the power button */
 #endif
-        pw_step(now);                      /* v6.14: hold -> off frames / OFF / TURNING ON… */
-        sched_step(now);                   /* v6.16: pre-arm the pre-heat alarm, one-shot use, auto off */
-        snd_tick(now);                     /* v6.18: start jingle + per-boiler ready tones (display/audio only, no frames) */
-        ota_step(now);                     /* v6.21: healthy marker + one-time notices */
-        upd_step(now);                     /* OTA phase 3: poll the updater the user started (status file + waitpid) */
+        pw_step(now);                      /* hold -> off frames / OFF / TURNING ON… */
+        sched_step(now);                   /* pre-arm the pre-heat alarm, one-shot use, auto off */
+        snd_tick(now);                     /* start jingle + per-boiler ready tones (display/audio only, no frames) */
+        ota_step(now);                     /* healthy marker + one-time notices */
+        upd_step(now);                     /* OTA: poll the updater the user started (status file + waitpid) */
         nfc_step(now);                     /* CoffeeSense NFC: helper lifecycle + events + poll gate + the tag apply (single-word frames) */
 #ifdef DEVICE_RT
-        ota_reload_step(now);              /* v6.21: exec-reload into a newly installed release, when idle */
+        ota_reload_step(now);              /* exec-reload into a newly installed release, when idle */
 #endif
-        net_step(now);                     /* v6.7: non-blocking; does nothing between two probes */
+        net_step(now);                     /* non-blocking; does nothing between two probes */
 #ifdef DEVICE_RT
         boot_push_step(now);
-        repush_step(now);                  /* v6.6: MCU restart (0x89 again / defaults signature) -> boot push from scratch */
+        repush_step(now);                  /* MCU restart (0x89 again / defaults signature) -> boot push from scratch */
 #endif
         SIM_TICK(now)
         if(!run) break;                    /* REVERT / runtime switch: after step 1 fb/UART are closed — do not touch them any more */
@@ -9243,9 +9019,9 @@ int main(int argc,char**argv){
 #ifdef DEVICE_RT
     if(kfd>=0) close(kfd);
 #endif
-    if(bl_is_off) bl_power(1);             /* v6.14: never leave the screen dark (run.sh -> the stock UI continues) */
+    if(bl_is_off) bl_power(1);             /* never leave the screen dark (run.sh -> the stock UI continues) */
 #ifdef DEVICE_RT
-    if(!ota.marked) ota_mark_write(1);     /* v6.21: an orderly exit is not a failed start (the launcher's crash count) */
+    if(!ota.marked) ota_mark_write(1);     /* an orderly exit is not a failed start (the launcher's crash count) */
 #endif
     if(fbmem) munmap(fbmem,fblen);
     if(ffd>=0) close(ffd);
@@ -9255,10 +9031,10 @@ int main(int argc,char**argv){
 /* ================= PREVIEW: synthetic scenarios -> raw fb files (no device) ================= */
 static ms_t sim_now=200000, sim_t0=0; static int sim_link=1;
 static int pv_lang=LANG_EN;                /* --lang en|da: the language previews/selftest run in */
-static int pv_sched=0;                     /* v6.16: run sched_step() in sim_run() */
+static int pv_sched=0;                     /* run sched_step() in sim_run() */
 static void (*sim_tick)(ms_t)=NULL;
 static const uint32_t* sim_last=NULL;
-/* v6.22: the controller's firmware string in words 80..87 (a) and its copy in 88..95 (b; NULL = same as a), lo byte first — as the
+/* the controller's firmware string in words 80..87 (a) and its copy in 88..95 (b; NULL = same as a), lo byte first — as the
  * 2026-11-16 capture shows "V5.1.4". The preview/selftest base state is the reference machine (V5.1.4 = dosing). */
 static void pv_mcu_ver(const char*a,const char*b){
     char x[16],y[16]; memset(x,0,16); memset(y,0,16); if(!b) b=a; memcpy(x,a,strlen(a)<16?strlen(a):16); memcpy(y,b,strlen(b)<16?strlen(b):16);
@@ -9272,8 +9048,8 @@ static void sim_base(void){
     reg[0]=1; reg[1]=0; reg[33]=0x0101; reg[2]=1; reg[4]=185; reg[11]=870; reg[14]=3; reg[17]=400; reg[23]=360; reg[25]=650;
     reg[40]=999; reg[41]=999; reg[42]=702; reg[47]=1297; reg[48]=226; reg[49]=236; reg[61]=50; reg[50]=5; reg[58]=5;
     reg[37]=16; reg[71]=41; reg[72]=39; reg[112]=0x0104; reg[113]=0x0605; reg[114]=70;
-    reg[62]=100; reg[63]=100;                                         /* v6.18: both boilers at their heat stage 100 (hot) */
-    pv_mcu_ver("V5.1.4",NULL);                                        /* v6.22: the reference controller (dosing) */
+    reg[62]=100; reg[63]=100;                                         /* both boilers at their heat stage 100 (hot) */
+    pv_mcu_ver("V5.1.4",NULL);                                        /* the reference controller (dosing) */
     rx_ok=8794; rx_bad=0; last_bad_ms=-100000;
 }
 static void sim_run(ms_t ms){
@@ -9284,15 +9060,15 @@ static void sim_run(ms_t ms){
         if(sim_link){ last_rx_ms=sim_now; rx_ok++; }
         if(sim_now-lg>=100){ lg=sim_now; graph_push(sim_now,reg[51],wsrc_tick(sim_now)); }
         wq_step(sim_now);
-        pw_step(sim_now);                  /* v6.14 */
-        if(pv_sched) sched_step(sim_now);  /* v6.16 (only where a scenario/selftest switches it on) */
-        snd_tick(sim_now);                 /* v6.18: the sound engine (the preview build only logs) */
+        pw_step(sim_now);
+        if(pv_sched) sched_step(sim_now);  /* only where a scenario/selftest switches it on */
+        snd_tick(sim_now);                 /* the sound engine (the preview build only logs) */
         upd_step(sim_now);                 /* OTA phase 3 (the selftest's fake updater) */
         nfc_step(sim_now);                 /* CoffeeSense NFC (events injected by the selftest) */
         sim_last=ui_frame(sim_now);
     }
 }
-#define PV_CLK (days_civil(2026,11,18)*86400+15*3600+35*60+28)   /* v6.16: preview clock = 2026-11-18 15:35:28 UTC (16:35:28 in zone #48) */
+#define PV_CLK (days_civil(2026,11,18)*86400+15*3600+35*60+28)   /* preview clock = 2026-11-18 15:35:28 UTC (16:35:28 in zone #48) */
 static void sim_reset(void){
     clk_fake=PV_CLK; idle_t0=0; ao_warned=0; memset(&arm,0,sizeof arm); scale_reset(); szero.zero10=0; szero.t=-1;
     view=V_MAIN; page=PG_HOME; sel=-1; sec_open=-1; diag_from=PG_SYS; memset(scroll,0,sizeof scroll); memset(&tch,0,sizeof tch);
@@ -9300,18 +9076,18 @@ static void sim_reset(void){
     xsel=-1; x_from_switch=0; x_pending=0; bye_mode=0; run=1; bs.t=-100000; lang_set(pv_lang); memset(&cln,0,sizeof cln); clean_rx_ms=-100000; clr.remind=1; clr.last=clr.since=0; clr.t_chk=-100000;
     act.raw=PH_OFFLINE; act.ph=PH_OFFLINE; act.last_ph=PH_READY; act.pending=ACT_NONE; act.gkind=-1; act.t_done=-100000; act.t_col=-100000;
     g_n=0; g_head=0; static_dirty=1; force_all=1; garc.f_d=0; parc.f_d=0; g_prim=0; gr.resets=gr.reanchors=0; gr.t0=-100000;
-    cond_reset(); memset(&hf,0,sizeof hf); cd.raw=0;               /* v6.9: the filters restart (the display state from DIAGNOSE is reset) */
+    cond_reset(); memset(&hf,0,sizeof hf); cd.raw=0;               /* the filters restart (the display state from DIAGNOSE is reset) */
     wsl.src=wsl.cand=39; wsl.n_sw=0; wsl.req=ACT_NONE; wsl.t_req=-100000; g_lsrc=39;
     sim_now+=100000; ui_start=sim_now-20000; ui_last=sim_now; sim_tick=NULL; sim_link=1; sim_t0=sim_now;
     memset(&wq,0,sizeof wq); wq.sim_ack=1; sim_base(); settings_load();
-    memset(&bp,0,sizeof bp); bp.state=BP_DONE; bp.ra=bp.rb=BPR_OK; bp.runs=1; rx_resync=0;   /* v6.5: normal operation — the boot push has completed */
-    memset(&wd,0,sizeof wd);                                                                   /* v6.22 */
+    memset(&bp,0,sizeof bp); bp.state=BP_DONE; bp.ra=bp.rb=BPR_OK; bp.runs=1; rx_resync=0;   /* normal operation: the boot push has completed */
+    memset(&wd,0,sizeof wd);
     memset(&water_net,0,sizeof water_net); water_net.idle_at=-1;
     memset(&sres,0,sizeof sres); memset(&srt,0,sizeof srt); srt.mk=ACT_NONE; srt.clr=1; srt.st_end=-1; srt.gr_end=-1; srt.gr_shot=-1;   /* issue #15 */
-    memset(&stm,0,sizeof stm); memset(&stp,0,sizeof stp); stp.kind=ACT_NONE; memset(&rps,0,sizeof rps); memset(&lt,0,sizeof lt); ver_n=0; rx_n112=0;      /* v6.6 */
-    memset(&pw,0,sizeof pw); pw.kbd_ok=1; snprintf(pw.node,sizeof pw.node,"%s · %s",INP_KBD,KBD_NAME); bl_is_off=0; ka_next=0;   /* v6.14: the button node as on the device */
-    nm_reset(0); memset(&net,0,sizeof net); net.on=1; net.cfg_logged=-1; nh_probe(&net.p,sim_now,1); net.state=NS_UP; net.booted=net.was_up=net.gw_seen=1;   /* v6.7: healthy stack (DIAGNOSE: 841 / 192.168.1.100 / UP) */
-    memset(&snd,0,sizeof snd); snd_uptime_ovr=86400;               /* v6.18: the sound engine restarts; the display has been up for a day (no cold boot) */
+    memset(&stm,0,sizeof stm); memset(&stp,0,sizeof stp); stp.kind=ACT_NONE; memset(&rps,0,sizeof rps); memset(&lt,0,sizeof lt); ver_n=0; rx_n112=0;
+    memset(&pw,0,sizeof pw); pw.kbd_ok=1; snprintf(pw.node,sizeof pw.node,"%s · %s",INP_KBD,KBD_NAME); bl_is_off=0; ka_next=0;   /* the button node as on the device */
+    nm_reset(0); memset(&net,0,sizeof net); net.on=1; net.cfg_logged=-1; nh_probe(&net.p,sim_now,1); net.state=NS_UP; net.booted=net.was_up=net.gw_seen=1;   /* healthy stack (DIAGNOSE: 841 / 192.168.1.100 / UP) */
+    memset(&snd,0,sizeof snd); snd_uptime_ovr=86400;               /* the sound engine restarts; the display has been up for a day (no cold boot) */
 }
 static void tick_brew(ms_t t){
     if(t<300){ reg[33]=0x0101; reg[51]=2; reg[52]=0; reg[39]=0; }
@@ -9325,7 +9101,7 @@ static void tick_grind(ms_t t){
     else if(t<9900){ reg[33]=0x0141; reg[38]=(uint16_t)((t-400)*184/9500); reg[58]=640+(t/113)%40; }
     else { reg[33]=0x0101; reg[38]=186; reg[58]=5; }
 }
-/* v6.15: a 250 g cup on the brew scale at rest for 20 s, then a brew; the MCU tares word 39 at the start (cb_late ms after the bits,
+/* a 250 g cup on the brew scale at rest for 20 s, then a brew; the MCU tares word 39 at the start (cb_late ms after the bits,
  * 0 = the same sample, as mcu_sim). cb_flush0..1 = a wand flush (steam bits 0x4020) during the brew. Pressure 350..366 / 1340..1348. */
 static int cb_late=0, cb_flush0=0, cb_flush1=0;
 static void tick_cupbrew(ms_t t){
@@ -9340,7 +9116,7 @@ static void tick_water(ms_t t){
     else if(t<9300){ reg[33]=0x030B; reg[39]=(uint16_t)((t-300)*400/9000); reg[51]=1290+(t/89)%21; reg[52]=520; }
     else { reg[33]=0x0101; reg[39]=404; reg[51]=3; reg[52]=0; }
 }
-/* v6.6: display steam as in STEAMLIVE §5 — word 24 = 1 from the start write, bits 5+14, the wand switch (word 44 bit0 / word 46)
+/* display steam: word 24 = 1 from the start write, bits 5+14, the wand switch (word 44 bit0 / word 46)
  * is NOT activated; at the target the MCU clears the bits and then word 24, and the probe keeps rising ~3.9 °C over ~11 s */
 static void tick_steam(ms_t t){
     reg[44]=0x000C; reg[46]=0;
@@ -9348,20 +9124,20 @@ static void tick_steam(ms_t t){
     else { int m=226+(int)((t-300)*14/1000); reg[24]=1; reg[33]=0x4121; reg[48]=(uint16_t)(m>650?650:m); reg[47]=1262-(t/400)%9;
            if(m>=650){ ms_t ts=300+(650-226)*1000/14, d=t-ts; reg[33]=0x0101; reg[24]=0; reg[48]=(uint16_t)(650+(d>=11000?39:(int)(d*39/11000))); } }
 }
-/* momentary wand/flush (STEAMLIVE §6.2): bits 5+14 WITHOUT word 24 = 1; word 44 bit0 + word 46 follow approx. 0.4 s later; the probe
+/* momentary wand/flush: bits 5+14 WITHOUT word 24 = 1; word 44 bit0 + word 46 follow approx. 0.4 s later; the probe
  * is heated past the target (650) to 695, and the steam continues until the wand is released */
 static void tick_wand(ms_t t){
     reg[24]=0;
     if(t<300){ reg[33]=0x0101; reg[44]=0x000C; reg[46]=0; }
     else { int on=t>=700, m=514+(int)((t-300)*60/1000); reg[33]=0x4121; reg[44]=on?0x000D:0x000C; reg[46]=(uint16_t)on; reg[48]=(uint16_t)(m>695?695:m); reg[47]=(uint16_t)(1295-(t-300)*116/10000); }
 }
-/* flush DURING extraction (STEAMLIVE §7): 0x1307 | 0x4020 = 0x5327 for 3.1 s; the brew continues undisturbed */
+/* flush DURING extraction: 0x1307 | 0x4020 = 0x5327 for 3.1 s; the brew continues undisturbed */
 static void tick_brew_wand(ms_t t){
     tick_brew(t); reg[24]=0; reg[44]=0x000C; reg[46]=0; reg[48]=514;
     if(t>=20600&&t<23700){ int on=t>=21000, m=514+(int)((t-20600)*60/1000); reg[33]=0x5327; reg[44]=on?0x000D:0x000C; reg[46]=(uint16_t)on; reg[48]=(uint16_t)(m>695?695:m); }
     else if(t>=23700){ int m=667-(int)((t-23700)/50); reg[48]=(uint16_t)(m<420?420:m); }
 }
-/* v6.13: brew (extraction) + LATCHED steam concurrently (word 24 = 1, bits 5+14 on top of the brew bits) — two STOP buttons */
+/* brew (extraction) + LATCHED steam concurrently (word 24 = 1, bits 5+14 on top of the brew bits) — two STOP buttons */
 static void tick_brew_latched(ms_t t){
     tick_brew(t); reg[24]=1; reg[44]=0x000C; reg[46]=0; reg[48]=(uint16_t)(300+t/60>640?640:300+t/60); reg[47]=1262;
     if(t>=300&&t<28900) reg[33]|=0x4020;
@@ -9397,7 +9173,7 @@ static int copy_file(const char*src,const char*dst){
 }
 static double msnow(void){ struct timespec ts; clock_gettime(CLOCK_MONOTONIC,&ts); return ts.tv_sec*1e3+ts.tv_nsec/1e6; }
 
-/* ---- v6.2: mock root for the boot/switch logic (preview/selftest only; never touches real paths) ---- */
+/* ---- mock root for the boot/switch logic (preview/selftest only; never touches real paths) ---- */
 enum { MB_NONE=0, MB_OURS, MB_VENDOR, MB_V61, MB_OURS_EDGE, MB_OURS_NOEXEC };
 static void mk_p(const char*root,const char*rel){
     char p[520]; snprintf(p,sizeof p,"%s%s",root,rel);
@@ -9524,7 +9300,7 @@ static int frame_trig_audit(const WFrame*f,uint32_t allowed){
     for(int k=0;k<f->len;k++){
         int idx=f->sub+k; if(idx>=32||f->w[k]==0) continue;
         if(idx==26||idx==27||idx==30) return 0;
-        if((idx==3||idx==6||idx==9||idx==16||idx==19||idx==20||idx==22||idx==24)&&!(allowed&WBIT(idx))) return 0;   /* v6.22: + 19 (manual water); issue #25: + 20 (back-flush armed) */
+        if((idx==3||idx==6||idx==9||idx==16||idx==19||idx==20||idx==22||idx==24)&&!(allowed&WBIT(idx))) return 0;   /* + 19 (manual water); issue #25: + 20 (back-flush armed) */
     }
     return 1;
 }
@@ -9538,9 +9314,9 @@ static float chord_half(int y,int h){ int d0=abs(y-CY), d1=abs(y+h-CY); int d=d0
 static void sim_ready(ms_t now){   /* minimal "READY" state without simulator */
     memset(reg,0,sizeof reg); for(int i=0;i<REGN;i++) reg_seen[i]=1;
     reg[0]=1; reg[33]=0x0101; reg[11]=870; reg[40]=900; reg[23]=360; reg[112]=0x0104; reg[113]=0x0605; reg[114]=70; last_rx_ms=now;
-    pv_mcu_ver("V5.1.4",NULL);                                        /* v6.22 */
+    pv_mcu_ver("V5.1.4",NULL);
 }
-/* ---- v6.3: i18n helpers ---- */
+/* ---- i18n helpers ---- */
 #define LAY(w,lim,what,st) do{ if((w)>(lim)){ ok=0; printf("     [%s] %s: '%s' is %.0f px, room %.0f px\n",LANG_CODE[ui_lang],what,st,(double)(w),(double)(lim)); } }while(0)
 static const char* stl(const char*name){ static char b[4][420]; static int k; char*o=b[k++&3]; snprintf(o,420,"[%s] %s",LANG_CODE[ui_lang],name); return o; }
 /* pixel budget per string class (font, max width) — same numbers as the drawing code uses */
@@ -9596,7 +9372,7 @@ static int glyphs_ok(const char*s,char*bad,size_t bn){
 static int put_bytes(const char*path,const char*d,int n){ int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0644); if(fd<0) return 0; int ok=n==0||write(fd,d,n)==n; close(fd); return ok; }
 static int file_is(const char*path,const char*want){ char b[64]; int fd=open(path,O_RDONLY); if(fd<0) return 0; int n=(int)read(fd,b,sizeof b); close(fd); return n==(int)strlen(want)&&!memcmp(b,want,n); }
 static int lang_from(const char*path,const char*d,int n){ put_bytes(path,d,n); ui_lang=LANG_DA; static_dirty=0; return lang_load(); }   /* starting point DA: an unknown value must actively yield EN */
-/* ====================== v6.5: selftest — boot push on the device + RX resync ====================== */
+/* ====================== selftest — boot push on the device + RX resync ====================== */
 static int mk_frame(uint8_t*o,uint8_t cmd,uint8_t sub,const uint16_t*w,int len){
     int n=0; o[n++]=0xAA; o[n++]=0x55; o[n++]=cmd; o[n++]=sub; o[n++]=(uint8_t)len;
     for(int k=0;k<len;k++){ o[n++]=w[k]&0xFF; o[n++]=w[k]>>8; }
@@ -9610,12 +9386,12 @@ static void rx_tick(const uint8_t*d,int n,ms_t t){ if(n>0) rx_feed(d,n,t); rx_fe
 static int rx_v(uint8_t*o,int k){ uint16_t w[56]; memset(w,0,sizeof w); w[0]=1; w[33]=0x0101; w[55]=(uint16_t)k; return mk_frame(o,0x83,0,w,56); }
 static void st_status(uint16_t ws,ms_t now){ uint8_t f[32]; uint16_t w[7]={ws,0,0,0,0,0,0}; int n=mk_frame(f,0x83,33,w,7); rx_feed(f,n,now); }
 /* the controller's ACK to the most recently sent cmd6 frame: 0x86 w/ the same sub/len and an echo of the payload */
-static void st_ack_last(ms_t now){ uint8_t a[80]; int n=last_tx_len; if(n<7) return;   /* v6.13: nothing sent yet (the mutant tests) -> no ACK */ memcpy(a,last_tx,n); a[2]=0x86; uint16_t c=crc16(a,n-2); a[n-2]=c&0xFF; a[n-1]=c>>8; rx_feed(a,n,now); }
+static void st_ack_last(ms_t now){ uint8_t a[80]; int n=last_tx_len; if(n<7) return;   /* nothing sent yet (the mutant tests) -> no ACK */ memcpy(a,last_tx,n); a[2]=0x86; uint16_t c=crc16(a,n-2); a[n-2]=c&0xFF; a[n-1]=c>>8; rx_feed(a,n,now); }
 static void st_bp_reset(void){
     memset(&wq,0,sizeof wq); memset(&bp,0,sizeof bp); memset(&sav,0,sizeof sav); act.pending=ACT_NONE; txq_len=0; last_tx_len=0;
     memset(reg,0,sizeof reg); memset(reg_seen,0,sizeof reg_seen); rx_zero(); ro_mode=0;
 }
-/* fixture config in the stock UI's cJSON format; ALL boot-push fields differ from artifacts/config.json and from the MCU's power-on defaults */
+/* fixture config in the stock UI's cJSON format; ALL boot-push fields differ from the shipped config and from the MCU's power-on defaults */
 static int st_fixture(const char*path,int brew_temp,int with_brew){
     char b[1400]; int n=snprintf(b,sizeof b,"{\n\t\"Temperature\":\t1,\n\t\"timemode\":\t1,\n\t\"Automatically\":\t1,\n\t\"timeZone\":\t48,\n\t\"backlight\":\t9,\n\t\"volume\":\t31,\n"
         "\t\"sleepMode\":\t1,\n\t\"sleepModeSetting\":\t0,\n\t\"clearTip\":\t0,\n\t\"brewMode\":\t0,\n");
@@ -9627,8 +9403,8 @@ static int st_fixture(const char*path,int brew_temp,int with_brew){
 }
 /* independent vectors (computed outside the program, own CRC): stock's boot push for the fixture config */
 #define BPV_A "aa 55 06 01 1e 00 00 02 00 00 00 ac 00 3c 00 00 00 00 00 00 00 00 00 00 00 a2 03 00 00 3c 00 02 00 3c 00 00 00 dc 05 00 00 00 00 00 00 00 00 00 00 a4 01 00 00 58 02 00 00 00 00 00 00 00 00 00 00 88 89"
-#define BPV_B "aa 55 06 70 03 03 00 00 09 3c 00 e8 da"        /* v6.7: word 113 lo byte = 0 (stock's captured boot push); CRC computed outside the program */
-/* ... and for artifacts/config.json (870 / 185 / 1 / 3 / 400 / 360 / 650) */
+#define BPV_B "aa 55 06 70 03 03 00 00 09 3c 00 e8 da"        /* word 113 lo byte = 0 (stock's captured boot push); CRC computed outside the program */
+/* ... and for the shipped config (870 / 185 / 1 / 3 / 400 / 360 / 650) */
 #define BPV_A_REAL "aa 55 06 01 1e 00 00 01 00 00 00 b9 00 3c 00 00 00 00 00 00 00 00 00 00 00 66 03 00 00 3c 00 03 00 3c 00 00 00 90 01 00 00 00 00 00 00 00 00 00 00 68 01 00 00 8a 02 00 00 00 00 00 00 00 00 00 00 62 3e"
 static void st_bootpush_device(const char*cfgsrc){
     printf("== selftest: v6.5 boot push on the device (activity guard ON; fixture config; ACKs through rx_feed) ==\n");
@@ -9681,7 +9457,7 @@ static void st_bootpush_device(const char*cfgsrc){
     st_bp_reset(); boot_push_start(1); st_status(0x0101,T); boot_push_step(T); wq_step(T); wq_step(T+150); wq_step(T+450); boot_push_step(T+450); boot_push_step(T+450); wq_step(T+450);
     st_check("sub1 len30 with no ACK at all: NO ACK, and sub112 len3 is sent anyway",bp.ra==BPR_NOACK&&bp.state==BP_B&&hexeq(last_tx,last_tx_len,BPV_B)&&wq.n_retx==1&&wq.n_fail==1);
     /* --- the activity guard --- */
-    { static const uint16_t act_ws[]={0x0141,0x1107,0x1307,0x030B,0x4121}; int ok=1;   /* grind, pre-inf., extraction, hot water, steam (SESSION.md §6) */
+    { static const uint16_t act_ws[]={0x0141,0x1107,0x1307,0x030B,0x4121}; int ok=1;   /* grind, pre-inf., extraction, hot water, steam */
       for(unsigned q=0;q<sizeof act_ws/sizeof act_ws[0];q++){
           st_bp_reset(); boot_push_start(1); st_status(act_ws[q],T); boot_push_step(T);
           int skip=bp.state==BP_DONE&&bp.ra==BPR_SKIP&&bp.rb==BPR_SKIP&&bp.runs==1&&wq.n==0&&txq_len==0;
@@ -9731,7 +9507,7 @@ static void st_rx_resync(void){
           t=T; for(int o=0;o<n;o+=chunk[q]){ int m=n-o<chunk[q]?n-o:chunk[q]; rx_tick(blob+o,m,t++); }
           if(!(rx_ok==5&&reg[55]==5&&rx_bad==0&&rx_resync==0&&rxlen==0)) ok=0; }
       st_check("baseline: 5 valid frames in chunks of 1 / 7 / 37 / 119 / 512 bytes -> 5 received, 0 CRC errors, 0 resync, empty buffer",ok); }
-    /* --- corrupt length byte: impossible length (the v6.4 finding) --- */
+    /* --- corrupt length byte: impossible length --- */
     memcpy(C,V[7],RXV_N); C[4]=0xC8;                                                     /* LEN 56 -> 200 words: does not exist */
     rx_zero(); { int n=0; memcpy(blob,C,RXV_N); n=RXV_N; for(int k=0;k<3;k++){ memcpy(blob+n,V[k],RXV_N); n+=RXV_N; } rx_feed(blob,n,T); }
     st_check("corrupt length byte (LEN = 200 words): the candidate is discarded IMMEDIATELY — the 3 frames behind it are received in the same call (0 ms), RESYNC +1",rx_ok==3&&reg[55]==3&&rx_resync==1&&rxlen==0);
@@ -9790,7 +9566,7 @@ static void st_rx_resync(void){
           if(k%7==0){ memcpy(blob+n,f,RXV_N); blob[n+4]=0xC8; n+=RXV_N; }                         /* impossible length */
           if(k%11==0){ memcpy(blob+n,f,RXV_N); blob[n+4]=0x78; n+=RXV_N; nbad++; }                /* too long a length -> CRC error once 247 bytes have arrived */
           if(k%13==0){ memcpy(blob+n,f,45); n+=45; nbad++; }                                      /* truncated -> CRC error when the next frame fills it up */
-          if(k%17==0){ blob[n++]=0xAA; blob[n++]=0x55; blob[n++]=0x03; nbad++; }                  /* cmd 3 header + 4 bytes of the next frame -> CRC error (v6.4 swallowed them without CRC) */
+          if(k%17==0){ blob[n++]=0xAA; blob[n++]=0x55; blob[n++]=0x03; nbad++; }                  /* cmd 3 header + 4 bytes of the next frame -> CRC error */
           memcpy(blob+n,f,RXV_N); n+=RXV_N;
           if(k==20){ wq_push(11,(uint16_t[1]){880},1); wq_step(t); }                              /* SAVE write is sent … */
           if(k==21){ uint8_t a[16]; uint16_t w=880; int an=mk_frame(a,0x86,11,&w,1); memcpy(blob+n,a,an); n+=an; }   /* … and the ACK arrives mid-stream */
@@ -9823,7 +9599,7 @@ static void st_rx_resync(void){
     wq=wq0; memcpy(reg,reg0,sizeof reg); memcpy(reg_seen,seen0,sizeof reg_seen); rx_zero(); last_rx_ms=rxl0; rx_ok=ok0; rx_bad=bad0; last_bad_ms=lb0; txq_len=tx0; last_tx_len=0;
 }
 /* ====================================================================== */
-/* ============= v6.6: phase semantics · 64-bit clock · re-push ========= */
+/* ============= phase semantics · 64-bit clock · re-push ========= */
 /* ====================================================================== */
 /* the controller's replies as they arrive on the line: 0x83 sub0 len56 (words 0..55) and 0x83 sub33 len7 (words 33..39) respectively */
 static void st_s0(uint16_t ws,uint16_t w24,uint16_t w44,uint16_t w46,uint16_t w48,ms_t t){
@@ -9832,7 +9608,7 @@ static void st_s0(uint16_t ws,uint16_t w24,uint16_t w44,uint16_t w46,uint16_t w4
 static void st_s33(uint16_t ws,ms_t t){ uint8_t f[32]; uint16_t w[7]; memcpy(w,reg+33,sizeof w); w[0]=ws; rx_feed(f,mk_frame(f,0x83,33,w,7),t); }
 static int st_has(const char*hay,const char*needle){ return strstr(hay,needle)!=NULL; }
 /* idle machine with a fresh link at time t (HOME, no toast, empty write queue) */
-/* the conditioned weight on word 39 as the idle WEIGHT stat showed it up to v6.25 (it is no longer on HOME at rest; w_disp still feeds
+/* the conditioned weight on word 39 (no longer on HOME at rest; w_disp still feeds
  * the activity hero, the chart and the result) */
 static char st_wbuf[32];
 static const char* st_wdisp(void){ char t[16]; fmt_fix(t,sizeof t,w_disp(39,sim_now),1); snprintf(st_wbuf,sizeof st_wbuf,"%s %s",t,TR(TX_U_G)); return st_wbuf; }
@@ -9843,7 +9619,7 @@ static ms_t st_home(void){
 static void st_phases(void){
     printf("== selftest: v6.6 phase semantics per STEAMLIVE.md (two steam paths via word 24 + work_sta + words 44/46; concurrent phases) ==\n");
     char a[32],b[96]; ms_t t;
-    /* ---- (1) LATCHED auto steam: STEAMLIVE §4.1 + §5.1, row by row ---- */
+    /* ---- (1) LATCHED auto steam, row by row ---- */
     t=st_home(); reg[25]=600;                                   /* the MCU's target (word 25) = 60.0° — deliberately different from config (65.0°) */
     st_s0(0x0101,1,0x000C,0,123,t+=100); ui_frame(t);            /* the start write is ACKed: word 24 = 1, bits 5+14 not yet set */
     int pre=stm.kind==SK_NONE&&act.ph!=PH_STEAM;
@@ -9854,7 +9630,7 @@ static void st_phases(void){
     st_check("LATCHED: the target is WORD 25 (60.0°, not the config's 65.0°) — the auto-stop expectation ('STOPS AT 60.0°', said once: the label is just 'MILK') and the gauge marker",
              !strcmp(hm.label,TR(TX_H_MILK))&&!st_has(hm.label,a)&&st_has(hm.sub,a)&&!strcmp(hm.sub,b)&&fabsf(hm.gmark-(600-200)/600.f)<1e-4f&&steam_target()==600&&sv(S_STEAMT)==650);
     st_check("LATCHED: the STOP button is shown and hittable (124,342,232x60; v6.6-v6.16: 150,344,180x56); no start buttons",steam_stop_visible()&&hit_test(240,372,t)==T_STOP&&hit_test(150,372,t)==T_STOP&&hit_test(330,372,t)==T_STOP&&hit_test(120,372,t)==T_NONE&&hit_test(360,372,t)==T_NONE&&hit_test(240,340,t)==T_NONE);
-    { int ok=1; static const uint16_t pulse[]={0x6121,0x4521,0x4121,0x6121};      /* bit 10/13 pulses on top of steam (STEAMLIVE §3) */
+    { int ok=1; static const uint16_t pulse[]={0x6121,0x4521,0x4121,0x6121};      /* bit 10/13 pulses on top of steam */
       for(unsigned q=0;q<4;q++){ st_s0(pulse[q],1,0x000C,0,(uint16_t)(288+q*40),t+=100); ui_frame(t); if(stm.kind!=SK_AUTO||hm.chip!=TR(TX_PH_STEAM_AUTO)) ok=0; }
       st_check("LATCHED: maintenance pulses (6121 / 4521) change nothing — still STEAM·AUTO",ok); }
     /* manual STOP: the ACK echo sets word 24 = 0 BEFORE the MCU clears bits 5+14 */
@@ -9872,7 +9648,7 @@ static void st_phases(void){
              on&&stop1&&act.ph==PH_DONE&&wq.n==0&&txq_len==0&&wq.n_ok==0);
     { char d[8]; fmt_fix(d,sizeof d,use_c()?MILK_RISE10:MILK_RISE10*9/5,-1); char need[16]; snprintf(need,sizeof need,"\xE2\x89\x88%s\xC2\xB0",d);
       int note=st_has(hm.sub,need)&&st_has(hm.label,a);
-      for(int q=0;q<12;q++){ st_s0(0x0101,0,0x000C,0,652,t+=100); ui_frame(t); }  /* v6.9: the hero is conditioned (median-3 + EMA) — let it settle */
+      for(int q=0;q<12;q++){ st_s0(0x0101,0,0x000C,0,652,t+=100); ui_frame(t); }  /* the hero is conditioned (median-3 + EMA): let it settle */
       fmt_t10(a,sizeof a,652,1); int h1=!strcmp(hm.hero,a);
       st_s0(0x0101,0,0x000C,0,689,t+=4000); ui_frame(t); fmt_t10(a,sizeof a,689,1);
       st_check("after auto-stop: the subline states the post-stop rise (approx. +4 °C), and the hero keeps following the probe (65.2 -> 68.9) — information only",note&&h1&&!strcmp(hm.hero,a)&&act.ph==PH_DONE&&!strcmp(d,"4"));
@@ -9892,7 +9668,7 @@ static void st_phases(void){
              !steam_stop_visible()&&hit_test(240,372,t)==T_NONE&&hit_test(210,372,t)==T_NONE&&act_guard(ACT_BREW,t)==TR(TX_G_BUSY)&&act_guard(ACT_STEAM,t)==TR(TX_G_BUSY));
     { char v[DG_N][28]; uint32_t col[DG_N]; diag_top_text(v,col,t); st_check("DIAGNOSE: the PHASE cell shows the steam path (STEAM·WAND)",!strcmp(v[1],TR(TX_PH_STEAM_WAND))); }
     /* ---- (3) wand over the target: no auto-stop ---- */
-    { int ok=1, never_done=1, sent=0; static const uint16_t milk[]={560,610,650,669,683,695,695,695,691,688};   /* past 650 and beyond, as in STEAMLIVE §6.2 */
+    { int ok=1, never_done=1, sent=0; static const uint16_t milk[]={560,610,650,669,683,695,695,695,691,688};   /* past 650 and beyond */
       for(unsigned q=0;q<10;q++){ for(int k=0;k<3;k++){ st_s0(0x4121,0,0x000D,1,milk[q],t+=100); ui_touch(TE_DOWN,240,372,t); ui_frame(t); ui_touch(TE_UP,240,372,t); ui_frame(t+=33); wq_step(t);
               if(stm.kind!=SK_WAND||hm.chip!=TR(TX_PH_STEAM_WAND)||strcmp(hm.sub,TR(TX_H_WAND_NOSTOP))||hm.gmark>=0||steam_stop_visible()) ok=0;
               if(act.ph!=PH_STEAM) never_done=0; if(wq.n||txq_len||toast.dur) sent=1; } }
@@ -9901,7 +9677,7 @@ static void st_phases(void){
       st_s33(0x0101,t+=100); ui_frame(t);
       st_check("wand released (bits 5+14 cleared): DONE with a plain 'DONE IN …' — no post-stop rise note (that belongs to auto-stop)",
                act.ph==PH_DONE&&stm.kind==SK_NONE&&stm.last_kind==SK_WAND&&!st_has(hm.sub,"\xE2\x89\x88")&&!strcmp(hm.label,TR(TX_H_MILK_PROBE))); }
-    /* ---- (4) CONCURRENT phases: flush during brew, STEAMLIVE §6.2 row by row ---- */
+    /* ---- (4) CONCURRENT phases: flush during brew, row by row ---- */
     t=st_home(); reg[39]=0; reg[51]=360; reg[52]=360;
     st_s0(0x1107,0,0x000C,0,514,t+=100); ui_frame(t);                              /* brew: pre-infusion */
     ms_t tb0=act.t_act0; int pre_ok=act.ph==PH_PRE&&tb0==t;
@@ -9914,14 +9690,14 @@ static void st_phases(void){
     st_check("CONCURRENT: BOTH named — chip = EXTRACTION, steam badge = STEAM·WAND (words 44/46 still 0: the wand path follows from word 24 = 0)",
              hm.conc&&hm.chip==ph_name(PH_EXT)&&hm.badge==TR(TX_PH_STEAM_WAND)&&stm.kind==SK_WAND&&!stm.wand);
     reg[39]=223; st_s0(0x5327,0,0x000D,1,523,t+=391); ui_frame(t);                 /* 240.193: wand ON */
-    for(int q=0;q<14;q++){ st_s0(0x5327,0,0x000D,1,523,t+=100); ui_frame(t); }     /* v6.9: the hero is conditioned — let it settle at 22.3 (1.4 s is taken from the next gap) */
+    for(int q=0;q<14;q++){ st_s0(0x5327,0,0x000D,1,523,t+=100); ui_frame(t); }     /* the hero is conditioned: let it settle at 22.3 (1.4 s is taken from the next gap) */
     { char h[16],m1[16]; fmt_fix(h,sizeof h,223,1); fmt_t10(a,sizeof a,523,1); snprintf(m1,sizeof m1,"%s\xC2\xB0",a); fmt_fix(a,sizeof a,sv(S_BREWW),1); snprintf(b,sizeof b,TR(TX_H_AUTOSTOP_G),a);
       char hw[24]; snprintf(hw,sizeof hw,"%s %s",h,TR(TX_U_G));   /* issue #37: the hero is the shot time, the weight is the first stat field */
       st_check("CONCURRENT: the brew's gauge/weight stays (hero = shot time, WEIGHT 22.3 G, progress ring, STOPS AT 36.0 G), and the milk temperature is in the stat row (WEIGHT · ≈BAR* · MILK 52.3°)",
                stm.wand&&!strcmp(hm.svv[0],hw)&&hm.unit==TR(TX_U_S)&&hm.tw&&hm.pvis&&!strcmp(hm.sub,b)&&hm.sl[0]==TR(TX_ST_WEIGHT)&&hm.sl[1]==TR(TX_ST_BAR)&&hm.sl[2]==TR(TX_ST_MILK)&&!strcmp(hm.svv[2],m1)); }
     reg[39]=262; st_s0(0x5327,0,0x000D,1,669,t+=1473-1400); ui_frame(t); reg[39]=272; st_s0(0x5327,0,0x000D,1,695,t+=480); ui_frame(t);   /* 241.666 / 242.146: probe above 650 */
     { fmt_t10(a,sizeof a,695,1); char m1[16]; snprintf(m1,sizeof m1,"%s\xC2\xB0",a);
-      int sk[2], sn=stop_btns(t,sk);   /* v6.13: the brew has its own STOP button — the wand still has none */
+      int sk[2], sn=stop_btns(t,sk);   /* the brew has its own STOP button; the wand still has none */
       st_check("CONCURRENT + wand over the target (69.5° > 65.0°): still EXTRACTION + STEAM·WAND; no STEAM STOP (only v6.13's STOP BREW), no frame sent; the brew timer is not reset",
                hm.conc&&hm.badge==TR(TX_PH_STEAM_WAND)&&!strcmp(hm.svv[2],m1)&&act.ph==PH_EXT&&!steam_stop_visible()&&sn==1&&sk[0]==ACT_BREW&&hit_test(240,372,t)==T_STOP&&wq.n==0&&txq_len==0&&act.t_act0==tb0); }
     st_s33(0x1307,t+=768); ui_frame(t);                                            /* 242.914: wand released, the brew continues */
@@ -9934,7 +9710,7 @@ static void st_phases(void){
     /* ---- (5) variants ---- */
     t=st_home(); reg[39]=120;
     st_s0(0x1307,0,0x000C,0,300,t+=100); ui_frame(t); st_s0(0x5327,1,0x000C,0,310,t+=100); ui_frame(t);
-    { int sk[2], sn=stop_btns(t,sk);   /* v6.13: two buttons — left STOP BREW, right STOP STEAM */
+    { int sk[2], sn=stop_btns(t,sk);   /* two buttons: left STOP BREW, right STOP STEAM */
       st_check("concurrent brew + LATCHED steam (word 24 = 1): the badge is STEAM·AUTO, and the STOP button is shown (latched steam can always be stopped) — v6.13: next to STOP BREW",
              hm.conc&&hm.badge==TR(TX_PH_STEAM_AUTO)&&act.ph==PH_EXT&&steam_stop_visible()&&sn==2&&sk[0]==ACT_BREW&&sk[1]==ACT_STEAM&&hit_test(160,372,t)==T_STOP&&hit_test(320,372,t)==T_STOPS); }
     t=st_home(); reg_seen[24]=0;
@@ -9945,7 +9721,7 @@ static void st_phases(void){
     st_check("… as soon as word 24 = 0 is read: STEAM·WAND",stm.kind==SK_WAND&&hm.chip==TR(TX_PH_STEAM_WAND)&&!steam_stop_visible());
     t=st_home(); reg[38]=123; reg[39]=7; reg[58]=640; reg_seen[51]=1; memset(&lt,0,sizeof lt); g_n=0; g_head=0;
     st_s0(0x0141,0,0x000C,0,300,t+=100); ui_frame(t); loop_graph(t);
-    for(int q=0;q<4;q++){ st_s0(0x4161,0,0x000D,1,340,t+=100); ui_frame(t); loop_graph(t); }   /* v6.9: a source switch takes 300 ms (no UI start here) */
+    for(int q=0;q<4;q++){ st_s0(0x4161,0,0x000D,1,340,t+=100); ui_frame(t); loop_graph(t); }   /* a source switch takes 300 ms (no UI start here) */
     st_check("grind + wand (0141 | 4020): the main phase is GRINDING with a steam badge, 3rd stat field = MILK, and the graph still takes the GRIND weight (word 38; v6.9: after 300 ms debounce; v6.15: the 300 ms of brew-scale samples are re-anchored away — 2 samples left, all word 38)",
              act.ph==PH_GRIND&&hm.conc&&hm.badge==TR(TX_PH_STEAM_WAND)&&hm.sl[2]==TR(TX_ST_MILK)&&hm.sl[1]==TR(TX_ST_CURRENT)&&g_n==2&&g_w[0]==123&&g_w[1]==123&&gr.resets==1&&gr.reanchors==1&&wsl.src==38&&wsl.n_sw==1);
     t=st_home(); reg[39]=200;
@@ -9967,7 +9743,7 @@ static void st_phases(void){
     sim_reset();
 }
 
-/* ---- 64-bit clock: wraparound test. B31 = 2^31 ms (where v6.5's 32-bit 'long' wrapped: 24.86 days), B32 = 2^32 ms (49.7 days) ---- */
+/* ---- 64-bit clock: wraparound test. B31 = 2^31 ms (where a 32-bit 'long' wraps: 24.86 days), B32 = 2^32 ms (49.7 days) ---- */
 #define B31 ((ms_t)2147483648LL)
 #define B32 ((ms_t)4294967296LL)
 typedef struct { int n_fast,n_slow,n_ext,frames; ms_t gap_max,last_fast; } WrapStat;
@@ -10054,7 +9830,7 @@ static void st_wrap(void){
       st_check("page transition (260 ms) across 2^32 ms: in progress at B+100, finished at B+161 — the page has changed",in0&&mid&&tr.type==TR_NONE&&page==PG_T0);
       memset(&lt,0,sizeof lt); ft_max=0; loop_rendered(B31-1000,42.0f); loop_rendered(B31+3999,1.0f); int keep=ft_max==42.0f; loop_rendered(B31+4002,1.0f);
       st_check("the frame time statistics (MAX reset every 5 s) across 2^31 ms: max is held until B+3999 and reset after 5 s",keep&&ft_max==1.0f&&ft_last==1.0f); }
-    /* ---- differences over 2^31 ms: v6.5's 32-bit differences went negative after 24.86 days ---- */
+    /* ---- differences over 2^31 ms: 32-bit differences would go negative after 24.86 days ---- */
     { const ms_t D=B31+60000;                                   /* 24.86 days + 1 min. later */
       ms_t t0=st_home(); last_rx_ms=t0; int up0=link_up(t0+10), dead=!link_up(t0+D);
       st_check("a link that has been silent for 24.86 days is still DOWN (32-bit: the difference went negative and the link looked 'up')",up0&&dead);
@@ -10077,7 +9853,7 @@ static void st_wrap(void){
 }
 
 /* ---- MCU restart -> re-push ---- */
-#define BPV_B_REAL "aa 55 06 70 03 04 01 00 06 46 00 c7 ce"   /* v6.7: = stock's captured frame (boot/ondevice/GROUND-TRUTH.md) */
+#define BPV_B_REAL "aa 55 06 70 03 04 01 00 06 46 00 c7 ce"   /* = stock's captured frame */
 typedef struct { ms_t t; uint16_t ws, p[3]; int have_p, ack, deaf; int n_a, n_b, n_other, n_verq, n_vera; ms_t t_a[12]; } RpSim;
 static const uint8_t ST_VREQ[8]={0xAA,0x55,0x89,0x01,0x00,0x00,0x6F,0x81};
 /* one iteration of main() in main()'s order: RX, write queue, boot push, re-push. The "simulated MCU": status (word 33) every
@@ -10211,7 +9987,7 @@ static void st_repush(const char*cfgsrc){
     st_bp_reset(); memset(&rps,0,sizeof rps); ver_n=0; rx_n112=0; sim_reset();
 }
 
-/* ============================ v6.7: the net guard (wifi at startup + self-heal) ============================ */
+/* ============================ the net guard (wifi at startup + self-heal) ============================ */
 /* The model (nm_*) stands in for wlan0/wpa_supplicant/udhcpc; the state machine is the same code as on the device.
  * The conf vectors are computed outside the program (python hashlib) — same template as the device's .conf_bak (61 bytes). */
 #define NETV_HDR  "ctrl_interface=/tmp/wifi/run/wpa_supplicant\nupdate_config=1\n"
@@ -10328,9 +10104,9 @@ static void st_net(const char*dir){
     nm_reset(0); memset(&net,0,sizeof net); net.on=1; net.cfg_logged=-1; nh_probe(&net.p,sim_now,1); net.state=NS_UP; net.booted=net.was_up=net.gw_seen=1;
 }
 /* ====================================================================== */
-/* ===== v6.9: display conditioning + stable weight source + deadband ===== */
+/* ===== display conditioning + stable weight source + deadband ===== */
 /* ====================================================================== */
-/* synthetic sequences (like sim/mcu_sim.py + BREW.md/STEAMLIVE.md): brew plateau with ADC noise and deadhead pulses, steps, idle with
+/* synthetic sequences (like sim/mcu_sim.py): brew plateau with ADC noise and deadhead pulses, steps, idle with
  * maintenance pulses. The tests read the ring buffer (raw g_* and displayed g_*d), the hero/stat model and the chart scale (cst). */
 static int cs_ws=0x1307, cs_p=1320, cs_w39=0, cs_w38=0, cs_pulse=1, cs_glitch=0;
 static void tick_cs(ms_t t){
@@ -10340,7 +10116,7 @@ static void tick_cs(ms_t t){
     if(cs_pulse&&(t%6000)>=2500&&(t%6000)<2700) p=15500;               /* deadhead pulse, 2 samples every 6 s (together < 10 % of samples) */
     reg[51]=(uint16_t)(p<0?0:p); reg[52]=cs_ws==0x0101?0:360;
 }
-/* idle + maintenance pulses (work_sta 0x0101 | 0x0400/0x0800/0x2000/0x0C00/0x2800 — BREW.md §5, mcu_sim.py) and optionally one
+/* idle + maintenance pulses (work_sta 0x0101 | 0x0400/0x0800/0x2000/0x0C00/0x2800 — mcu_sim.py) and optionally one
  * single work_sta sample with bit 6 (glitch) — the weight words stay put: 38 = last grind, 39 = last cup */
 static void tick_idle_maint(ms_t t){
     static const uint16_t PB[5]={0x0400,0x0800,0x2000,0x0C00,0x2800};
@@ -10372,8 +10148,8 @@ static void st_cond(void){
       printf("       chart top: smooth (p90) %d · RAW = v6.8 (raw series + max scale) %d\n",top_pct,rawtop);
       st_check("… vs v6.8 = DIAGNOSE → GRAPH = RAW (unconditioned series, max scale): top >= 16000 x 1.08, so the plateau filled less than 1/10 of the height; back to SMOOTH afterwards",
                rawd>=15500&&rawtop>=16000*1.08f-1&&1340*10<rawtop&&!cd.raw&&cst.top==top_pct); }
-    /* ---- (1b) the first seconds of an extraction while the window is mostly NOT brew. v6.15: idle -> brew clears the graph, so this
-     * now only happens when the brew starts during steam (no idle -> active transition): 36 s of steam (pressure 0), then brew + steam ---- */
+    /* ---- (1b) the first seconds of an extraction while the window is mostly NOT brew. this only happens when the brew starts during steam
+     * (idle -> brew clears the graph): 36 s of steam (pressure 0), then brew + steam ---- */
     sim_reset(); cs_ws=0x4121; cs_p=0; cs_w39=0; cs_pulse=0; sim_tick=tick_cs; sim_run(36000); cs_ws=0x5327; cs_p=1320; sim_run(3000); st_chart_now();
     { int all[GN],n=0; ms_t t0=sim_now-40000; for(int i=0;i<g_n;i++){ int k=(g_head+GN-g_n+i)%GN; if(g_t[k]>=t0) all[n++]=g_p[k]; } qsort(all,(size_t)n,sizeof all[0],cmp_int);
       int p90all=all[(n-1)*90/100];
@@ -10471,7 +10247,7 @@ static void st_cond(void){
       st_check("… control: the same filter on UNSIGNED words smears the tare out to > 1000 g — the test has teeth",um>10000); }
     sim_reset(); sim_tick=NULL;
 }
-/* ============================ v6.10: pressure estimate ============================ */
+/* ============================ pressure estimate ============================ */
 static int str_any(const char*needle){ for(int lg=0;lg<NLANG;lg++) for(int i=0;i<NSTR;i++) if(STR[lg][i]&&strstr(STR[lg][i],needle)) return 1; return 0; }
 static void st_press(const char*cfgsrc,const char*dir){
     printf("== selftest: v6.10 pressure estimate (anchor: pre-infusion %d raw in the capture = config preInfusionPressure; k = anchor / P0; > %.0f bar = pulse) ==\n",P_ANCHOR_RAW,(double)P_EST_MAX);
@@ -10545,7 +10321,7 @@ static void st_press(const char*cfgsrc,const char*dir){
                rb&&r1&&r2&&g_last(g_p)==(int)reg[51]&&hm.sl[1]==TR(TX_ST_BAR)&&fabsf((float)atof(hm.svv[1])-15.f)<=0.2f); }
     sim_reset(); sim_tick=NULL;
 }
-/* ============================ v6.11: UX review (touch targets, contrast, swipe guard, close chevron, gear, hints, plain language, DIAGNOSE groups) ============================ */
+/* ============================ UX review (touch targets, contrast, swipe guard, close chevron, gear, hints, plain language, DIAGNOSE groups) ============================ */
 static float st_lum(uint32_t c){ float v[3]={(float)((c>>16)&255),(float)((c>>8)&255),(float)(c&255)}; for(int i=0;i<3;i++){ v[i]/=255.f; v[i]=v[i]<=0.03928f?v[i]/12.92f:powf((v[i]+0.055f)/1.055f,2.4f); } return 0.2126f*v[0]+0.7152f*v[1]+0.0722f*v[2]; }
 static float st_cr(uint32_t a,uint32_t b){ float x=st_lum(a),y=st_lum(b); if(x<y){ float t=x; x=y; y=t; } return (x+0.05f)/(y+0.05f); }
 /* the touch area for target t, MEASURED through hit_test() (not the drawing constants): bounding box and pixel count */
@@ -10554,7 +10330,7 @@ static int st_hitbox(int t,int*w,int*h){ int x0=W,y0=H,x1=-1,y1=-1,n=0;
     *w=n?x1-x0+1:0; *h=n?y1-y0+1:0; return n; }
 static void st_gest(const int*p,int np){ ui_touch(TE_DOWN,p[0],p[1],sim_now); for(int i=1;i<np;i++){ sim_now+=16; ui_touch(TE_MOVE,p[2*i],p[2*i+1],sim_now); } ui_touch(TE_UP,p[2*np-2],p[2*np-1],sim_now); }
 static void st_settle(void){ sim_run(400); }
-/* ---- v6.15: the graph resets when an activity starts (display only) ---- */
+/* ---- the graph resets when an activity starts (display only) ---- */
 static ms_t g_oldest(void){ return g_n?g_t[(g_head+GN-g_n)%GN]:-1; }
 static int g_maxw(void){ int mx=-100000; for(int i=0;i<g_n;i++){ int v=g_w[(g_head+GN-g_n+i)%GN]; if(v>mx) mx=v; } return mx; }
 static void tick_cupgrind(ms_t t){                     /* cup (250 g) on the brew scale, portafilter tared on the grind scale; a PHYSICAL grind start at 10 s */
@@ -10589,7 +10365,6 @@ static void st_graph(void){
                abs((int)reg[39]-350)<=3&&wq.n==wq0&&txq_len==txq0&&act.ph==PH_EXT);
       cd.raw=1; st_chart_now(); int rawmax=cst.wmax==g_maxw(); cd.raw=0; st_chart_now();
       st_check("… DIAGNOSE → GRAPH = RAW still shows the RAW (unconditioned) series of the same post-start ring",rawmax&&!cd.raw);
-      /* the same session with v6.14's behaviour (no reset): the bug */
       gr_off=1; sim_reset(); cb_late=0; cb_flush0=cb_flush1=0; sim_tick=tick_cupbrew; sim_t0=sim_now; sim_run(43500); st_chart_now(); gr_off=0;
       int pct14=cst.wtop?(int)(wdb(g_lastf(g_wd))*100/cst.wtop):0;
       printf("       v6.14 behaviour: weight max %d · axis top %d · curve height %d %%\n",cst.wmax,cst.wtop,pct14);
@@ -10645,7 +10420,7 @@ static void st_v611(void){
       printf("       C_TXT3: %.2f / %.2f / %.2f (background / SURF / SURF2; v6.10's 104,111,126: %.2f on background) · C_TXT2: %.2f / %.2f / %.2f · C_DIS (disabled): %.2f · background edge %.2f\n",c3[0],c3[1],c3[2],o3,c2[0],c2[1],c2[2],d,st_cr(C_TXT3,bge));
       st_check("contrast: small captions (C_TXT3) >= 4.5:1 on background, SURF and SURF2 (list rows); C_TXT2 >= 7:1 on background and SURF, >= 6:1 on SURF2",c3[0]>=4.5f&&c3[1]>=4.5f&&c3[2]>=4.5f&&st_cr(C_TXT3,bge)>=4.5f&&c2[0]>=7.f&&c2[1]>=7.f&&c2[2]>=6.f);
       st_check("contrast: disabled (C_DIS) is visibly weaker than C_TXT3, but >= 3:1 (large glyphs: icon, stepper sign, offline hero)",d>=3.f&&d<c3[0]-1.f&&o3<4.5f); }
-    /* ---- (3) swipe guard (v6.17: the only horizontal gesture is "swipe right = back") ---- */
+    /* ---- (3) swipe guard (the only horizontal gesture is "swipe right = back") ---- */
     sim_reset(); page=PG_BREW; static_dirty=1; sim_run(300);
     { int g[]={240,200, 262,205, 310,245}; st_gest(g,3); st_settle(); int a=page==PG_BREW;                    /* diagonal: dx 70, dy 45 (~33°) */
       int g2[]={240,200, 222,203, 140,210}; st_gest(g2,3); st_settle(); int b2=page==PG_BREW;                 /* horizontal LEFT: dx -100, dy 10 -> nothing (no carousel) */
@@ -10666,7 +10441,7 @@ static void st_v611(void){
       activate(T_ROW0+1,sim_now); sim_run(400); int g[]={240,250, 242,268, 246,340}; st_gest(g,3); sim_run(400); int c=view==V_MAIN;
       activate(T_ROW0+1,sim_now); sim_run(400); int e0=edit_val; int g2[]={84,184, 86,204, 90,280}; st_gest(g2,3); sim_run(400); int d=view==V_DETAIL&&edit_val==e0-SET[i].step;
       int g3[]={240,250, 262,268, 310,320}; st_gest(g3,3); sim_run(400); int e=view==V_DETAIL;                      /* diagonal (45°) -> do not close */
-      int g8[]={150,250, 170,252, 260,256}; st_gest(g8,3); sim_run(400); int f=view==V_MAIN&&page==PG_BREW&&SET[i].val==v0;   /* v6.17: swipe right = back (to the page the editor was opened from) */
+      int g8[]={150,250, 170,252, 260,256}; st_gest(g8,3); sim_run(400); int f=view==V_MAIN&&page==PG_BREW&&SET[i].val==v0;   /* swipe right = back (to the page the editor was opened from) */
       st_check("close chevron: a tap at the top (240,57) closes the detail like CANCEL — a changed value is NOT saved",chg&&a);
       st_check("swipe down (>= 70 px, vertical) closes the detail; started on − it does not close (the press has already counted a step); diagonal does not close; v6.17: swipe right closes it too (nothing saved)",c&&d&&e&&f); }
     sim_reset(); sys_open(X_BOOTUI,sim_now); sim_run(400); tap(CX,57); sim_run(400);
@@ -10701,7 +10476,7 @@ static void st_v611(void){
       st_check("DIAGNOSE: STATUS at the top (link, phase, E1/E2/E3, awake, net, version, boot push), then boot/net/graph/pressure, RAW COUNTERS (rx, crc, work_sta, cmd6, current, frame, mirror, md5) in their own section, ABOUT at the bottom; every cell has exactly one slot",okp&&s8&&order); }
     sim_reset(); sim_tick=NULL;
 }
-/* ============================ v6.17: IA consolidation (docs/ux-audit-v617.md) ============================ */
+/* ============================ IA consolidation (docs/ui-guide.md §3) ============================ */
 static int st_q_snap(char*o,size_t n){   /* the write queue as hex, frame by frame (what WILL go out) */
     size_t l=0; o[0]=0;
     for(int k=0;k<wq.n;k++){ uint8_t b[80]; int m=build_write(b,wq.q[k].sub,wq.q[k].w,wq.q[k].len); for(int i=0;i<m&&l+4<n;i++) l+=(size_t)snprintf(o+l,n-l,"%02x",b[i]); if(l+2<n){ o[l++]='|'; o[l]=0; } }
@@ -10777,7 +10552,7 @@ static void st_ready(void){
         snprintf(b,sizeof b,"[%s] heating bar '%s' (icon + text %.0f px) fits the pill (%d px)",LANG_CODE[lg],a,w,START_W-28); st_check(b,w<=START_W-28); lang_set(kl); }
     sim_reset(); sim_tick=NULL;
 }
-/* ============================ v6.18: sound (start jingle + per-boiler ready tones; docs/audio.md) ============================ */
+/* ============================ sound (start jingle + per-boiler ready tones; docs/audio.md) ============================ */
 static int st_own_save(int i,int val,ms_t t);
 static int st_sn(int ev){ return snd.n[ev]; }
 static int st_sp(int ev){ return snd.n_played[ev]; }
@@ -10901,7 +10676,7 @@ static void st_v618(const char*dir){
                !strcmp(m1,e1)&&c1==C_TXT&&!strcmp(m2,TR(TX_DV_SND_MUTE))&&c2==C_WARN&&!strcmp(l1,e2)&&DG_SND>DG_TIME+28+2*DG_P+30&&DG_SND+28+DG_P<DG_ABOUT); }
     unlink(snd_path); snprintf(snd_path,sizeof snd_path,"%s",keep_sp); sim_reset(); settings_load();
 }
-/* ============ v6.19: no ready tone at a power-on with hot boilers (user: jingle + 2 tones back-to-back is redundant) ============ */
+/* ============ no ready tone at a power-on with hot boilers (jingle + 2 tones back-to-back is redundant) ============ */
 static void st_v619(void){
     printf("== selftest: v6.19 boot-already-hot (a boiler at stage 100 at power-on counts as announced; only the jingle plays) ==\n");
     int tx0, sq0;
@@ -10981,7 +10756,7 @@ static void st_v617(void){
       tap(240,row_y0(PG_SYS,nsec_vis())+25); st_settle(); int dg=page==PG_DIAG&&diag_from==PG_SYS; tap(CX,PG_TITLE_Y+6); st_settle(); int bs1=page==PG_SYS; tap(CX,PG_TITLE_Y+6); st_settle();
       st_check("SYSTEM: BOOT UI and SWITCH TO ORIGINAL NOW open from STOCK UI; a tap on the open header closes the section again; the DIAGNOSTICS row opens DIAGNOSTICS, whose chevron leads back to SYSTEM and from there to HOME",x1&&x2&&cl&&dg&&bs1&&page==PG_HOME&&wq.n==0&&txq_len==0);
       st_home(); tap(CX,GEAR_Y); st_settle(); tap(240,row_y0(PG_SYS,SEC_DISPLAY)+25); st_settle(); int o1=sec_open==SEC_DISPLAY&&row_find(PG_SYS,RK_SET,S_UILANG)==1;
-      { int g[]={240,360, 240,330, 240,100}; st_gest(g,3); sim_run(100); }                                      /* DISPLAY is open: SCHEDULE's header is below the fold -> scroll (v6.18: 6 rows in DISPLAY · SOUND) */
+      { int g[]={240,360, 240,330, 240,100}; st_gest(g,3); sim_run(100); }                                      /* DISPLAY is open: SCHEDULE's header is below the fold -> scroll */
       tap(240,row_y0(PG_SYS,row_find(PG_SYS,RK_SEC,SEC_SCHED))-(int)scroll[PG_SYS]+25); st_settle();
       int o2=sec_open==SEC_SCHED&&row_find(PG_SYS,RK_SET,S_UILANG)<0&&row_find(PG_SYS,RK_SET,S_PREHEAT)==SEC_SCHED+1&&(int)scroll[PG_SYS]==(int)clampf((float)(SEC_SCHED*ROW_P),0,scroll_max(PG_SYS));
       tap(CX,PG_TITLE_Y+6); st_settle(); tap(CX,GEAR_Y); st_settle();
@@ -11010,7 +10785,7 @@ static void st_v617(void){
       st_check("feature page live line: BREW 'BOILER 99.9° · GROUP 70°', WATER 'WATER 99.9°' (word 40 — the row that looked like a setting in v6.16); GRIND MODE = TIME shows the reason on GRIND only; a write in transit does not flicker 'ONE MOMENT…'",v1&&v2&&g1&&g2&&bz);
       st_check("feature page offline: the live line says NO CONNECTION (amber), HOLD TO START starts nothing and says why",off&&nf); }
     /* ---- (5) something starts running while a page is open: HOME (with STOP) takes over ---- */
-    { st_home(); tap(ACT_X[ACT_GRIND],ACT_Y); st_settle(); int on=page==PG_GRIND; reg[33]=0x1307; sim_run(700); int h1=page==PG_HOME&&view==V_MAIN&&hit_test(160,372,sim_now)==T_STOP;   /* v6.20: STOP BREW is the left slot (HOLD · STEAM right) */
+    { st_home(); tap(ACT_X[ACT_GRIND],ACT_Y); st_settle(); int on=page==PG_GRIND; reg[33]=0x1307; sim_run(700); int h1=page==PG_HOME&&view==V_MAIN&&hit_test(160,372,sim_now)==T_STOP;   /* STOP BREW is the left slot (HOLD · STEAM right) */
       st_home(); tap(CX,GEAR_Y); st_settle(); reg[33]=0x1307; sim_run(700); int s1=page==PG_SYS;
       st_home(); tap(ACT_X[ACT_BREW],ACT_Y); st_settle(); tap(240,LIST_Y0+25); st_settle(); int ed=view==V_DETAIL&&sel==S_BREWW; reg[33]=0x1307; sim_run(700); int e1=view==V_DETAIL; tap(CX,57); sim_run(900); int e2=view==V_MAIN&&page==PG_HOME;
       st_home(); reg[33]=0x1307; sim_run(400); int ic=hit_test(ACT_X[0],ACT_Y,sim_now)!=T_ACT0;
@@ -11027,7 +10802,7 @@ static void st_v617(void){
     /* ---- (7) STOP: the biggest, brightest thing under the numbers ---- */
     { Rect r1=stop_pill(1,0), r2=stop_pill(2,0), r3=stop_pill(2,1); uint32_t bg=bgpure[372*W+CX];
       float ct=st_cr(C_STOP_FG,C_STOP_T), cb=st_cr(C_STOP_FG,C_STOP_B), cbg=st_cr(C_STOP_T,bg), old=st_cr(rgb(120,40,44),bg);
-      st_home(); reg[33]=0x030B; sim_run(400); st_hitbox(T_STOP,&w,&h); int gw,gh; st_hitbox(T_GEAR,&gw,&gh);   /* v6.20: water — a brew now has two buttons */
+      st_home(); reg[33]=0x030B; sim_run(400); st_hitbox(T_STOP,&w,&h); int gw,gh; st_hitbox(T_GEAR,&gw,&gh);   /* water: a brew now has two buttons */
       printf("       STOP: pill %d x %d (v6.16: 160 x 44), touch %d x %d · white on red %.2f / %.2f · red on background %.2f (v6.16's dark red: %.2f)\n",r1.x1-r1.x0,r1.y1-r1.y0,w,h,ct,cb,cbg,old);
       st_check("STOP: one pill 216 x 54 (v6.16: 160 x 44 — 66 % larger), two pills 152 x 54 with a gap, all inside the widget and the circle's chord; touch area >= 232 x 60 and the largest target on HOME while something runs",
                r1.x1-r1.x0==216&&r1.y1-r1.y0==54&&r2.x1-r2.x0==152&&r3.x0-r2.x1>=8&&r2.x0>=72&&r3.x1<=408&&(r1.x1-r1.x0)/2<=chord_half(STOP_PILL_Y,STOP_PILL_H)&&r3.x1-CX<=chord_half(STOP_PILL_Y,STOP_PILL_H)&&w>=232&&h>=60&&w*h>gw*gh);
@@ -11045,7 +10820,7 @@ static void st_v617(void){
       int bad=0; for(int i=0;i<NSTR;i++){ int k=STR_K[i]; if(k==KCON||k==KDL||k==KDV||k==KDF) continue; for(int lg=0;lg<NLANG;lg++){ const char*t=STR[lg][i];
             if(strstr(t,"CONFIG ONLY")||strstr(t,"KUN CONFIG")||strstr(t,"CMD8")||strstr(t,"CONFIG.JSON")||strstr(t,"OR STOP")||strstr(t,"ELLER STOP")||strstr(t,"EST.")){ bad++; printf("     [%s] %s: '%s'\n",LANG_CODE[lg],STR_ID[i],t); } } }
       printf("       string table: %d ids (v6.16: 449)\n",NSTR);
-      st_check("text: no user-facing string says CONFIG ONLY / CONFIG.JSON / CMD8 / '· OR STOP' / 'EST.' any more; the string table is smaller than v6.16's 449 ids although v6.17 adds pages (v6.18's sound block aside)",bad==0&&NSTR-(TX_DV_SO_DROP-TX_SL_SOUND+1)-(TX_DV_WD_FAULT-TX_ER_E2_SCALE+1)-(TX_ER_E2_NOFLOW-TX_ER_E3_TANK+1)-(TX_PH_BEAN-TX_PH_BEAN+1)-(TX_H_BEAN-TX_G_BEAN+1)-(TX_T_UPD_NEXT-TX_UPD_ROW+1)-(TX_DV_NFC_NOREC-TX_SL_NFC+1)-(TX_H_SCALE-TX_MO_JAN+1)-(TX_CL_T_STOP-TX_CL_ROW+1)<449);   /* issue #25: nor the cleaning cycle's block; v6.18: the sound feature's own strings (one contiguous block) are not counted; v6.22: nor the water gate's; v6.24: nor the water tank's; v6.25: nor the bean container's (chip + the G/H pair); OTA phase 3: nor SYSTEM › UPDATES' block; nor the ready face's date (months + format) */
+      st_check("text: no user-facing string says CONFIG ONLY / CONFIG.JSON / CMD8 / '· OR STOP' / 'EST.' any more; the string table is smaller than v6.16's 449 ids although v6.17 adds pages (v6.18's sound block aside)",bad==0&&NSTR-(TX_DV_SO_DROP-TX_SL_SOUND+1)-(TX_DV_WD_FAULT-TX_ER_E2_SCALE+1)-(TX_ER_E2_NOFLOW-TX_ER_E3_TANK+1)-(TX_PH_BEAN-TX_PH_BEAN+1)-(TX_H_BEAN-TX_G_BEAN+1)-(TX_T_UPD_NEXT-TX_UPD_ROW+1)-(TX_DV_NFC_NOREC-TX_SL_NFC+1)-(TX_H_SCALE-TX_MO_JAN+1)-(TX_CL_T_STOP-TX_CL_ROW+1)<449);   /* not counted: the sound, water gate, water tank, bean container (chip + the G/H pair), cleaning cycle (#25), SYSTEM › UPDATES and the ready face's date (months + format) */
       st_home(); home_model(sim_now); int one=!hm.hint1[0]&&hm.hint2==NULL&&hm.clk&&!st_has(hm.label,"\xC2\xB7");   /* READY: the date over the clock */
       reg[33]=0x0141; sim_run(600); home_model(sim_now); fmt_fix(a,sizeof a,sv(S_GRINDW),1); snprintf(b,sizeof b,TR(TX_H_AUTOSTOP_G),a); int g=!strcmp(hm.label,TR(TX_H_DOSE))&&!st_has(hm.label,a)&&!strcmp(hm.sub,b)&&sub_font(&hm)==F_S;
       st_check("HOME: no hint line at rest; the label is the name of the number only ('BREW BOILER', 'DOSE' — no '· NOW', no repeated target); during an activity the target is said once, in F_S ('STOPS AT 18.5 G')",one&&g); }
@@ -11064,7 +10839,7 @@ static void st_v617(void){
       st_check("SYSTEM's closed headers say what is inside: DISPLAY = the UI language's own name, CLOCK = the time, SCHEDULE = OFF / the pre-heat time; the DIAGNOSTICS row shows OK / the error code",q1&&q2&&q3&&q4&&!sm[0]&&q5&&q6); }
     sim_reset(); sim_tick=NULL;
 }
-/* ============================ v6.14: the power button ============================ */
+/* ============================ the power button ============================ */
 #define PW_V_CMD8 "aa 55 08 ea 07 0b 12 10 23 1c 00 00 00 cc df"   /* 2026-11-18 16:35:28, alarm 0/0/0 (independently computed CRC) */
 #define PW_V_OFF  "aa 55 06 00 02 00 00 00 00 56 94"               /* stock powerOff: usart_send(6,0,2), word 0 = 0, word 1 = 0 */
 #define PW_V_ON   "aa 55 06 00 01 01 00 c5 5f"                     /* PowerOn 0x146EF8: usart_send(6,0,1), word 0 = 1 */
@@ -11093,7 +10868,7 @@ static ms_t st_pw_loop(ms_t t,ms_t dur,int link,int ack){
     ui_frame(t); return t;
 }
 static ms_t st_pw_home(void){ ms_t t=st_home(); ka_next=t+30000; return t; }   /* keep-awake: next deadline in 30 s (as after startup) */
-/* ================= v6.16: TIME & SCHEDULING selftest ================= */
+/* ================= TIME & SCHEDULING selftest ================= */
 #define TM_V_ARM "aa 55 08 ea 07 0b 12 10 23 1c 13 06 1e be b2"   /* 2026-11-18 16:35:28 local, alarm day 19 06:30 (CRC computed independently) */
 #define TM_V_OFF0 PW_V_CMD8                                       /* the same time, alarm 0/0/0 */
 static ms_t st_tm_loop(ms_t t,ms_t dur,int link){
@@ -11174,7 +10949,7 @@ static void st_time(const char*dir){
       put_bytes(sched_path,"preheat=7\nat=25:99\nrepeat=hourly\nautooff=45\n",44); settings_load();
       st_check("bad values -> defaults (pre-heat OFF, 06:30, EVERY DAY, auto off 30 MIN since v6.23) — never a surprise alarm",sch.on==0&&sch.hm==390&&sch.rep==1&&sch.ao==AO_DEF);
       unlink(sched_path); settings_load(); st_check("no file -> defaults, source DEFAULT",sch.on==0&&sch.src==SCS_DEFAULT);
-      /* v6.23: auto off default 30 min like stock; an explicit choice (incl. OFF) in the file is kept — the migration matrix */
+      /* auto off default 30 min like stock; an explicit choice (incl. OFF) in the file is kept */
       { static const struct { const char*file; int ao; const char*what; } M[]={
           {NULL,3,"no file (never saved a SCHEDULE row)"},
           {"preheat=0\nat=06:30\nrepeat=daily\nautooff=0\nonce_at=0\n",0,"v6.16..v6.22 file with autooff=0 (explicit OFF)"},
@@ -11250,7 +11025,7 @@ static void st_time(const char*dir){
     st_check("... an activity (brew bits) keeps it on (stock isExtractionOrSteamSwitchOn -> recodeTime)",busy);
     st_check("... after 15 min idle: the stock power-off sequence (cmd8 w. alarm 0/0/0 -> cmd6 sub0 len2 " PW_V_OFF ")",pw.state!=PW_ON&&ao_n>=1&&na>=2&&!strcmp(all[na-2],TM_V_OFF0)&&!strcmp(all[na-1],PW_V_OFF));
     st_own_save(S_AUTOOFF,0,st_pw_home());
-    /* v6.23: explicit OFF never powers off; the default (no file) is stock's 30 min */
+    /* explicit OFF never powers off; the default (no file) is stock's 30 min */
     { t=st_pw_home(); txq_len=0; toast.dur=0; idle_kick(t); long n0=ao_n; t=st_tm_loop(t,61*60000,1);
       st_check("v6.23: AUTO OFF = OFF chosen explicitly (autooff=0 in the file): still ON after 61 min idle, no warning",pw.state==PW_ON&&ao_n==n0&&SET[S_AUTOOFF].val==0&&!ao_warned);
       unlink(sched_path); settings_load(); t=st_pw_home(); txq_len=0; toast.dur=0; idle_kick(t); n0=ao_n;
@@ -11375,7 +11150,7 @@ static void st_power(void){
       st_check("the OFF page is black outside the symbol and text (no arcs, no HOME leftovers)",black&&!garc.vis&&!parc.vis); }
     sim_reset(); sim_tick=NULL;
 }
-/* ============================ v6.13: manual STOP for grind / brew / water ============================ */
+/* ============================ manual STOP for grind / brew / water ============================ */
 #define ST_V_GRIND "aa 55 06 06 01 00 00 c4 47"
 #define ST_V_BREW  "aa 55 06 16 01 00 00 c0 87"
 #define ST_V_WATER "aa 55 06 10 01 00 00 c0 0f"
@@ -11384,7 +11159,7 @@ static void st_power(void){
 static int st_tx_is(const char*hex){ return hexeq(last_tx,last_tx_len,hex); }
 /* tap (down + up) at (x,y) like a finger: activation happens on release, as on the screen */
 static ms_t st_tap(int x,int y,ms_t t){ ui_touch(TE_DOWN,x,y,t); ui_frame(t+=33); ui_touch(TE_UP,x,y,t+=40); ui_frame(t+=33); return t; }
-/* the touch area's width along y and height along x for a given target (measured via hit_test, like v6.11's UX check) */
+/* the touch area's width along y and height along x for a given target (measured via hit_test) */
 static void st_hit_size(int tgt,int x,int y,ms_t t,int*w,int*h){ *w=*h=0; for(int i=0;i<W;i++) if(hit_test(i,y,t)==tgt) (*w)++; for(int i=0;i<H;i++) if(hit_test(x,i,t)==tgt) (*h)++; }
 static void st_stop(void){
     printf("== selftest: v6.13 manual STOP for grind / brew / water (stop words reversed from the MCU firmware + the stock UI's own stop calls) ==\n");
@@ -11413,7 +11188,7 @@ static void st_stop(void){
       int ok=1, okw=1, oks=1, okh=1;
       for(unsigned q=0;q<sizeof P/sizeof P[0];q++){
           t=st_home(); st_s0(P[q].ws,0,0x000C,0,300,t+=100); ui_frame(t); sn=stop_btns(t,sk);
-          int br=P[q].kind==ACT_BREW, sx=br?160:240, w,h; st_hit_size(T_STOP,sx,372,t,&w,&h);   /* v6.20: during a brew STOP BREW is the left slot, HOLD · STEAM the right */
+          int br=P[q].kind==ACT_BREW, sx=br?160:240, w,h; st_hit_size(T_STOP,sx,372,t,&w,&h);   /* during a brew STOP BREW is the left slot, HOLD · STEAM the right */
           printf("       %-17s STOP button: %s · touch area %d x %d px\n",P[q].nm,sn?TR(STOP_BTN[sk[0]]):"(none)",w,h);
           if(!(sn==1&&sk[0]==P[q].kind&&hit_test(sx,372,t)==T_STOP&&(hit_test(320,372,t)==T_STEAMH)==br&&hit_test(ACT_X[0],ACT_Y,t)!=T_ACT0&&hit_test(ACT_X[2],ACT_Y,t)!=T_ACT2)) ok=0;
           if(w<48||h<48) okw=0;
@@ -11459,7 +11234,7 @@ static void st_stop(void){
           st_s0(0x0101,0,0x000C,0,300,t+=150); ui_frame(t);
           char nm[200]; snprintf(nm,sizeof nm,"%s: tap STOP -> '%s' -> %s sent + ACK -> bits cleared -> '%s'",P[q].kind==ACT_BREW?"BREW (1307)":"GRIND (0141)",TR(P[q].tx_s),P[q].kind==ACT_BREW?"sub22":"sub6",TR(P[q].tx_d));
           st_check(nm,a&&b&&c&&!strcmp(toast.msg,TR(P[q].tx_d))&&toast.col==C_OK&&!stp.active&&act.ph==PH_DONE); } }
-    /* brew: the MCU's valve pulse after stop (BREW.md §4: 0105 for 0.21 s) is not a brew — no STOP button, no new phase */
+    /* brew: the MCU's valve pulse after stop (0105 for 0.21 s) is not a brew — no STOP button, no new phase */
     t=st_home(); reg[22]=1; st_s0(0x1307,0,0x000C,0,300,t+=100); ui_frame(t); t=st_tap(160,372,t); wq_step(t); st_ack_last(t+25);
     st_s0(0x0101,0,0x000C,0,300,t+=150); ui_frame(t); st_s33(0x0105,t+=100); ui_frame(t); sn=stop_btns(t,sk);
     st_check("BREW: the valve pulse after stop (work_sta 0105, only bit 2) gives no STOP button and no new phase",sn==0&&act.ph==PH_DONE&&stp.n_ok==1);
@@ -11497,7 +11272,7 @@ static void st_stop(void){
     st_check("MERAKIPLUS_READONLY=1: STOP sends nothing, the toast says why (read-only)",wq.n==0&&stp.n_req==0&&!strcmp(toast.msg,TR(TX_G_RO)));
     sim_reset();
 }
-/* ============ v6.20: steam during a brew (docs/concurrent-brew-steam.md §9; hardware-verified §11) ============ */
+/* ============ steam during a brew (docs/concurrent-brew-steam.md §9; hardware-verified §11) ============ */
 static void st_v620(void){
     printf("== selftest: v6.20 steam during a brew (the relaxed guard, HOLD · STEAM, independent stops) ==\n");
     ms_t t; int sk[2], sn, ok;
@@ -11546,7 +11321,7 @@ static void st_v620(void){
                n2==1&&s2[0]==ACT_BREW&&!steam_hold_shown(u)&&hit_test(240,372,u)==T_STOP&&hit_test(320,372,u)==T_STOP); }
     sim_reset();
 }
-/* ============================ v6.21: OTA phase 1b (launcher environment, healthy marker, SYSTEM line, vendor notice) ============================ */
+/* ============================ OTA phase 1b (launcher environment, healthy marker, SYSTEM line, vendor notice) ============================ */
 static void st_v621(const char*dir){
     printf("== selftest: v6.21 OTA phase 1b (release directory, healthy marker, SYSTEM line, vendor notice, idle gate) ==\n");
     char root[360],ksr[sizeof sysroot],p[600],b[400]; strcpy(ksr,sysroot); ms_t klr=last_rx_ms; snprintf(root,sizeof root,"%s/root",dir); snprintf(sysroot,sizeof sysroot,"%s",root);
@@ -11620,7 +11395,7 @@ static void st_v621(const char*dir){
     memset(&ota,0,sizeof ota); ota.link0=-1; snprintf(ota.dir,sizeof ota.dir,"%s",OTA_DIR); toast.dur=0;
     strcpy(sysroot,ksr); bs.m_valid=0; last_rx_ms=klr;
 }
-/* ============================ OTA phase 3: SYSTEM › UPDATES (consent, the helper as a child process, status, idle gate) ============================ */
+/* ============================ OTA: SYSTEM › UPDATES (consent, the helper as a child process, status, idle gate) ============================ */
 static void st_upd_wait(void){ for(int i=0;i<300&&upd_busy();i++){ usleep(10000); sim_run(40); } sim_run(300); }
 static int st_upd_log_is(const char*lp,const char*want){ char b[512]; int fd=open(lp,O_RDONLY); if(fd<0) return want[0]==0; int n=(int)read(fd,b,sizeof b-1); close(fd); if(n<0)n=0; b[n]=0; return !strcmp(b,want); }
 /* ================= issue #25: selftest — the back-flush cleaning cycle =================
@@ -11641,7 +11416,7 @@ static void tick_clean(ms_t t){
 #define CL_ARM "aa 55 06 14 01 01 00 c0 af"
 #define CL_OFF "aa 55 06 14 01 00 00 c1 3f"
 static int cl_tx(const char*hex){ return hexeq(last_tx,last_tx_len,hex); }
-static void cl_open(void){                                   /* HOME -> gear -> SYSTEM (scrolled to its end) -> CLEANING */
+static void cl_open(void){
     st_home(); wq.sim_ack=1; last_tx_len=0; cl_lever=0; cl_t0=-1; sim_tick=tick_clean;
     tap(CX,GEAR_Y); st_settle(); scroll[PG_SYS]=scroll_max(PG_SYS); sim_run(100);
     tap(240,row_y0(PG_SYS,row_find(PG_SYS,RK_CLEAN,0))-(int)scroll[PG_SYS]+25); st_settle(); toast.dur=0; toast.msg[0]=0;
@@ -11831,7 +11606,6 @@ static void st_ota3(const char*dir){
     int fd9=open(lp,O_RDONLY|O_CREAT,0644); if(fd9>=0&&fd9!=9){ dup2(fd9,9); close(fd9); } fd9=9;   /* must NOT reach the helper */
     sim_ready(sim_now); memset(&wq,0,sizeof wq); act.pending=ACT_NONE; sav.active=0; reg[33]=0x0101; toast.dur=0;
     view=V_MAIN; page=PG_HOME; sel=-1; tr.type=0;
-    /* the entry row */
     nav_open(PG_SYS,sim_now); st_settle();
     int kr=row_find(PG_SYS,RK_UPD,0); char us[32]; uint32_t uc=upd_summary(us,sizeof us); char vv[24]; snprintf(vv,sizeof vv,"%s",MERAKIPLUS_VERSION);
     st_check("SYSTEM: the UPDATES entry is the row below DIAGNOSTICS; its value is the installed version (grey) while nothing is known",kr==nsec_vis()+1&&!strcmp(us,vv)&&uc==C_TXT3);
@@ -11842,11 +11616,9 @@ static void st_ota3(const char*dir){
              hit&&view==V_SYS&&xsel==X_UPD&&!upd_busy()&&access(lp,F_OK)==0&&st_upd_log_is(lp,""));
     { SysT t; sys_text(&t); st_check("UPDATES view: the installed version as the hero, 'not checked since start', the consent note, CHECK NOW, BACK",
         !strcmp(t.hero,vv)&&!strcmp(t.status,TR(TX_UPD_NEVER))&&!strcmp(t.note,TR(TX_UPD_CONSENT))&&!strcmp(t.ok,TR(TX_UPD_B_CHECK))&&!strcmp(t.cancel,TR(TX_B_BACK))&&!sys_locked()); }
-    /* CHECK NOW during an activity -> refused */
     reg[33]=0x1307; toast.dur=0; activate(T_SAVE,sim_now);
     st_check("CHECK NOW during an activity: 'NOT WHILE THE MACHINE IS BUSY', nothing started",!upd_busy()&&toast.dur&&!strcmp(toast.msg,TR(TX_T_UPD_BUSY))&&st_upd_log_is(lp,""));
     reg[33]=0x0101; toast.dur=0;
-    /* CHECK NOW -> available -> the install view; nothing downloaded */
     setenv("FAKE_MODE","avail",1); activate(T_SAVE,sim_now);
     { SysT t; sys_text(&t); int b1=upd_busy()&&upd.op==UO_CHECK&&!strcmp(t.hero,TR(TX_UPD_H_CHECKING)); upd_summary(us,sizeof us); int b2=!strcmp(us,TR(TX_UPD_S_CHECKING));
       st_upd_wait(); char m[96]; snprintf(m,sizeof m,TR(TX_T_UPD_AVAIL),"V6.99");
@@ -11856,32 +11628,26 @@ static void st_ota3(const char*dir){
     { SysT t; sys_text(&t); char ti[64]; snprintf(ti,sizeof ti,TR(TX_UPD_I_TITLE),"V6.99");
       st_check("install view: 'V6.99 AVAILABLE', 'INSTALLED V6.27', 'downloads only after your choice', idle note; AT NEXT START + INSTALL NOW are hittable, BACK = the chevron",
                !strcmp(t.title,ti)&&!strcmp(t.status,TR(TX_UPD_I_STATUS))&&!strcmp(t.note,TR(TX_UPD_I_NOTE))&&hit_test(CX-90,316,sim_now)==T_ALT&&hit_test(CX+90,316,sim_now)==T_SAVE&&hit_test(CX,57,sim_now)==T_BACK); }
-    /* consent declined: back out -> nothing downloaded */
     activate(T_BACK,sim_now); st_settle(); upd_summary(us,sizeof us); { char w[32]; snprintf(w,sizeof w,TR(TX_UPD_S_AVAIL),"V6.99");
     st_check("consent declined (BACK): no install was started, nothing downloaded; the row now says 'V6.99 NEW'",view==V_MAIN&&!upd_busy()&&st_upd_log_is(lp,"check  fd9=closed\n")&&!strcmp(us,w)); }
-    /* the UPDATES view now offers SHOW V6.99 */
     sys_open(X_UPD,sim_now); { SysT t; sys_text(&t); char w[32]; snprintf(w,sizeof w,TR(TX_UPD_H_NEW),"V6.99"); char ls[96]; upd_last_text(ls,sizeof ls);
       st_check("UPDATES view after the check: hero 'V6.99 NEW', status 'LAST CHECK <time> · V6.99 AVAILABLE', button SHOW (opens the install view, no network)",
                !strcmp(t.hero,w)&&!strcmp(t.ok,TR(TX_UPD_B_SHOW))&&!strcmp(t.status,ls)&&strstr(ls,"V6.99")!=NULL); activate(T_SAVE,sim_now); st_settle();
       st_check("  SHOW opens the install view without starting the helper",view==V_SYS&&xsel==X_UPDI&&!upd_busy()&&st_upd_log_is(lp,"check  fd9=closed\n")); }
-    /* INSTALL NOW during an activity -> refused */
     reg[33]=0x1307; toast.dur=0; activate(T_SAVE,sim_now);
     st_check("INSTALL NOW during a brew: refused ('NOT WHILE THE MACHINE IS BUSY'), nothing downloaded",!upd_busy()&&!strcmp(toast.msg,TR(TX_T_UPD_BUSY))&&st_upd_log_is(lp,"check  fd9=closed\n"));
     reg[33]=0x0101;
-    /* AT NEXT START */
     setenv("FAKE_MODE","ok",1); toast.dur=0; activate(T_ALT,sim_now);
     int r1=upd_busy()&&upd.op==UO_INSTALL&&upd.mode==UM_NEXT; st_upd_wait();
     { char m[96]; snprintf(m,sizeof m,TR(TX_T_UPD_NEXT),"V6.99"); upd_summary(us,sizeof us); char w[32]; snprintf(w,sizeof w,TR(TX_UPD_S_READY),"V6.99"); SysT t; sys_text(&t);
       st_check("AT NEXT START: 'install --version 6.99' (consent given), the helper stages it (pending), toast 'V6.99 STARTS AT NEXT START', no reload; the row says 'V6.99 READY'",
                r1&&!upd_busy()&&!strcmp(ota.pend,"6.99-abcdef12")&&upd_staged()&&!upd.reload&&!strcmp(toast.msg,m)&&!strcmp(us,w)&&st_upd_log_is(lp,"check  fd9=closed\ninstall 6.99 fd9=closed\n")&&
                view==V_SYS&&!strcmp(t.status,TR(TX_UPD_I_STAGED))); }
-    /* INSTALL NOW (here: the staged one) -> back to HOME + reload requested */
     toast.dur=0; activate(T_SAVE,sim_now); int r2=upd_busy()&&upd.mode==UM_NOW; st_upd_wait();
     { char m[96]; snprintf(m,sizeof m,TR(TX_T_UPD_NOW),"V6.99");
       st_check("INSTALL NOW: the helper runs again (idempotent), then HOME + 'STARTING V6.99'; the exec-reload is requested and waits for an idle HOME (the installer's path)",
                r2&&upd.reload&&view==V_MAIN&&page==PG_HOME&&!strcmp(toast.msg,m)&&st_upd_log_is(lp,"check  fd9=closed\ninstall 6.99 fd9=closed\ninstall 6.99 fd9=closed\n")); }
     upd.reload=0;
-    /* errors */
     put_bytes(sp,"format=1\ncurrent=6.25-aaaaaaaa\nprevious=\npending=\ntries=0\nlast=\nmax_seq=3\n",68); ota_read_state(); memset(&upd,0,sizeof upd);
     { static const struct { const char*mode; short tx; } E[]={{"net",TX_T_UPD_NET},{"sig",TX_T_UPD_SIG},{"older",TX_T_UPD_OLDER},{"current",TX_T_UPD_NONE},{"none",TX_T_UPD_NOREL}};
       int ok=1; for(unsigned q=0;q<sizeof E/sizeof E[0];q++){ setenv("FAKE_MODE",E[q].mode,1); sys_open(X_UPD,sim_now); toast.dur=0; activate(T_SAVE,sim_now); st_upd_wait();
@@ -11891,7 +11657,7 @@ static void st_ota3(const char*dir){
                ok&&strstr(t.status,TR(TX_UPD_R_FAIL))!=NULL&&t.c_status==C_WARN); }
     /* right after INSTALL NOW the new release runs as a trial: ota/state still says current=<old>, pending=<new>, until the
      * launcher commits it at its next start. CHECK NOW must call it UP TO DATE, and INSTALL NOW must not stage it again
-     * (that deletes ota/healthy and restarts the trial) — PR #14 re-review N1 */
+     * (that deletes ota/healthy and restarts the trial) */
     { static const char ts[]="format=1\ncurrent=6.25-aaaaaaaa\nprevious=6.24-bbbbbbbb\npending=6.99-abcdef12\ntries=1\nlast=\nmax_seq=3\ntrial_seq=6.99-abcdef12 9\n";
       put_bytes(sp,ts,(int)sizeof ts-1); ota_read_state(); memset(&upd,0,sizeof upd); char kn[sizeof ota.name]; snprintf(kn,sizeof kn,"%s",ota.name);
       snprintf(ota.name,sizeof ota.name,"6.99-abcdef12"); unlink(lp);
@@ -11908,7 +11674,6 @@ static void st_ota3(const char*dir){
       st_upd_wait();
       st_check("download progress from the status file: 'DOWNLOADING 42 %' on the install view, '42 %' on the row, the buttons disabled; a damaged download -> 'DOWNLOAD DAMAGED · TRY AGAIN', nothing staged",
                busy_btn&&!strcmp(t.status,pg)&&!strcmp(us,"42 %")&&!strcmp(toast.msg,TR(TX_T_UPD_HASH))&&!upd_staged()&&!upd.reload); }
-    /* locks */
     { setenv("FAKE_MODE","launcher",1); memset(&upd,0,sizeof upd); sys_open(X_UPD,sim_now); activate(T_SAVE,sim_now); st_upd_wait(); SysT t; sys_text(&t);
       int l1=view==V_SYS&&xsel==X_UPDI&&sys_locked()&&!strcmp(t.note,TR(TX_UPD_L_LAUNCHER))&&hit_test(CX+90,316,sim_now)!=T_SAVE&&hit_test(CX-90,316,sim_now)!=T_ALT;
       memset(&upd,0,sizeof upd); snprintf(upd.result,sizeof upd.result,"available"); snprintf(upd.version,sizeof upd.version,"6.99"); ota.trial=1; ota.marked=0; sys_open(X_UPDI,sim_now); sys_text(&t);
@@ -11916,7 +11681,6 @@ static void st_ota3(const char*dir){
       setenv("MERAKIPLUS_UPD_BIN","/nonexistent/merakiplus_upd",1); sys_open(X_UPD,sim_now); sys_text(&t); int l3=sys_locked()&&!strcmp(t.note,TR(TX_UPD_L_NOHELPER)); activate(T_SAVE,sim_now); int l4=!upd_busy();
       setenv("MERAKIPLUS_UPD_BIN",fake,1);
       st_check("locks: a release for another launcher / this version still on trial / no updater -> only BACK and the reason (install from a computer / try later)",l1&&l2&&l3&&l4); }
-    /* every text of both views in both languages, in its field */
     { int ok=1, kl=ui_lang; static const char*const MODES[]={"never","checking","avail","staged","dl"};
       for(int lg=0;lg<NLANG;lg++){ lang_set(lg);
         for(unsigned m=0;m<5;m++) for(int x=X_UPD;x<=X_UPDI;x++){
@@ -11938,7 +11702,7 @@ static void st_ota3(const char*dir){
     memset(&ota,0,sizeof ota); ota.link0=-1; snprintf(ota.dir,sizeof ota.dir,"%s",OTA_DIR);
     strcpy(sysroot,ksr); bs.m_valid=0;
 }
-/* v6.27: SYSTEM › UPDATES › CHANGELOG — the built-in notes, the installed releases, the available one, scrolling, the way in and back */
+/* SYSTEM › UPDATES › CHANGELOG — the built-in notes, the installed releases, the available one, scrolling, the way in and back */
 static void st_log(const char*dir){
     printf("== selftest: CHANGELOG — SYSTEM › UPDATES › CHANGELOG (built-in notes of every release, installed ones marked, scrollable) ==\n");
     char root[360],ksr[sizeof sysroot],run[16]; strcpy(ksr,sysroot); snprintf(run,sizeof run,"%s",&MERAKIPLUS_VERSION[1]);
@@ -11950,41 +11714,34 @@ static void st_log(const char*dir){
     { int ok=LOG_NREL>=2&&!strcmp(LOG_REL[0].ver,run)&&LOG_REL[0].n>=1&&LOG_REL[0].n<=LOG_MAXL&&LOG_MAXL==UPD_NOTES;
       for(int i=0;i<LOG_NREL;i++){ if(i&&log_vkey(LOG_REL[i].ver)>=log_vkey(LOG_REL[i-1].ver)) ok=0; for(int k=0;k<LOG_REL[i].n;k++) if(strlen(LOG_REL[i].l[k])>36) ok=0; }
       st_check("built in: the 'On the machine' notes of every release from CHANGELOG.md, newest first, this build's own on top, <= 12 lines of <= 36 characters",ok); }
-    /* nothing installed but this release: RUNNING NOW first, every earlier release without a mark */
     log_scan(); log_build();
     st_check("no rel/ directories (a computer install of an old layout): this release first with RUNNING NOW and its notes; the earlier ones unmarked",
              lg.n==LOG_NREL&&!strcmp(lg.e[0].ver,run)&&lg.e[0].st==LS_RUN&&lg.e[0].n==LOG_REL[0].n&&lg.e[1].st==LS_NONE&&lg.e[1].n==LOG_REL[1].n);
-    /* rel/: this release, the one before, an old one without notes, a staging leftover */
     { char d[480]; const char*R[]={"/new_customer/merakiplus/rel/%s-aaaaaaaa","/new_customer/merakiplus/rel/%s-bbbbbbbb","/new_customer/merakiplus/rel/6.25-cccccccc","/new_customer/merakiplus/rel/.stage-9.9-dddddddd"};
       for(int k=0;k<4;k++){ char rel[96]; snprintf(rel,sizeof rel,R[k],k==0?run:LOG_REL[1].ver); snprintf(d,sizeof d,"%s",rel); mk_p(root,d); } }
     log_scan(); log_build();
     { int i25=-1; for(int k=0;k<lg.n;k++) if(!strcmp(lg.e[k].ver,"6.25")) i25=k;
       st_check("installed releases are marked: RUNNING NOW (this one), INSTALLED (the one before), V6.25 INSTALLED with NO NOTES ON THIS MACHINE (older than the built-in notes); .stage-* is not a release",
                lg.ninst==3&&lg.e[0].st==LS_RUN&&lg.e[1].st==LS_INST&&i25==lg.n-1&&lg.e[i25].st==LS_INST&&lg.e[i25].n==0&&log_vkey(lg.e[i25].ver)<log_vkey(lg.e[i25-1].ver)); }
-    /* a release CHECK NOW found: on top, AVAILABLE, all 12 of its signed lines */
     snprintf(upd.result,sizeof upd.result,"available"); snprintf(upd.version,sizeof upd.version,"6.99"); upd.ok=1; upd.t_check=clk_utc();
     for(int k=0;k<UPD_NOTES;k++) snprintf(upd.notes[k],sizeof upd.notes[k],"NOTE LINE %d OF THE NEW RELEASE",k+1);
     log_build();
     st_check("an available release comes first, AVAILABLE, with all 12 lines of its signed notes (the install view shows three and '+9 MORE · CHANGELOG')",
              !strcmp(lg.e[0].ver,"6.99")&&lg.e[0].st==LS_AVAIL&&lg.e[0].n==12&&!strcmp(lg.e[0].l[11],"NOTE LINE 12 OF THE NEW RELEASE")&&lg.e[1].st==LS_RUN&&upd_nnotes()==12);
-    /* the way in: SYSTEM › UPDATES › CHANGELOG pill; back = the chevron, back to the UPDATES view */
     nav_open(PG_SYS,sim_now); st_settle(); sys_open(X_UPD,sim_now); st_settle();
     int hp=hit_test(CX,LOGB_Y+LOGB_H/2,sim_now)==T_LOG; tap(CX,LOGB_Y+LOGB_H/2); st_settle();
     int in1=view==V_MAIN&&page==PG_LOG&&scroll[PG_LOG]==0&&scroll_max(PG_LOG)>0;
     int g[]={240,330, 240,300, 240,140}; st_gest(g,3); st_settle(); int scr=scroll[PG_LOG]>100;
     tap(CX,PG_TITLE_Y+6); st_settle(); int back1=view==V_SYS&&xsel==X_UPD&&page==PG_SYS;
     st_check("UPDATES has a CHANGELOG pill under its buttons: it opens the page (scrollable: a drag moves it), the chevron goes back to the UPDATES view",hp&&in1&&scr&&back1);
-    /* from the install view: the notes are the link when there are more than four; back returns there */
     sys_open(X_UPDI,sim_now); st_settle(); int hn=hit_test(CX,170,sim_now)==T_LOG; tap(CX,170); st_settle(); int in2=view==V_MAIN&&page==PG_LOG;
-    { int g2[]={150,200, 230,202, 300,205}; st_gest(g2,3); st_settle(); }  /* swipe right = back */
+    { int g2[]={150,200, 230,202, 300,205}; st_gest(g2,3); st_settle(); }
     int back2=view==V_SYS&&xsel==X_UPDI&&page==PG_SYS;
     for(int k=4;k<UPD_NOTES;k++) upd.notes[k][0]=0; static_dirty=1; sim_run(100); int h4=hit_test(CX,170,sim_now)!=T_LOG;
     st_check("install view: with more than four lines the notes area opens the CHANGELOG and a swipe right goes back to the install view; with four it is not a link",hn&&in2&&back2&&h4);
     sys_close(sim_now); st_settle();
-    /* the updater missing (UPDATES locked to one button): the CHANGELOG is still there */
     { int ok=1; setenv("MERAKIPLUS_UPD_BIN","/nonexistent/merakiplus_upd",1); sys_open(X_UPD,sim_now); st_settle(); ok=sys_one()&&hit_test(CX,LOGB_Y+LOGB_H/2,sim_now)==T_LOG; unsetenv("MERAKIPLUS_UPD_BIN");
       sys_close(sim_now); st_settle(); st_check("the CHANGELOG pill also works when UPDATES is locked (updater missing: BACK only)",ok); }
-    /* layout: EN + DA, every entry's lines fit the chord at their height; the pill fits */
     { int ok=1;
       for(int lgn=0;lgn<2;lgn++){ lang_set(lgn);
         if(text_wf(TR(TX_LOG_B),F_XS)>LOGB_W-24||LOGB_W/2>chord_half(LOGB_Y,LOGB_H)-8) ok=0;
@@ -11994,7 +11751,7 @@ static void st_log(const char*dir){
     memset(&upd,0,sizeof upd); view=kv; page=kp; xsel=-1; tr.type=0; toast.dur=0; static_dirty=1;
     strcpy(sysroot,ksr); bs.m_valid=0;
 }
-/* ============================ v6.22: water dosing gate + MANUAL hot water (docs/water-dosing-compat.md) ============================ */
+/* ============================ water dosing gate + MANUAL hot water (docs/water-dosing-compat.md) ============================ */
 static int st_rows_water(void){ Row r[ROW_MAX]; return rows_get(PG_WATER,r); }
 static void st_v622(void){
     printf("== selftest: v6.22 water dosing gate (stock mcu_has_hot_water_weight_ui 0x10885C: words 80..87 > 5.1.2; scale fault word 35 & 0x1400) + MANUAL hot water (sub19 len1) ==\n");
@@ -12072,7 +11829,7 @@ static void st_v622(void){
     st_check("v6.22 texts fit: 'MAN.' under the icon (52 px), the manual WATER page's title + lines, the HOME sublines (both languages)",ok);
     sim_reset();
 }
-/* ============================ v6.24: water tank messages (issue #1; display only) ============================ */
+/* ============================ water tank messages (issue #1; display only) ============================ */
 static void st_v624(void){
     printf("== selftest: v6.24 water tank messages (issue #1: stock dealLackWaterAndBar 0x10F6EC; MCU 0xB268 / 0xB218 — word 36 0x8000 / 0x0001, word 35 0x8000) ==\n");
     static const struct { uint16_t e1,e2,e3; short id; const char*code; } C[]={
@@ -12104,7 +11861,7 @@ static void st_v624(void){
     st_check("v6.24 texts fit the HOME subline (both languages)",ok);
     sim_reset();
 }
-/* ============================ v6.25: bean container message (work_sta bit 8; display only) ============================ */
+/* ============================ bean container message (work_sta bit 8; display only) ============================ */
 static void st_bean(void){
     printf("== selftest: v6.25 bean container (stock lackBeenTank.png: work_sta word 33 bit 8 clear = container removed; not sleep, not offline) ==\n");
     int ok=1, kl=ui_lang; ms_t t;
@@ -12204,7 +11961,6 @@ static void st_result(void){
                st0&&sres.on&&sres.kind==SRK_WATER&&sres.line==SRL_NONE&&sres.vis&&!strcmp(hm.hero,"40.4")); }
     sim_reset(); sim_run(400); sim_tick=tick_wand; sim_t0=sim_now; sim_run(3000); sim_tick=NULL; reg[33]=0x0101; reg[44]=0x000C; reg[46]=0; sim_run(9000); home_model(sim_now);
     st_check("a lone 3 s wand purge gives NO persistent result (the old 8 s DONE, then READY)",!sres.on&&act.ph==PH_READY&&!hm.res);
-    /* (9) the next brew / a grind clears it; a measured grind dose feeds the next shot */
     pv_shot(); sim_run(3000); sim_tick=tick_brew; sim_t0=sim_now; sim_run(1000);
     { int c=!sres.on&&sres.last_clear==SRC_BREW&&act.ph==PH_PRE; sim_run(30500); home_model(sim_now);
       st_check("the next brew clears the result at its START (live brew view), and its end captures the NEW shot (shot #2)",c&&sres.on&&sres.n_shot==2&&sres.vis); }
@@ -12377,7 +12133,7 @@ static void st_grind_size(void){
         g=gsize(sim_now); gs_text(&g,num,sizeof num); if(g.ok||strcmp(num,"--")||gs_accent_px()!=0){ ok=0; printf("     [%s] word 37 not polled: ok %d '%s'\n",LANG_CODE[lg],g.ok,num); } }
       lang_set(kl);
       st_check("no connection (EN + DA): '--', no marker or tab (0 accent pixels in the band), HOLD TO START dimmed ('NO CONNECTION' guard); word 37 not polled yet: '--', no marker",ok); }
-    /* (6) HOME during a grind: the third stat is SIZE / GRAD (was STEP / TRIN) = word 37, signed */
+    /* (6) HOME during a grind: the third stat is SIZE / GRAD = word 37, signed */
     { ok=1; for(int lg=0;lg<NLANG;lg++){ st_home(); lang_set(lg); PV_GRIND_CAL(-3); reg[75]=3640; reg[33]=0x0141; reg[38]=50; sim_run(400); home_model(sim_now);
         if(!hm.sl[2]||strcmp(hm.sl[2],TR(TX_ST_GRINDSTEP))||strcmp(hm.svv[2],"-3")||strcmp(TR(TX_ST_GRINDSTEP),lg==LANG_EN?"SIZE":"GRAD")){ ok=0; printf("     [%s] HOME grind stat '%s' = '%s'\n",LANG_CODE[lg],hm.sl[2]?hm.sl[2]:"-",hm.svv[2]); } }
       lang_set(kl); reg[33]=0x0101;
@@ -12505,7 +12261,6 @@ static void st_nfc(const char*dir){
       activate(T_SAVE,sim_now); sim_run(800); st_nfc_wire(wire,sizeof wire);
       st_check("NFC: ASK FIRST opens the card with APPLY and pushes nothing; APPLY then sends sub4=190, sub11=870, sub23=380 and keeps the card (CLEAR)",
                a1&&!strcmp(wire,"4:190 11:870 23:380")&&tcv.mode==CV_APPLIED&&sv(S_BREWT)==870&&!strcmp(tagl.src,"33334444")); nfcc.mode=NFM_TAP; }
-    /* (11) a SAVE of BREW TEMP while the layer is active writes config.json as before and takes that field out of the layer */
     /* (12) CLEAR: the values under the layer (config.json's) are pushed back, the layer and its file block are gone */
     { sys_close(sim_now); tr.type=0; tag_view_stored(sim_now); int st0=view==V_SYS&&xsel==X_TAG&&tcv.mode==CV_STORED;
       char wx[64]=""; { int bv[3]={g0,t0,y0}, l=0; for(int k=0;k<NTF;k++) if(reg[TAG_W[k]]!=bv[k]) l+=snprintf(wx+l,sizeof wx-l,"%s%d:%d",l?" ":"",TAG_W[k],bv[k]); }
@@ -12695,7 +12450,7 @@ static int selftest(const char*cfgsrc){
     printf("== selftest: frame vectors (observed bytes) ==\n");
     snprintf(cfg_path,sizeof cfg_path,"%s",cfgsrc); settings_load();
     st_check("config loaded",cfg_ok);
-    memset(reg_seen,0,sizeof reg_seen); memset(&wq,0,sizeof wq); pv_mcu_ver("V5.1.4",NULL);   /* v6.22: the AUTO water frame needs a dosing controller */
+    memset(reg_seen,0,sizeof reg_seen); memset(&wq,0,sizeof wq); pv_mcu_ver("V5.1.4",NULL);   /* the AUTO water frame needs a dosing controller */
     uint8_t b[80]; int n;
     uint16_t aw=0; n=build_write(b,1,&aw,1);
     st_check("keep-awake word1=0 = AA 55 06 01 01 00 00 C5 33 (SESSION §10.1)",hexeq(b,n,"aa 55 06 01 01 00 00 c5 33"));
@@ -12799,7 +12554,7 @@ static int selftest(const char*cfgsrc){
       st_check("all boot push words from the current config are within the frame policy",pol);
       uint16_t p3[3]={(uint16_t)m[112],(uint16_t)m[113],(uint16_t)m[114]}; n=build_write(b,112,p3,3);
       st_check("the SAVE path's packing (PARITY §1.3: time<<8 | breakTime) of the same config = aa 55 06 70 03 04 01 05 06 46 00 c7 02 (word 113 = 0605)",hexeq(b,n,"aa 55 06 70 03 04 01 05 06 46 00 c7 02"));
-      /* v6.7: stock's OWN boot push was captured on the device (boot/ondevice/GROUND-TRUTH.md): word 113 lo byte = 0, not breakTime */
+      /* stock's own boot push, captured on the device: word 113 lo byte = 0, not breakTime */
       { uint16_t g3[3]={(uint16_t)m[112],(uint16_t)(ti<<8),(uint16_t)m[114]}; n=build_write(b,112,g3,3);
         st_check("v6.7 VECTOR 1: stock's captured boot push sub112 len3 = aa 55 06 70 03 04 01 00 06 46 00 c7 ce (word 113 = 0600: the breakTime byte is 0)",br==5&&hexeq(b,n,"aa 55 06 70 03 04 01 00 06 46 00 c7 ce"));
         uint16_t a30g[30],p3g[3]; boot_push_words(a30g,p3g); n=build_write(b,1,a30g,30);
@@ -12813,12 +12568,12 @@ static int selftest(const char*cfgsrc){
         SET[S_BREAK].val=bk;
         st_check("v6.7: breakTime 0 / 9 / 255 in config -> the boot push's word 113 is still 0600; the SAVE path still packs breakTime (07xx)",okb);
         st_check("v6.7: word 113 = 0600 is within the frame policy, and is not the MCU's start-value signature (hi byte >= 5)",word_ok(113,0x0600)&&SET[S_PITIME].lo>=5); }
-      /* v6.4: the SIM build's boot push (boot_push_step WITHOUT the activity guard = the contract mode) — same code as in
-         SIM, run against the write queue here. v6.5: the device uses the same code WITH the guard — see "boot push on the device" below. */
+      /* The SIM build's boot push (boot_push_step WITHOUT the activity guard = the contract mode), run against the
+         write queue here. The device uses the same code WITH the guard — see "boot push on the device" below. */
       { __typeof__(wq) wq0=wq; ms_t rx0=last_rx_ms; uint16_t ws0=reg[33]; int tx0=txq_len, bt0=SET[S_BREWT].val; ms_t T=sim_now+500000;
         uint16_t a30[30],p3b[3]; boot_push_words(a30,p3b); int eq=1;
         for(int k=1;k<=30;k++) if(a30[k-1]!=(uint16_t)m[k]) eq=0;
-        for(int k=0;k<3;k++) if(p3b[k]!=(uint16_t)(k==1?(ti<<8):m[112+k])) eq=0;      /* v6.7: word 113 lo = 0 in the boot push */
+        for(int k=0;k<3;k++) if(p3b[k]!=(uint16_t)(k==1?(ti<<8):m[112+k])) eq=0;      /* word 113 lo = 0 in the boot push */
         st_check("v6.4 SIM boot push: words 1..30 + 112..114 = the independent config model (start/trigger words = 0, words 5/13/15 = 60)",eq&&a30[0]==0&&!a30[2]&&!a30[5]&&!a30[8]&&!a30[15]&&!a30[21]&&!a30[23]&&!a30[25]&&!a30[26]&&!a30[29]);
         memset(&wq,0,sizeof wq); wq.sim_ack=1; memset(&bp,0,sizeof bp); memset(&sav,0,sizeof sav); act.pending=ACT_NONE; reg[33]=0x0101; txq_len=0;
         last_rx_ms=T-5000; boot_push_start(0); boot_push_step(T);
@@ -12948,7 +12703,6 @@ static int selftest(const char*cfgsrc){
       ok=cfg_set_int("headTemper",120); settings_load();
       st_check("an estimate above the cap is not widened: group temp 120 > 100 is out of spec",ok&&set_oor(&SET[S_HEADT])&&SET[S_HEADT].hi==80);
       strcpy(cfg_bakdir,keepb); snprintf(cfg_path,sizeof cfg_path,"%s",cfgsrc); settings_load(); }
-    /* ============================ v6.2 ============================ */
     printf("== selftest: boot slot + BOOT UI flag (mock root) ==\n");
     char root[360]; snprintf(root,sizeof root,"%s/root",dir); snprintf(sysroot,sizeof sysroot,"%s",root);
     char keepbak[256]; strcpy(keepbak,cfg_bakdir); snprintf(cfg_bakdir,sizeof cfg_bakdir,"%s/bootbak",dir);
@@ -13070,7 +12824,7 @@ static int selftest(const char*cfgsrc){
         file_print(ss,"     mock-stock: "); file_print(bl,"     boot_ui.log: ");
         { int ws=0; waitpid(sw_child,&ws,0); st_check("mock stock kept running after merakiplus's 'exit' and ended by itself (rc 0) — no signals sent",WIFEXITED(ws)&&WEXITSTATUS(ws)==0); }
         close(pp[0]);
-        /* without an inherited prefix: exactly the BOOT.md value */
+        /* without an inherited path: exactly LD_LIBRARY_PATH=/customer/libs:/config/wifi */
         unsetenv("LD_LIBRARY_PATH"); SW_PREP(); st_relfd=-1; sys_open(X_SWITCH,tn); tr.type=0; sys_confirm(tn);
         st_check("without an inherited path stock gets EXACTLY LD_LIBRARY_PATH=/customer/libs:/config/wifi (BOOT.md §9.2)",run==0&&sw_child>0&&file_has(ss,"\nLD=/customer/libs:/config/wifi\n"));
         if(sw_child>0) waitpid(sw_child,NULL,0);
@@ -13121,15 +12875,15 @@ static int selftest(const char*cfgsrc){
       sys_close(tn); tr.type=0;
       st_check("the stock binary is missing: SWITCH is locked (BACK only), merakiplus keeps running",lk&&run==1&&view==V_MAIN);
       run=1; view=V_MAIN; xsel=-1; tr.type=0;
-      { int z=1; page=PG_HOME; sel=-1; static const uint16_t ws[2]={0x0101,0x1307};          /* v6.8: the REVERT pill is gone */
+      { int z=1; page=PG_HOME; sel=-1; static const uint16_t ws[2]={0x0101,0x1307};          /* the REVERT pill is gone */
         for(int q=0;q<2;q++){ reg[33]=ws[q]; for(int y=404;y<480;y+=2) for(int x=150;x<330;x+=2){ int t=hit_test(x,y,tn);
-            if(t!=T_NONE&&!(t==T_GEAR&&in_r(x,y,CX-GEAR_HW,GEAR_Y-22,2*GEAR_HW,46))) z=0; } }   /* v6.11: only the gear (page change, no frame) */
+            if(t!=T_NONE&&!(t==T_GEAR&&in_r(x,y,CX-GEAR_HW,GEAR_Y-22,2*GEAR_HW,46))) z=0; } }   /* only the gear is allowed (it changes the page, no frame) */
         reg[33]=0x0101; int nr=1; for(int lg=0;lg<NLANG;lg++) for(int i=0;i<NSTR;i++) if(STR[lg][i]&&strstr(STR[lg][i],"REVERT")) nr=0;
         st_check("v6.8 HOME: no touch zone where the REVERT pill used to be (the area 150..329 x 404..479 gives T_NONE — idle and during a brew — except v6.11's gear, which only changes page); no UI string (EN/DA) mentions REVERT",z&&nr); }
-      /* v6.17: SYSTEM > STOCK UI. Closed: 5 rows (4 sections + DIAGNOSTICS), no scrolling. A tap on the STOCK UI header opens it and
-       * brings it to the top; BOOT UI and SWITCH TO ORIGINAL NOW are its first two rows. */
+      /* SYSTEM > STOCK UI. A tap on the STOCK UI header opens it and brings it to the top; BOOT UI and
+       * SWITCH TO ORIGINAL NOW are its first two rows. */
       mock_boot_b(root); page=PG_SYS; sec_open=-1; scroll[PG_SYS]=0;
-      int closed=page_rows(PG_SYS)==nsec_vis()+3&&scroll_max(PG_SYS)>0&&scroll_max(PG_SYS)<=2*ROW_P&&row_find(PG_SYS,RK_X,X_BOOTUI)<0&&row_find(PG_SYS,RK_DIAG,0)==nsec_vis()&&row_find(PG_SYS,RK_UPD,0)==nsec_vis()+1&&row_find(PG_SYS,RK_CLEAN,0)==nsec_vis()+2&&row_y0(PG_SYS,nsec_vis())+ROW_H<=LIST_VY1;   /* issue #25: + CLEANING last (two rows of scrolling) */   /* OTA phase 3: + UPDATES below DIAGNOSTICS (one row of scrolling) */
+      int closed=page_rows(PG_SYS)==nsec_vis()+3&&scroll_max(PG_SYS)>0&&scroll_max(PG_SYS)<=2*ROW_P&&row_find(PG_SYS,RK_X,X_BOOTUI)<0&&row_find(PG_SYS,RK_DIAG,0)==nsec_vis()&&row_find(PG_SYS,RK_UPD,0)==nsec_vis()+1&&row_find(PG_SYS,RK_CLEAN,0)==nsec_vis()+2&&row_y0(PG_SYS,nsec_vis())+ROW_H<=LIST_VY1;
       activate(T_ROW0+SEC_STOCK,tn); ns=row_find(PG_SYS,RK_X,X_BOOTUI);
       int yb=(int)(row_y0(PG_SYS,ns)-scroll[PG_SYS])+25, ys=(int)(row_y0(PG_SYS,ns+1)-scroll[PG_SYS])+25;
       st_check("SYSTEM: closed = 4 section headers + DIAGNOSTICS (fully in view) + UPDATES (OTA phase 3) + CLEANING (issue #25; less than two rows of scrolling); tapping STOCK UI opens it at the top: BOOT UI and SWITCH TO ORIGINAL NOW are its first two rows, both hittable (v6.16: rows 16 and 17 of one list)",
@@ -13154,10 +12908,10 @@ static int selftest(const char*cfgsrc){
       view=V_MAIN; xsel=-1; tr.type=0; page=PG_HOME; run=1; toast.dur=0; sw_sim=0; }
 
     st_v621(dir);
-    st_ota3(dir);                      /* OTA phase 3: SYSTEM › UPDATES */
-    st_log(dir);                       /* v6.27: SYSTEM › UPDATES › CHANGELOG */
-    st_clean();                        /* issue #25: the back-flush cleaning cycle */
-    st_cleanrem(dir);                  /* issue #25: the cleaning reminder */
+    st_ota3(dir);
+    st_log(dir);
+    st_clean();                        /* issue #25 */
+    st_cleanrem(dir);                  /* issue #25 */
     printf("== selftest: layout (all states, both languages: text within ring/circle/field) ==\n");
     for(int lg=0;lg<NLANG;lg++){ int ok=1; SysT t; view=V_SYS; lang_set(lg);
       for(int x=X_BOOTUI;x<=X_EXIT;x++) for(int lock=0;lock<4;lock++) for(int f=0;f<2;f++) for(int e=0;e<2;e++) for(int m=0;m<4;m++){
@@ -13179,7 +12933,7 @@ static int selftest(const char*cfgsrc){
           const char*label,*sub,*val; int lk; bs.lock=lock; bs.flag=f; bs.a_bin=a; bs.n_stock=0; xrow_text(x,&label,&sub,&val,&lk);
           LAY(text_wf(sub,F_XS),KB[KXSUB].maxw,"row subline",sub); LAY(94+text_wf(label,F_S)+12+(val?text_wf(val,F_M):0),lk?388:372,"row label+value",label);
       }
-      /* v6.17: section headers (name + the widest summary + chevron) and the DIAGNOSTICS entry */
+      /* section headers (name + the widest summary + chevron) and the DIAGNOSTICS entry */
       for(int q=0;q<NSEC;q++){ char sm[40]; int ktm=SET[S_TIMEMODE].val, kon=sch.on, khm=sch.hm; SET[S_TIMEMODE].val=0; sch.on=1; sch.hm=22*60+45; sec_summary(q,sm,sizeof sm); SET[S_TIMEMODE].val=ktm; sch.on=kon; sch.hm=khm;
           LAY(94+text_wf(TR(SEC_NAME[q]),F_S)+14+text_wf(sm,F_XS),366,"section header (name + summary)",TR(SEC_NAME[q])); }
       LAY(94+text_wf(TR(TX_PG_DIAG),F_S)+14+text_wf(TR(TX_DV_DOWN),F_S),366,"DIAGNOSTICS entry (name + status)",TR(TX_PG_DIAG));
@@ -13210,7 +12964,7 @@ static int selftest(const char*cfgsrc){
       LAY(text_wf(TR(TX_DG_CAP),F_XS),250,"diagnose heading",TR(TX_DG_CAP)); LAY(text_wf(TR(TX_DG_ABOUT),F_XS),250,"diagnose heading",TR(TX_DG_ABOUT));
       { int ks=lang_src; for(lang_src=LS_DEFAULT;lang_src<=LS_SESSION;lang_src++){ diag_lang_text(lng,sizeof lng); LAY(text_wf(lng,F_S),DG_FULL_W,"ABOUT: UI language line",lng); } lang_src=ks; }
       LAY(text_wf(PRODUCT " " MERAKIPLUS_VERSION,F_S),DG_FULL_W,"ABOUT: wordmark + version",PRODUCT " " MERAKIPLUS_VERSION);
-      /* v6.10: the PRESSURE · ESTIMATE block — anchor 1..15 bar, the now line with a 5-digit raw value in all three forms, the notes, the toast */
+      /* the PRESSURE · ESTIMATE block — anchor 1..15 bar, the now line with a 5-digit raw value in all three forms, the notes, the toast */
       { uint16_t k51=reg[51]; int kph=act.ph,kv=SET[S_PIPRESS].val; char anc[64],nw[64],tb[96]; uint32_t c;
         LAY(text_wf(TR(TX_DG_PCAP),F_XS),250,"diagnose heading",TR(TX_DG_PCAP));
         for(int av=1;av<=15;av+=14) for(int q=0;q<4;q++){ SET[S_PIPRESS].val=av; reg[51]=(uint16_t)(q==0?1790*av/4:(q==1?1790*4/av:65535)); act.ph=q==3?PH_EXT:PH_READY;
@@ -13225,7 +12979,7 @@ static int selftest(const char*cfgsrc){
       { char q[64]="LC-test " LC "kill $(pidof demo_v9)" UC " OK"; int w0=text_w(q,F_XS); fit_text(q,F_XS,90); ok&=text_w(q,F_XS)<=90&&w0>90&&strstr(q,"\xE2\x80\xA6")!=NULL;
         ok&=text_w(LC "demo_v9",F_S)<text_w("DEMO_V9",F_S)&&text_w(LC UC,F_S)==0; }
       st_check(stl("switch screen + code spans (lowercase only between LC/UC, control characters take 0 px, truncation with …)"),ok);
-      /* ---- HOME + splash (v6.3) ---- */
+      /* ---- HOME + splash ---- */
       ok=1;
       for(int ss=0;ss<NSS;ss++){ float w[3]; for(int i=0;i<3;i++) w[i]=text_wf(TR(STAT_SET[ss][i]),F_XS);
           LAY(w[0],2*(CX-STAT_PITCH-96),"stat label L (field 96..384)",TR(STAT_SET[ss][0])); LAY(w[2],2*(384-CX-STAT_PITCH),"stat label R",TR(STAT_SET[ss][2]));
@@ -13234,14 +12988,14 @@ static int selftest(const char*cfgsrc){
       { static const short cp[3][2]={{TX_C_PRESS,TX_C_WEIGHT},{TX_C_WEIGHT,TX_C_TARGET},{TX_C_MILK,TX_C_TARGET}};
         for(int i=0;i<3;i++) LAY(text_wf(TR(cp[i][0]),F_XS)+text_wf(TR(cp[i][1]),F_XS)+12,236,"chart captions (field 236)",TR(cp[i][0]));
         for(int i=0;i<3;i++) LAY(text_wf(TR(cp[i][0]),F_XS)+text_wf(TR(TX_C_RAW),F_XS)+12,236,"chart caption + RAW tag (v6.9)",TR(TX_C_RAW));
-        /* v6.11: the hint lines in the empty chart field (field HINT_W, 4 px margin on each side) — every text that can appear there */
+        /* the hint lines in the empty chart field (field HINT_W, 4 px margin on each side) — every text that can appear there */
         { static const short hl[]={TX_C_DIAGREF,TX_G_RO,TX_G_BUSY,TX_G_WAIT,TX_G_NOCFG,TX_G_OOR};
           for(size_t i=0;i<sizeof hl/sizeof hl[0];i++) LAY(text_wf(TR(hl[i]),F_XS),HINT_W-8,"chart hint (field 304, v6.11)",TR(hl[i]));
           char eb[96]; snprintf(eb,sizeof eb,TR(TX_C_ERRCODE),"E3"); LAY(text_wf(eb,F_XS),HINT_W-8,"chart hint (field 304, v6.11)",eb); } }
       for(int k=0;k<4;k++){ LAY(text_wf(TR(STOP_BTN[k]),stop_font(1)),STOP_PILL1_W-28,"STOP button (v6.17: pill 216, F_M)",TR(STOP_BTN[k]));
                             LAY(text_wf(TR(STOP_BTN[k]),stop_font(2)),STOP_PILL2_W-28,"STOP button, two side by side (v6.17: pill 152, F_S)",TR(STOP_BTN[k])); }
-      /* v6.17: HOLD TO START (icon + text in the pill), the page titles (icon + name, in the chord at y 44..62), the live lines (widest
-       * values, °C and °F; every guard text that can stand there) and the icons' targets on HOME (pitch 60 px, >= 8 px between two) */
+      /* HOLD TO START (icon + text in the pill), the page titles (in the chord at y 44..62), the live lines (widest
+       * values, °C and °F; every guard text), the icon targets on HOME (pitch 60 px, >= 8 px apart) */
       for(int k=0;k<4;k++) LAY(text_wf(ACT_ICON[k],F_IC)+10+text_wf(TR(TX_B_START),F_S),START_W-32,"HOLD TO START pill",TR(TX_B_START));
       for(int pg=PG_GRIND;pg<=PG_DIAG;pg++) LAY(page_title_w(pg),2*chord_half(PG_TITLE_Y,20)-16,"page title",page_title(pg));
       { int ktu=SET[S_TUNIT].val; uint16_t kr[REGN]; int ks[REGN]; memcpy(kr,reg,sizeof reg); memcpy(ks,reg_seen,sizeof reg_seen); ms_t klr=last_rx_ms; char lv[96];
@@ -13265,7 +13019,6 @@ static int selftest(const char*cfgsrc){
       xsel=-1; view=V_MAIN; }
     lang_set(base_lang);
 
-    /* ============================ v6.3 ============================ */
     printf("== selftest: i18n — the string table (%d ids x %d languages) ==\n",NSTR,NLANG);
     { int ok=1,same=0;
       for(int i=0;i<NSTR;i++) for(int lg=0;lg<NLANG;lg++){ const char*s=STR[lg][i]; if(!s||(!*s&&i!=TX_NONE)){ ok=0; printf("     %s missing in %s\n",STR_ID[i],LANG_CODE[lg]); } }
@@ -13332,7 +13085,7 @@ static int selftest(const char*cfgsrc){
       snprintf(cp,sizeof cp,"%s/config_lang.json",dir); copy_file(cfgsrc,cp); snprintf(cfg_path,sizeof cfg_path,"%s",cp); snprintf(cfg_bakdir,sizeof cfg_bakdir,"%s/langbak",dir); snprintf(rnl,sizeof rnl,"%s/RESTART_NEEDED",cfg_bakdir);
       unlink(lp); lang_load(); settings_load(); char md0[33]; strcpy(md0,cfg_md5); int cw0=cfg_writes, stock0=sv(S_LANG);
 #define UL_PREP() do{ sim_ready(tn); memset(&wq,0,sizeof wq); memset(&sav,0,sizeof sav); act.pending=ACT_NONE; view=V_MAIN; page=PG_SYS; sec_open=SEC_DISPLAY; sel=-1; xsel=-1; tr.type=0; run=1; toast.dur=0; rip.on=0; memset(scroll,0,sizeof scroll); txq_len=0; }while(0)
-#define UL_ROW (T_ROW0+1)   /* v6.17: SYSTEM > DISPLAY is open: row 0 = the DISPLAY header, row 1 = UI LANGUAGE */
+#define UL_ROW (T_ROW0+1)   /* SYSTEM > DISPLAY is open: row 0 = the DISPLAY header, row 1 = UI LANGUAGE */
       UL_PREP();
       st_check("UI LANGUAGE / UI-SPROG is the FIRST row of SYSTEM's first section (DISPLAY; the closed header shows the language's own name), is not a config key and has no MCU word; the stock row (config.language) still exists (STOCK UI section)",
                SEC_ROWS[SEC_DISPLAY][0]==S_UILANG&&row_find(PG_SYS,RK_SET,S_UILANG)==1&&SET[S_UILANG].key==NULL&&SET[S_UILANG].mcu==M_NONE&&(SET[S_UILANG].flags&SF_LOCAL)&&hit_test(240,row_y0(PG_SYS,1)+25,tn)==UL_ROW&&!strcmp(SET[S_LANG].key,"language")&&!(SET[S_LANG].flags&SF_LOCAL)&&sec_of_set(S_LANG)==SEC_STOCK);
@@ -13368,35 +13121,29 @@ static int selftest(const char*cfgsrc){
     strcpy(cfg_bakdir,keepbak);    mock_boot_b(root); boot_refresh();
     strcpy(cfg_bakdir,keepbak); snprintf(cfg_path,sizeof cfg_path,"%s",cfgsrc); settings_load();
     lang_set(base_lang);
-    /* ============================ v6.6 ============================ */
     st_phases();
-    st_stop();                         /* v6.13 */
-    st_power();                        /* v6.14 */
-    st_time(dir);                      /* v6.16 */
+    st_stop();
+    st_power();
+    st_time(dir);
     st_wrap();
     st_repush(cfgsrc);
     lang_set(base_lang);
-    /* ============================ v6.7 ============================ */
     st_net(dir);
-    /* ============================ v6.9 ============================ */
     st_cond();
-    /* ============================ v6.10 ============================ */
     st_press(cfgsrc,dir);
-    /* ============================ v6.11 ============================ */
     st_v611();
     st_v617();
-    st_v618(dir);                      /* v6.18 */
+    st_v618(dir);
     st_ready();                        /* boiler readiness */
-    st_v619();                         /* v6.19 */
-    st_v620();                         /* v6.20 */
-    st_v622();                         /* v6.22 */
-    st_v624();                         /* v6.24 */
-    st_bean();                         /* v6.25: bean container (work_sta bit 8) */
+    st_v619();
+    st_v620();
+    st_v622();
+    st_v624();
+    st_bean();                         /* bean container (work_sta bit 8) */
     st_grind_size();                   /* the grinder size ruler (GRIND page) */
     st_result();                       /* issue #15: the persistent shot result */
-    st_bean_home(dir);                      /* the bean on HOME, the grind range, the roast date */
+    st_bean_home(dir);
     st_nfc(dir);                       /* CoffeeSense NFC read: tag events -> tag recipe, bean card, DIAGNOSTICS */
-    /* ============================ v6.15 ============================ */
     st_graph();
     printf("== selftest [%s]: %s (%d checks, %d failed) — work dir %s ==\n",LANG_CODE[base_lang],st_fail?"FAILED":"ALL OK",st_n,st_fail,dir);
     return st_fail?1:0;
@@ -13405,7 +13152,7 @@ static void dump_table(void){
     printf("#key\tlabel\tpage\tspec_tier\tmin\tmax\tstep\tdefault\thard\tlock\test\tsensor\tmcu\thint\n");
     static const char*const MW[]={"-","4","23","11","112","113","114","25","14","17","2"};
     for(int i=0;i<NSET;i++){ const Setting*s=&SET[i];
-        if(s->flags&(SF_LOCAL|SF_OWN|SF_SND|SF_NFC)) continue;   /* merakiplus's own settings (UI language, v6.16 schedule, v6.18 sound, NFC TAGS) are not spec parameters */
+        if(s->flags&(SF_LOCAL|SF_OWN|SF_SND|SF_NFC)) continue;   /* merakiplus's own settings (UI language, schedule, sound, NFC TAGS) are not spec parameters */
         printf("%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\n",s->key?s->key:"-",TR(s->label),TR(TIER_NAME[s->tier]),s->ptier,s->min,s->max,s->step,s->def,s->hard,
                !!(s->flags&SF_LOCK),!!(s->flags&SF_EST),!!(s->flags&SF_SENSOR),MW[s->mcu],s->hint?TR(s->hint):"-"); }
 }
@@ -13443,8 +13190,8 @@ int main(int argc,char**argv){
     const char*out=argc>ai?argv[ai]:"/tmp/merakiplus_v6_preview_out";
     const char*cfgsrc=argc>ai+1?argv[ai+1]:"artifacts/config.json";
     gfx_init(); lang_set(pv_lang);
-    snprintf(sched_path,sizeof sched_path,"%s/_preview_schedule",out);   /* v6.16: never the host's /new_customer (the selftest uses its work dir) */
-    snprintf(snd_path,sizeof snd_path,"%s/_preview_sound",out);           /* v6.18: likewise */
+    snprintf(sched_path,sizeof sched_path,"%s/_preview_schedule",out);   /* never the host's /new_customer (the selftest uses its work dir) */
+    snprintf(snd_path,sizeof snd_path,"%s/_preview_sound",out);           /* likewise */
     snprintf(clr_path,sizeof clr_path,"%s/_preview_clean",out); unlink(clr_path);   /* issue #25: likewise (and no record left from an earlier run) */
     snprintf(pre_path,sizeof pre_path,"%s/_preview_presets",out);         /* CoffeeSense NFC: likewise */
     if(!strcmp(out,"--selftest")){ snprintf(clr_path,sizeof clr_path,"/nonexistent/merakiplus_preview_clean"); snprintf(sched_path,sizeof sched_path,"/nonexistent/merakiplus_preview_schedule"); snprintf(snd_path,sizeof snd_path,"/nonexistent/merakiplus_preview_sound"); snprintf(pre_path,sizeof pre_path,"/nonexistent/merakiplus_preview_presets"); return selftest(cfgsrc); }
@@ -13455,13 +13202,13 @@ int main(int argc,char**argv){
     if(!strcmp(out,"--bench")){ bench(); return 0; }
     if(!strcmp(out,"--is-merakiplus")){ int all=1; for(int i=ai+1;i<argc;i++){ bs.m_valid=0; int o=bin_is_merakiplus(argv[i]); printf("%d %s\n",o,argv[i]); all&=o; } return all?0:1; }
     mkdir(out,0755);
-    /* v6.2: the boot state is read from a mock root in the out directory — never from the host's file system */
+    /* the boot state is read from a mock root in the out directory — never from the host's file system */
     static char pvr[400]; snprintf(pvr,sizeof pvr,"%s/_preview_root",out); snprintf(sysroot,sizeof sysroot,"%s",pvr);
     mock_boot_b(pvr); sw_sim=1; mono_fake=5000;
     /* save scenarios work on a COPY of config.json in the out directory */
     char cpy[400]; snprintf(cpy,sizeof cpy,"%s/_preview_config.json",out); copy_file(cfgsrc,cpy);
     snprintf(cfg_bakdir,sizeof cfg_bakdir,"%s/_preview_cfgbak",out);
-    /* v6.3: the language file also lives in the out directory. English = no file (default); Danish = the file "da" */
+    /* the language file also lives in the out directory. English = no file (default); Danish = the file "da" */
     snprintf(lang_path,sizeof lang_path,"%s/_preview_lang",out);
 #define PV_LANG_BASE() do{ unlink(lang_path); lang_src=LS_DEFAULT; if(pv_lang!=LANG_EN) lang_save(pv_lang); lang_set(pv_lang); }while(0)
     PV_LANG_BASE();
@@ -13482,12 +13229,12 @@ int main(int argc,char**argv){
     sim_reset(); reg[1]=1; reg[33]=0x0001; reg[40]=852; reg[47]=1025; sim_run(1500); dump(out,"11_home_sleep");
     sim_reset(); reg[35]=0x01; sim_run(1500); dump(out,"12_home_error");
     sim_reset(); rx_bad=3; last_bad_ms=sim_now; sim_run(1500); dump(out,"13_home_crc_warning");
-#define PV_SEC(sc_) do{ page=PG_SYS; sec_open=(sc_); scroll[PG_SYS]=clampf((float)((sc_)*ROW_P),0,scroll_max(PG_SYS)); static_dirty=1; }while(0)   /* v6.17: SYSTEM with one section opened */
-    /* v6.17: the BREW page (tap on the cup icon): title, live line, the feature's six settings (four in view), HOLD TO START */
+#define PV_SEC(sc_) do{ page=PG_SYS; sec_open=(sc_); scroll[PG_SYS]=clampf((float)((sc_)*ROW_P),0,scroll_max(PG_SYS)); static_dirty=1; }while(0)   /* SYSTEM with one section opened */
+    /* the BREW page (tap on the cup icon): title, live line, the feature's six settings (four in view), HOLD TO START */
     sim_reset(); page=PG_BREW; sim_run(600); dump(out,"14_page_brew");
     sim_reset(); page=PG_BREW; sim_run(300); ui_touch(TE_DOWN,240,300,sim_now); sim_run(60); ui_touch(TE_MOVE,240,220,sim_now); sim_run(60); ui_touch(TE_MOVE,240,150,sim_now); sim_run(120); dump(out,"15_page_brew_scrolled"); ui_touch(TE_UP,240,150,sim_now);
     sim_reset(); page=PG_STEAM; sim_run(300); ui_touch(TE_DOWN,240,180,sim_now); sim_run(100); dump(out,"16_page_steam_row_pressed"); memset(&tch,0,sizeof tch);
-    sim_reset(); page=PG_SYS; sim_run(600); dump(out,"17_system");                 /* v6.17: SYSTEM closed — four sections + DIAGNOSTICS, no scrolling */
+    sim_reset(); page=PG_SYS; sim_run(600); dump(out,"17_system");                 /* SYSTEM, closed */
     sim_reset(); page=PG_BREW; sim_run(300); detail_open(S_BREWT,sim_now); sim_run(900); dump(out,"18_detail_brewtemp");
     tap(396,184); sim_run(120); tap(396,184); sim_run(200); ui_touch(TE_DOWN,396,184,sim_now); sim_run(150); dump(out,"19_detail_brewtemp_changed"); ui_touch(TE_UP,396,184,sim_now);
     sim_reset(); page=PG_BREW; sim_run(300); detail_open(S_PISW,sim_now); sim_run(900); dump(out,"20_detail_enum");
@@ -13505,17 +13252,16 @@ int main(int argc,char**argv){
     printf("   (failure scenario: autobrewWeight=%d unchanged, retx=%ld fail=%ld)\n",sv(S_BREWW),wq.n_retx,wq.n_fail);
     snprintf(cfg_path,sizeof cfg_path,"%s",cfgsrc);
     sim_reset(); page=PG_DIAG; sim_run(600); dump(out,"26_diag");
-    sim_reset(); sim_run(1500); tap(ACT_X[ACT_BREW],ACT_Y); sim_run(77); dump(out,"27_slide_transition");   /* v6.17: a tap on the cup icon slides the BREW page in */
-    sim_reset(); sim_run(1500); tap(150,372); sim_run(700); dump(out,"28_page_grind_from_tap");   /* v6.17: a tap on the bean icon opens the GRIND page (v6.16: a toast "HOLD THE BUTTON TO START") */
+    sim_reset(); sim_run(1500); tap(ACT_X[ACT_BREW],ACT_Y); sim_run(77); dump(out,"27_slide_transition");   /* a tap on the cup icon slides the BREW page in */
+    sim_reset(); sim_run(1500); tap(150,372); sim_run(700); dump(out,"28_page_grind_from_tap");   /* a tap on the bean icon opens the GRIND page */
     sim_reset(); sim_run(1500); ui_touch(TE_DOWN,330,372,sim_now); sim_run(800); ui_touch(TE_UP,330,372,sim_now); sim_run(500); dump(out,"29_home_steam_armed");
-    /* ---- v6.1: spec alignment ---- */
     sim_reset(); page=PG_BREW; sim_run(300); detail_open(S_PITIME,sim_now); sim_run(900); dump(out,"30_detail_estimate_hint");
     sim_reset(); page=PG_WATER; sim_run(300); detail_open(S_HOTT,sim_now); sim_run(900); dump(out,"31_detail_sensor_vandtemp");
     sim_reset(); PV_SEC(SEC_STOCK); sim_run(300); detail_open(S_BREAK,sim_now); sim_run(900); dump(out,"32_detail_breaktime_locked");
     sim_reset(); PV_SEC(SEC_STOCK); sim_run(300); detail_open(S_LANG,sim_now); sim_run(600); for(int k=0;k<7;k++){ tap(396,184); sim_run(80); } sim_run(300); dump(out,"33_detail_language");
     sim_reset(); page=PG_STEAM; sim_run(300); detail_open(S_STEAMG,sim_now); sim_run(900); dump(out,"34_detail_steam_gear");
     sim_reset(); page=PG_SYS; sim_run(300); tap(240,row_y0(PG_SYS,SEC_STOCK)+25); sim_run(500);
-    dump(out,"35_system_stock_open");         /* v6.17: a tap on the STOCK UI header opens the section at the top: BOOT UI + SWITCH first, then the stock-only config rows */
+    dump(out,"35_system_stock_open");         /* a tap on the STOCK UI header opens the section at the top: BOOT UI + SWITCH first, then the stock-only config rows */
     /* config out of spec (copy with brewTemper=990): marking, blocked start, the stepper brings it back in */
     { char oor[400]; snprintf(oor,sizeof oor,"%s/_preview_config_oor.json",out); copy_file(cfgsrc,oor);
       snprintf(cfg_path,sizeof cfg_path,"%s",oor); cfg_set_int("brewTemper",990); cfg_set_int("preInfusionPressure",6);
@@ -13524,8 +13270,8 @@ int main(int argc,char**argv){
       sim_reset(); sim_run(1500); ui_touch(TE_DOWN,210,372,sim_now); sim_run(900); ui_touch(TE_UP,210,372,sim_now); sim_run(300); dump(out,"38_home_start_blocked_out_of_spec");
       printf("   (out-of-spec scenario: brew start %s, cmd6 queued=%d, blocked=%ld)\n",act.pending==ACT_NONE?"BLOCKED":"STARTED",wq.n,wq.n_block);
       snprintf(cfg_path,sizeof cfg_path,"%s",cfgsrc); }
-    /* ---- v6.2: boot slot, runtime switch, exit reminder (all against the mock root) ---- */
-#define SYS_BOTTOM() do{ sim_reset(); PV_SEC(SEC_STOCK); }while(0)                                  /* v6.17: SYSTEM > STOCK UI (v6.2-v6.16: the bottom of the SYSTEM list) */
+    /* ---- boot slot, runtime switch, exit reminder (all against the mock root) ---- */
+#define SYS_BOTTOM() do{ sim_reset(); PV_SEC(SEC_STOCK); }while(0)                                  /* SYSTEM > STOCK UI */
 #define ROW_TAP(k) tap(240,(int)(row_y0(PG_SYS,(k))-scroll[PG_SYS])+25)
     int nsys=SEC_STOCK+1;                                                                              /* the row of BOOT UI when STOCK UI is open */
     mock_reset(pvr); mock_slot_b(pvr,0,MB_NONE); mock_flag(pvr,0); mock_self(pvr,"/new_customer/merakiplus/merakiplus"); mock_proc(pvr,MOCK_STOCK_PID,SLOT_A_EXE,"demo_v9",'T',40); mock_rm(pvr,SLOT_A_EXE);
@@ -13547,8 +13293,8 @@ int main(int argc,char**argv){
     SYS_BOTTOM(); sim_tick=tick_steam; sim_t0=sim_now; sim_run(4000); ROW_TAP(nsys+X_SWITCH); sim_run(600); tap(310,316); sim_run(400); dump(out,"46_switch_blocked_activity");
     /* exit reminder: run.sh mode, stock UI started BEFORE the latest SAVE (RESTART_NEEDED from scenario 23) */
     mock_runsh(pvr,40);
-    /* v6.8: via SWITCH NOW (the REVERT button is gone). Afterwards the clock is set to where the v6.6 scenario ended (sim_run(1500) + tap + sim_run(900)),
-     * so the later scenarios' animation phase (pulse, ripple) is unchanged and can be compared byte for byte with v6.6. */
+    /* via SWITCH NOW (there is no REVERT button). Afterwards the clock is set to where the preceding scenario ended
+     * (sim_run(1500) + tap + sim_run(900)), so the later scenarios' animation phase (pulse, ripple) stays stable. */
     { sim_reset(); ms_t t48=sim_now; SYS_BOTTOM(); sim_run(1500); ROW_TAP(nsys+X_SWITCH); sim_run(900); tap(310,316); sim_run(900); dump(out,"48_exit_banner"); sim_now=t48+1518+99+924; }   /* sim_run moves in 33 ms steps: 1500 -> 1518, tap 70 -> 99, 900 -> 924 */
     printf("   (exit scenario: reminder %s, run=%d)\n",(view==V_SYS&&xsel==X_EXIT)?"SHOWN":"not shown",(int)run);
     mock_boot_b(pvr);
@@ -13557,7 +13303,7 @@ int main(int argc,char**argv){
     mock_runsh(pvr,40);
     sim_reset(); page=PG_DIAG; scroll[PG_DIAG]=DG_SC_BOOT; sim_run(600); dump(out,"50_diag_boot_runsh");
     mock_boot_b(pvr);
-    /* ---- v6.3: UI language (own file), live switch, ABOUT block ---- */
+    /* ---- UI language (own file), live switch, ABOUT block ---- */
     { int other=pv_lang==LANG_EN?LANG_DA:LANG_EN, bx=other>pv_lang?396:84;       /* + towards DANSK, − towards ENGLISH */
       sim_reset(); PV_SEC(SEC_DISPLAY); sim_run(300); detail_open(S_UILANG,sim_now); sim_run(900); dump(out,"51_detail_ui_language");
       tap(bx,184); sim_run(500); dump(out,"52_ui_language_live_preview");
@@ -13568,25 +13314,25 @@ int main(int argc,char**argv){
       sim_run(2600); page=PG_HOME; static_dirty=1; sim_run(600); dump(out,"54_home_other_language");   /* same run, HOME in the newly chosen language */
       PV_LANG_BASE(); (void)other; }
     sim_reset(); page=PG_DIAG; scroll[PG_DIAG]=scroll_max(PG_DIAG); sim_run(600); dump(out,"55_diag_about");
-    /* v6.5: DIAGNOSE scrolled by one row: RX CRC / RESYNC at the top (1 CRC error, 2 resync) and the boot push row at the bottom */
+    /* DIAGNOSE scrolled by one row: RX CRC / RESYNC at the top (1 CRC error, 2 resync) and the boot push row at the bottom */
     sim_reset(); page=PG_DIAG; scroll[PG_DIAG]=DG_P; rx_bad=1; rx_resync=2; sim_run(600); dump(out,"56_diag_bootpush"); rx_bad=0; rx_resync=0;
-    /* v6.6: phase semantics per STEAMLIVE (two steam paths, concurrent phases) + the re-push counter */
+    /* phase semantics: two steam paths, concurrent phases, plus the re-push counter */
     sim_reset(); sim_run(400); sim_tick=tick_wand; sim_t0=sim_now; sim_run(2000); dump(out,"57_home_steam_wand");
     sim_run(2600); dump(out,"58_home_wand_over_target");                       /* probe 69.5° > target 65.0°: still STEAM·WAND, no auto-stop */
     sim_reset(); sim_run(400); sim_tick=tick_brew_wand; sim_t0=sim_now; sim_run(22400); dump(out,"59_home_brew_wand");   /* work_sta 5327 */
     sim_reset(); sim_run(400); sim_tick=tick_steam; sim_t0=sim_now; sim_run(34000); dump(out,"60_home_steam_done");       /* auto-stop: DONE + post-stop rise */
     sim_reset(); page=PG_DIAG; scroll[PG_DIAG]=DG_P; rps.n_ver=1; rps.n_def=1; rps.last=RPC_VER; sim_run(600); dump(out,"61_diag_repush"); memset(&rps,0,sizeof rps);
-    /* v6.7: the NET row in the middle of a self-heal (wpa_supplicant killed, the IP still on wlan0) */
-    /* v6.10: DIAGNOSE is longer (PRESSURE · ESTIMATE) — 62 and 66 are scrolled to v6.9's bottom (DG_SC_V69), so the NET and GRAPH rows are in the same place */
+    /* the NET row in the middle of a self-heal (wpa_supplicant killed, the IP still on wlan0) */
+    /* DIAGNOSE is longer (PRESSURE · ESTIMATE): 62 and 66 scroll to DG_SC_V69 so the NET and GRAPH rows stay in the same place */
 #define DG_SC_V69 (DG_PRESS+133-(LIST_VY1-14))
     sim_reset(); page=PG_DIAG; scroll[PG_DIAG]=DG_SC_V69; nm.wpa_pid=0; nm.carrier=0; nh_probe(&net.p,sim_now,1); net.state=NS_STARTING; sim_run(600); dump(out,"62_diag_net_heal");
-    /* v6.9: display conditioning — brew with deadhead pulses (SMOOTH + RAW), idle after a brew with maintenance pulses, DIAGNOSE GRAPH = RAW */
+    /* display conditioning: brew with deadhead pulses (SMOOTH + RAW), idle after a brew with maintenance pulses, DIAGNOSE GRAPH = RAW */
     sim_reset(); cs_ws=0x1107; cs_p=358; cs_w39=0xFFFD; cs_w38=0; cs_pulse=0; cs_glitch=0; sim_tick=tick_cs; sim_t0=sim_now; sim_run(3000);
     cs_ws=0x1307; cs_p=1320; cs_pulse=1; for(int q=0;q<14;q++){ cs_w39=q*22; sim_run(1000); } dump(out,"63_home_brew_spikes");
     cd.raw=1; sim_run(200); dump(out,"64_home_brew_spikes_raw"); cd.raw=0;
     cs_w39=367; sim_tick=tick_idle_maint; sim_run(20000); dump(out,"65_home_idle_after_brew_pulses");
     sim_reset(); page=PG_DIAG; scroll[PG_DIAG]=DG_SC_V69; cd.raw=1; sim_run(600); dump(out,"66_diag_graph_raw"); cd.raw=0;
-    /* v6.10: pressure estimate — DIAGNOSE PRESSURE · ESTIMATE during extraction (1346 = ≈15.0 BAR) and idle with a maintenance pulse (16670 = MAINTENANCE PULSE),
+    /* pressure estimate — DIAGNOSE PRESSURE · ESTIMATE during extraction (1346 = ≈15.0 BAR) and idle with a maintenance pulse (16670 = MAINTENANCE PULSE),
      * and the basis toast on tapping the chart during a brew */
 #define DG_SC_PRESS (DG_PRESS-LIST_VY0-62)
     sim_reset(); cs_ws=0x1107; cs_p=358; cs_w39=0xFFFD; cs_w38=0; cs_pulse=0; cs_glitch=0; sim_tick=tick_cs; sim_t0=sim_now; sim_run(3000);
@@ -13595,27 +13341,27 @@ int main(int argc,char**argv){
     page=PG_DIAG; scroll[PG_DIAG]=DG_SC_PRESS; sim_run(600); dump(out,"68_diag_pressure_maint_pulse");
     sim_reset(); cs_ws=0x1107; cs_p=358; cs_w39=0xFFFD; cs_w38=0; cs_pulse=0; sim_tick=tick_cs; sim_t0=sim_now; sim_run(3000);
     cs_ws=0x1307; cs_p=1346; for(int q=0;q<8;q++){ cs_w39=q*25; sim_run(1000); } tap(240,268); sim_run(500); dump(out,"69_home_brew_pinfo_toast");
-    /* v6.11: UX review — press feedback on the gear and the close chevron (held down), and DIAGNOSE's RAW COUNTERS section */
+    /* press feedback on the gear and the close chevron (held down), and DIAGNOSE's RAW COUNTERS section */
     sim_reset(); sim_run(1500); ui_touch(TE_DOWN,CX,GEAR_Y,sim_now); sim_run(120); dump(out,"70_home_gear_pressed"); memset(&tch,0,sizeof tch);
     sim_reset(); page=PG_BREW; static_dirty=1; sim_run(400); activate(T_ROW0+1,sim_now); sim_run(400); ui_touch(TE_DOWN,CX,57,sim_now); sim_run(120); dump(out,"71_detail_back_pressed"); memset(&tch,0,sizeof tch);
     sim_reset(); page=PG_DIAG; scroll[PG_DIAG]=DG_RAW-LIST_VY0-12; sim_run(600); dump(out,"72_diag_raw_counters");
-    /* v6.13: manual STOP — water: the button held down, "STOPPING WATER…" after release, "WATER STOPPED" once the MCU has cleared the bits;
+    /* manual STOP — water: the button held down, "STOPPING WATER…" after release, "WATER STOPPED" once the MCU has cleared the bits;
      * two buttons (brew + latched steam); and "STOP NOT CONFIRMED" when the bits stay set for 5 s */
     sim_reset(); sim_run(400); sim_tick=tick_water; sim_t0=sim_now; sim_run(4200); ui_touch(TE_DOWN,240,372,sim_now); sim_run(120); dump(out,"73_home_stop_water_pressed");
     ui_touch(TE_UP,240,372,sim_now); sim_run(170); dump(out,"74_home_stop_water_sending");
     sim_tick=NULL; reg[33]=0x0101; reg[16]=0; reg[51]=3; reg[52]=0; sim_run(400); dump(out,"75_home_stop_water_stopped");
     sim_reset(); sim_run(400); sim_tick=tick_brew_latched; sim_t0=sim_now; sim_run(12000); dump(out,"76_home_stop_dual_brew_steam");
     sim_reset(); sim_run(400); sim_tick=tick_water; sim_t0=sim_now; sim_run(1200); tap(240,372); sim_run(5300); dump(out,"77_home_stop_unconfirmed");
-    /* v6.14: the power button — HOLD 1.5 s: TURNING OFF… (cmd8 + sub0 len2 on the way), OFF (controller silent), TURNING ON… (the button again);
+    /* the power button — HOLD 1.5 s: TURNING OFF… (cmd8 + sub0 len2 on the way), OFF (controller silent), TURNING ON… (the button again);
      * blocked during a brew (toast); DIAGNOSE's POWER BUTTON block */
     sim_reset(); sim_run(400); pw_key(116,1,sim_now); sim_run(1560); dump(out,"78_power_turning_off");
     pw_key(116,0,sim_now); sim_link=0; sim_run(2000); dump(out,"79_power_off");
     pw_key(116,1,sim_now); sim_run(300); dump(out,"80_power_turning_on"); pw_key(116,0,sim_now);
     sim_reset(); sim_run(400); sim_tick=tick_brew; sim_t0=sim_now; sim_run(6000); pw_key(116,1,sim_now); sim_run(1700); dump(out,"81_home_power_blocked_brew"); pw_key(116,0,sim_now);
     sim_reset(); page=PG_DIAG; scroll[PG_DIAG]=DG_PWR-LIST_VY0-12; pw.n_ev=6; pw.n_press=3; pw.n_off=1; pw.n_on=1; pw.key_code=116; pw.key_val=0; pw.t_key=sim_now-4000; sim_run(600); dump(out,"82_diag_power");
-    /* v6.15: 250 g cup at rest, then a brew — the graph starts from the tare (0 -> 36 g fills the weight axis) */
+    /* 250 g cup at rest, then a brew — the graph starts from the tare (0 -> 36 g fills the weight axis) */
     sim_reset(); cb_late=0; cb_flush0=cb_flush1=0; sim_tick=tick_cupbrew; sim_t0=sim_now; sim_run(43800); dump(out,"83_home_brew_after_cup");
-    /* v6.16: time & scheduling — the preview clock is 2026-11-18 16:35 local (Wednesday), zone #48 */
+    /* time & scheduling — the preview clock is 2026-11-18 16:35 local (Wednesday), zone #48 */
 #define PV_SCHED(a_,b_,c_,d_) do{ sch.on=(a_); sch.hm=(b_); sch.rep=(c_); sch.ao=(d_); sch.once_at=0; SET[S_PREHEAT].val=sch.on; SET[S_PHAT].val=sch.hm; SET[S_PHREP].val=sch.rep; SET[S_AUTOOFF].val=sch.ao; }while(0)
     sim_reset(); SET[S_TIMEMODE].val=0; PV_SCHED(1,390,1,0); sim_run(1500); dump(out,"84_home_clock12_preheat");
     sim_reset(); PV_SCHED(1,390,2,3); PV_SEC(SEC_SCHED); sim_run(600); dump(out,"85_system_schedule_open");
@@ -13623,7 +13369,7 @@ int main(int argc,char**argv){
     sim_reset(); PV_SEC(SEC_CLOCK); sim_run(300); detail_open(S_TZ,sim_now); sim_run(400); dump(out,"87_detail_timezone");
     sim_reset(); PV_SCHED(1,390,2,3); arm.n_sent=2; arm.n_ack=2; arm.ad=19; arm.ah=6; arm.am=30; idle_t0=sim_now-754000; page=PG_DIAG; scroll[PG_DIAG]=DG_TIME-LIST_VY0-12; sim_run(600); dump(out,"88_diag_time");
     sim_reset(); PV_SCHED(0,390,1,1); pv_sched=1; idle_t0=sim_now-(15*60000-20000); sim_run(1200); dump(out,"89_home_autooff_warn"); pv_sched=0;
-    /* v6.17: the per-feature pages and the consolidated SYSTEM (docs/ux-audit-v617.md) */
+    /* the per-feature pages and the consolidated SYSTEM (docs/ui-guide.md §3) */
     sim_reset(); page=PG_BREW; sim_run(600); ui_touch(TE_DOWN,CX,START_Y+START_H/2,sim_now); sim_run(400); dump(out,"90_page_brew_hold_start"); memset(&tch,0,sizeof tch);
     sim_reset(); page=PG_WATER; sim_run(600); dump(out,"91_page_water");
     sim_reset(); page=PG_STEAM; sim_run(600); dump(out,"92_page_steam");
@@ -13634,14 +13380,14 @@ int main(int argc,char**argv){
     sim_reset(); PV_SEC(SEC_CLOCK); sim_run(600); dump(out,"97_system_clock_open");
     sim_reset(); reg[35]=0x01; sim_run(1500); tap(240,262); sim_run(700); dump(out,"98_diag_from_home_error");                         /* HOME's "CODE E2 · TAP FOR DETAILS" -> DIAGNOSTICS */
     sim_reset(); page=PG_SYS; sim_run(400); ui_touch(TE_DOWN,CX,PG_TITLE_Y+6,sim_now); sim_run(120); dump(out,"99_page_back_pressed"); memset(&tch,0,sizeof tch);
-    /* v6.18: sound — DISPLAY · SOUND scrolled to its sound rows, the two own editors and the (moved) VOLUME editor */
+    /* sound — DISPLAY · SOUND scrolled to its sound rows, the two own editors and the (moved) VOLUME editor */
     sim_reset(); PV_SEC(SEC_DISPLAY); scroll[PG_SYS]=clampf((float)(3*ROW_P),0,scroll_max(PG_SYS)); sim_run(600); dump(out,"100_system_display_sound");
     sim_reset(); PV_SEC(SEC_DISPLAY); sim_run(300); detail_open(S_SOUND,sim_now); sim_run(900); dump(out,"101_detail_sound");
     sim_reset(); PV_SEC(SEC_DISPLAY); sim_run(300); detail_open(S_SNDRDY,sim_now); sim_run(900); dump(out,"102_detail_ready_tone");
     sim_reset(); PV_SEC(SEC_DISPLAY); sim_run(300); detail_open(S_VOL,sim_now); sim_run(900); dump(out,"103_detail_volume");
     sim_reset(); PV_SEC(SEC_DISPLAY); sim_run(300); detail_open(S_SNDRDY,sim_now); edit_val=1; save_begin(sim_now); sim_run(500); dump(out,"104_sound_saved_toast");
     unlink(snd_path); sim_reset(); snd_uptime_ovr=20; reg[63]=60; sim_run(SND_SETTLE_MS+800); reg[63]=100; sim_run(400); page=PG_DIAG; scroll[PG_DIAG]=DG_SND-LIST_VY0-12; static_dirty=1; force_all=1; sim_run(600); dump(out,"105_diag_sound");
-    /* v6.22: water dosing gate — the manual-only WATER page (old / unknown controller, scale fault), HOME with manual water, DIAGNOSTICS › CONTROLLER */
+    /* water dosing gate — the manual-only WATER page (old / unknown controller, scale fault), HOME with manual water, DIAGNOSTICS › CONTROLLER */
     sim_reset(); pv_mcu_ver("V5.1.2",NULL); page=PG_WATER; sim_run(600); dump(out,"106_page_water_manual_old");
     sim_reset(); pv_mcu_ver("",NULL); page=PG_WATER; sim_run(600); dump(out,"107_page_water_manual_unknown");
     sim_reset(); SET[S_HOTMODE].val=2; page=PG_WATER; sim_run(600); dump(out,"108_page_water_mode_manual");
@@ -13725,7 +13471,7 @@ int main(int argc,char**argv){
     sim_reset(); clr.last=0; clr.since=clr_today()-34; page=PG_SYS; scroll[PG_SYS]=scroll_max(PG_SYS); sim_run(600); dump(out,"170_system_cleaning_due");
     sim_reset(); clr.last=clr.since=clr_today()-12; page=PG_SYS; clean_open(sim_now); sim_run(600); dump(out,"171_clean_prep_last_run");
     memset(&cln,0,sizeof cln); view=V_MAIN; xsel=-1; unlink(clr_path);
-    /* v6.27: SYSTEM › UPDATES › CHANGELOG (133 shows the UPDATES view with its CHANGELOG pill) */
+    /* SYSTEM › UPDATES › CHANGELOG (133 shows the UPDATES view with its CHANGELOG pill) */
 #define PV_UPD12() do{ memset(&upd,0,sizeof upd); ota.pend[0]=0; snprintf(upd.result,sizeof upd.result,"available"); snprintf(upd.version,sizeof upd.version,"6.28"); \
         upd.ok=1; upd.t_check=clk_utc()-120; upd.t_poll=sim_now+100000000; static const char*const NL[UPD_NOTES]={"PRESETS ON HOME","SHOT JOURNAL ON THE MACHINE","MQTT FEED FOR HOME ASSISTANT","NEW PRE-INFUSION CURVE", \
         "FASTER STEAM READY","DANISH TEXTS REVIEWED","SCALE DRIFT FIX","GRIND RULER: GEAR 40","QUIETER READY SOUND","NFC TAGS: FASTER FIRST TAP","CLEANING: WEEKLY OPTION","SMALL FIXES"}; \
@@ -13739,3 +13485,4 @@ int main(int argc,char**argv){
     return 0;
 }
 #endif
+

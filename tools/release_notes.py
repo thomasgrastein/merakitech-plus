@@ -35,7 +35,7 @@ def changelog_sections(version):
     return "\n".join(out)
 
 
-# "On the machine" (OTA phase 3): every release carries an ULTRASHORT summary that the display shows in SYSTEM › UPDATES
+# "On the machine": every release carries an ULTRASHORT summary that the display shows in SYSTEM › UPDATES
 # before INSTALL. It is a subsection of the release's CHANGELOG section (so it is in the GitHub release notes too):
 #
 #     ### On the machine
@@ -61,7 +61,7 @@ def device_lines(body):
             inside = ln.strip() == DEVICE_HEAD
             if inside and found:
                 # e.g. two feature PRs' Unreleased blocks moved into one release section: taking only the first would
-                # silently drop the other's lines from notes.txt (PR #14 re-review N3)
+                # silently drop the other's lines from notes.txt (PR #14)
                 raise NotesError(f"more than one '{DEVICE_HEAD}' subsection: a release has exactly one "
                                  f"(merge them into 1..{DEVICE_MAX_LINES} shared bullets)")
             found = found or inside

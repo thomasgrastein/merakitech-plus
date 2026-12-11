@@ -3,7 +3,7 @@
 
 Finds the bright ring pixels (the Grinder/Hot Water/Brew/Steam circles) and computes
 center+radius per cluster plus the distance from the screen center (240,240) to the nearest
-ring edge. Used to choose a safe gesture radius (GESTUS-FIX.md).
+ring edge. Used to choose a safe gesture radius (see docs/gesture.md).
 """
 import struct
 import sys

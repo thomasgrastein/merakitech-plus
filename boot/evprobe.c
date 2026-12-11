@@ -1,7 +1,8 @@
-/* evprobe.c — READ-ONLY evdev diagnostics for GESTUS-FIX (MerakiTech Gen 1).
+/* evprobe.c — READ-ONLY evdev diagnostics (MerakiTech Gen 1).
  *
  *   evprobe info                     name + ABS bitmap + absinfo for event0..3
  *   evprobe cap <node> <ms> <file>  capture raw input_events for <ms> into <file> (O_RDONLY)
+ *   evprobe mem <hexaddr> [words]    dump 32-bit words of kernel memory via /dev/mem
  *
  * No writes to input, no grab. Build:
  *   zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -static -O2 \

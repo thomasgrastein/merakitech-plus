@@ -17,7 +17,7 @@ sandbox cannot do for real are emulated with shell functions:
     (stat unavailable). <root>/no_uart_fd: new UIs do not open the link. <root>/crash_new_ui: a UI
     started from slot B dies 5 s after it started (the watchdog emulation then restarts a UI). <root>/no_sha256: no sha256sum on the display.
     <root>/df_kb: `df` reports that many free KB.
-  * v6.21 launcher: spawning /new_customer/demo_v9 when it is the launcher starts what the launcher would start —
+  * launcher: spawning /new_customer/demo_v9 when it is the launcher starts what the launcher would start —
     asked from the real host build (MERAKIPLUS_TEST_LAUNCHER_HOST, `--dry`), else pending > current > stock. A UI from a
     release directory writes the healthy marker (/tmp/merakiplus_healthy) after 1 s (not with crash_new_ui / uart_dead /
     no_uart_fd / no_healthy) and, when its binary supports it, exec-reloads (same pid) on /tmp/merakiplus_reload

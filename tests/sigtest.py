@@ -47,7 +47,7 @@ def make_dist(d, tweak=None):
             shutil.copy(ROOT / "build" / n, d / n)
     for n in AUDIO_ASSETS:
         shutil.copy(ROOT / "audio" / n, d / n)
-    (d / "notes.txt").write_text("Signed test release\n")          # OTA phase 3: the display's ultrashort notes
+    (d / "notes.txt").write_text("Signed test release\n")          # the display's ultrashort notes
     shutil.copy(ROOT / sr.NOTICES, d / sr.NOTICES)                  # the third-party notices (release.yml)
     files = [n for n in BIN_ASSETS + AUDIO_ASSETS + ["notes.txt", sr.NOTICES] if (d / n).is_file()]
     if tweak:

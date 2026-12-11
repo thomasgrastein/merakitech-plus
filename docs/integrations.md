@@ -76,9 +76,8 @@ What follows from the table:
 * All of these numbers are ecosystem sizes. The real audience is the overlap with people who run Meraki+
   (the repository had 5 stars and 4 forks on the research date). The order still holds, and it decides what is
   built first.
-* **One shot format reaches both journal targets.** Visualizer parses Beanconqueror's format [S14], and
-  Companion's own Visualizer export is built in that shape (§3.4). The shot record in §5.6 is therefore aligned
-  with Beanconqueror's fields and curve encoding.
+* **One shot format reaches both journal targets.** Visualizer parses Beanconqueror's format [S14], and §5.6 uses its
+  fields and curve encoding (§9).
 * **Companion has the smallest reach today but the highest leverage per line of code**: if Companion can read a
   Meraki+ shot record, Meraki+ users get its journal, replay and both exporters without Meraki+ writing any of
   them.
@@ -381,9 +380,6 @@ No serial number, no network name, no address, no host name (R6).
 | `e1`, `e2`, `e3` | words 34, 35, 36 | Always sent raw too, so a consumer can cope with a firmware the table does not know |
 | `mains_v`, `mains_hz` | words 49, 61 | |
 
-There is no "off" state. When the machine is switched off the display loses power
-([power.md](power.md)); the broker then publishes the last-will `offline` (§5.9).
-
 ### 5.4 `live` — fast values during an activity (2 per second; not retained)
 
 ```json
@@ -492,7 +488,7 @@ written back: a recipe is changed on the machine, or later by a preset or an NFC
 ### 5.9 Availability
 
 `online` when the helper connects, `offline` as the broker's last-will message. Because the display loses power
-when the machine is switched off, `offline` is the normal resting state, and every retained record stays readable
+when the machine is switched off ([power.md](power.md)), `offline` is the normal resting state, and every retained record stays readable
 while the machine is off.
 
 ## 6. MQTT binding
@@ -512,8 +508,8 @@ With `base = merakiplus` and `id = 3fa9c2d1`:
 | `merakiplus/3fa9c2d1/maintenance` | §5.8 | 1 | yes | after each activity |
 | `homeassistant/device/merakiplus_3fa9c2d1/config` | §7 | 1 | yes | connect, if `discovery = 1` |
 
-There are **no topics the machine reads**. Recommended broker setup: a dedicated user that may only *write* to
-`merakiplus/#` and to its one discovery topic, and may read nothing (§10).
+The machine reads no topic. Recommended broker setup: a dedicated user that may only *write* to `merakiplus/#` and to
+its one discovery topic (§10.2).
 
 ## 7. Home Assistant discovery
 
@@ -576,8 +572,7 @@ Rules for the discovery document, checked by a test:
 Two things that then work with no code on the machine:
 
 * **"Tell me when it is ready"** — an automation on *Brew ready* turning on.
-* **Maintenance reminders** — a helper counter that follows *Shots* and a notification at a chosen threshold, with
-  a "done" button that resets the helper inside Home Assistant.
+* **Maintenance reminders** — see §5.8: a Home Assistant automation over the counters.
 
 ## 8. Local shot history and journal
 

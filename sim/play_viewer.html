@@ -357,7 +357,6 @@ function render(){
   pill("p-page", "page: "+(s.page||"–"), "");
   pill("p-link", "link: "+(s.link_up?"up":"DOWN"), s.link_up?"ok":"bad");
   const ph = $("phase"); ph.textContent = s.phase||"–"; ph.style.color = PHCOL[s.phase]||"#fff";
-  // banners
   const b = $("banner");
   if (ui.status === "crashed"){
     banner("The UI client crashed (exit "+ui.exit_code+").<br><code style='font-size:11px'>"+
@@ -371,7 +370,6 @@ function render(){
            "Full visual play requires Fable's v6.4 binary <code>workspace/merakiplus_v6_sim</code> — "+
            "it is auto-detected once it lands.", "ref");
   } else if (!serverGone){ b.style.display="none"; }
-  // state table
   const c6 = s.cmd6||{};
   const rows = [
     ["work_sta", "0x"+(s.work_sta||0).toString(16).padStart(4,"0")],
@@ -391,7 +389,6 @@ function render(){
     ["client t", s.t_ms!=null?(s.t_ms/1000).toFixed(1)+" s":"–"],
   ];
   $("statetab").innerHTML = rows.map(r=>"<tr><td>"+r[0]+"</td><td>"+r[1]+"</td></tr>").join("");
-  // NFC tag + bean
   const nf = SNAP.nfc, un = s.nfc;
   if (nf && !$("nfctag").options.length) nf.tags.forEach(t=>{
     const o=document.createElement("option"); o.value=t.id; o.textContent=t.label; $("nfctag").appendChild(o); });
@@ -402,23 +399,20 @@ function render(){
       (be.range[1] ? " · range "+be.range.join("-")+" · "+(be.off?Math.abs(be.off)+(be.off>0?" finer":" coarser"):"in range") : " · no grind number")+
       " · picture "+be.bg+(be.tag_write?" · roast date waits for the tag":"") : "No bean active"; }
   if (s.regs && s.regs["37"]!=null && document.activeElement!==$("dial")){ $("dial").value=s.regs["37"]; $("dialval").textContent=s.regs["37"]; }
-  // v6.18: audio events (the UI's own log, newest first) — the SIM plays nothing, it reports what the speaker would get
+  // audio events (the UI's own log, newest first) — the SIM plays nothing, it reports what the speaker would get
   const au = s.audio;
   $("audiostat").textContent = au ? ("mode "+au.mode+" · ready tones "+["off","brew","steam","both"][au.ready_mask]+" · vol "+au.vol+
       " · armed "+au.armed.join("/")+" · ready "+au.ready.join("/")+" · words 62/63 = "+((s.regs||{})["62"])+"/"+((s.regs||{})["63"])) : "no audio state (pre-v6.18 client)";
   $("audiolog").innerHTML = au && au.log ? au.log.split(",").reverse().map(x=>{ const p=x.split(":");
       return "<div class='"+(p[1]==="played"?"ok":(p[1]==="suppressed"||p[1]==="muted"?"warn":""))+"'>"+p[0]+" · "+p[1]+"</div>"; }).join("")
       : "<div style='color:var(--dim)'>none yet</div>";
-  // toasts
   $("toasts").innerHTML = (SNAP.toasts||[]).map(t=>
     "<div class='"+(t.kind||"")+"'>"+((t.t_ms||0)/1000).toFixed(1)+" s · "+t.text+"</div>").join("")
     || "<div style='color:var(--dim)'>none yet</div>";
-  // protocol log
   const log = $("log");
   const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
   log.innerHTML = (SNAP.log||[]).map(fmtLog).join("");
   if (stick) log.scrollTop = log.scrollHeight;
-  // pills/buttons
   $("faultmsg").textContent = SNAP.fault||"";
   document.querySelectorAll("[data-speed]").forEach(btn=>
     btn.classList.toggle("on", Number(btn.dataset.speed)===SNAP.speed && !SNAP.paused));
@@ -442,7 +436,6 @@ function render(){
     };
   }
   if (s.lang!=null && document.activeElement!==$("stocklang")) $("stocklang").value=s.lang;
-  // exports
   $("snaps").innerHTML = (SNAP.exports||[]).map(e=>
     "<div>"+e.label+" · <a href='"+e.url+"' target='_blank'>PNG</a> · md5 "+
     (e.config_md5||"").slice(0,8)+" · <span style='font-size:11px'>"+e.dir+"</span></div>").join("");

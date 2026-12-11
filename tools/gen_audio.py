@@ -5,8 +5,8 @@
     python3 tools/gen_audio.py --check    regenerate in memory and compare with the committed files (CI / hygiene)
 
 All three are 16 kHz, mono, 16-bit PCM WAV (~100 KB together). The helper merakiplus_snd upsamples them to the 48 kHz
-the display's audio output runs at (docs/audio.md). Since v6.19 they are struck-instrument timbres instead of plain
-sine beeps, and each sound has its own instrument, register and rhythm so you can tell by ear which boiler is ready:
+the display's audio output runs at (docs/audio.md). They are struck-instrument timbres, not plain sine beeps, and
+each sound has its own instrument, register and rhythm so you can tell by ear which boiler is ready:
 
   start.wav          START JINGLE (power-on): a warm rising arpeggio G4-C5-E5-G5 on a marimba + soft electric-bell
                      layer, the notes ringing into each other, capped by a C6 bell; ~1.4 s

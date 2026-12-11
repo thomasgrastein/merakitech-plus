@@ -1,8 +1,8 @@
 # Audio — how the stock UI makes sound, and Meraki+'s start jingle + per-boiler ready tones (v6.18, fix v6.18.1, v6.19)
 
 The stock UI plays a jingle at power-on and **one** "pre-heat complete" sound once **both** boilers are hot.
-Meraki+ v6.18 does the same job with **its own** short sounds, but with a **different tone per boiler**, so you can
-hear which one is ready: the brew (extract) boiler for espresso, the steam boiler for milk. Since **v6.19** a power-on with
+Meraki+ does the same job with **its own** short sounds, but with a **different tone per boiler**, so you can
+hear which one is ready: the brew (extract) boiler for espresso, the steam boiler for milk. A power-on with
 boilers that are already hot plays **only the jingle** ([§2.6](#26-power-on-with-hot-boilers-v619)), and the sounds are
 struck-instrument timbres (marimba, glockenspiel, a soft bell) instead of sine beeps ([§2.4](#24-our-sounds)).
 
@@ -11,9 +11,7 @@ Everything below the "Reversed" heading comes from the stock UI binary (`demo_v9
 nodes). **No vendor audio, library or code is in this repository.** Meraki+ ships only its own synthesized WAV files
 and a small helper that loads the display's own libraries at run time.
 
-> **Status (v6.18.1):** the speaker path works on a real machine (tone heard, 2026-11-21). The v6.18 helper could not
-> load the display's `libmi_common.so` there (`undefined symbol: sem_post`), so **every sound of v6.18 is silent on a
-> machine**; v6.18.1 fixes the helper — see [§3 Hardware check and the v6.18.1 fix](#3-hardware-check-and-the-v6181-fix).
+The speaker path was verified on a real machine (a tone heard, 2026-11-21); see [§3](#3-hardware-check-and-the-v6181-fix).
 
 ---
 
@@ -84,8 +82,7 @@ HOME draws the same two words as its arcs (0–100, `home_date_update` `0x10DFF0
 
 ### 1.5 Words 62 / 63 are the controller's heat **stage** (correction)
 
-`docs/registermap.md` called words 62/63 "heating power". The MCU's `boiler_heat` task (MEM03 `0x3502`) actually writes
-a **stage 0 / 30 / 60 / 100**:
+The MCU's `boiler_heat` task (MEM03 `0x3502`) writes a **stage 0 / 30 / 60 / 100**, not a heating power:
 
 | | 0 | 30 | 60 | 100 |
 |---|---|---|---|---|
@@ -114,15 +111,14 @@ the stock process those come from **`libmi_common.so`**.
 
 ### 2.1 What you hear
 
-| Event | When | Sound (`audio/`) |
+| Event | When | Sound (`audio/`, see §2.4) |
 |---|---|---|
-| **start jingle** | once per **power-on**: OFF/sleep → on, and the first "on" after a cold boot of the display (SoC uptime < 120 s) | `start.wav` — warm rising marimba + bell arpeggio G4-C5-E5-G5, capped by a C6 bell, ringing into a chord, 1.4 s |
-| **brew boiler ready** | word 62 goes from below 100 to stage 100 **during the session** | `ready_extract.wav` — low wooden marimba double note G4 → D5, 0.8 s |
-| **steam boiler ready** | word 63 goes from below 100 to stage 100 **during the session** | `ready_steam.wav` — bright glockenspiel triple pip E6 G#6 B6, 0.75 s |
+| **start jingle** | once per **power-on**: OFF/sleep → on, and the first "on" after a cold boot of the display (SoC uptime < 120 s) | `start.wav`, 1.4 s |
+| **brew boiler ready** | word 62 goes from below 100 to stage 100 **during the session** | `ready_extract.wav`, 0.8 s |
+| **steam boiler ready** | word 63 goes from below 100 to stage 100 **during the session** | `ready_steam.wav`, 0.75 s |
 | *(test)* | after SAVE of SOUND, READY TONE or VOLUME | the brew boiler tone at the new volume |
 
-With hot boilers at power-on you hear **only the jingle** (v6.19, §2.6). v6.18 played the jingle and then both ready
-tones back-to-back, like stock plays *preheatCompele* right after its logo — users found that redundant.
+With hot boilers at power-on you hear **only the jingle** (§2.6).
 
 ### 2.2 Rules (`src/merakiplus.c`, `snd_tick`)
 
@@ -131,7 +127,7 @@ tones back-to-back, like stock plays *preheatCompele* right after its logo — u
 * **A tone means "this boiler just got hot"**: it needs a cold → hot transition during the session. At **every "on"**
   — a power-on (with the jingle) or a start of Meraki+ on a machine that is already on (switch from the stock UI,
   watchdog restart; no jingle) — a boiler that is **already** at stage 100 counts as announced: its latch starts as
-  *fired* (v6.19, §2.6). A boiler that is still heating plays its tone when it gets there.
+  *fired* (§2.6). A boiler that is still heating plays its tone when it gets there.
 * **Re-armed only after real cooling**: stage ≤ 30, or 15.0 °C below the ready point. A shot (the extract boiler dips a
   few °C) or a steam session (steam boiler dips below its threshold) never re-triggers a tone.
 * **Silent while OFF / sleeping / TURNING ON…** — nothing is queued for later. **OFFLINE** (no UART link) holds
@@ -142,7 +138,7 @@ tones back-to-back, like stock plays *preheatCompele* right after its logo — u
   `/customer/audio/power.mp3` + `preheatCompele.mp3` for both boilers, if present; never shipped; else ours).
   **READY TONE**: OFF / BREW BOILER / STEAM BOILER / BOTH BOILERS (default). Both live in Meraki+'s own file
   `/new_customer/merakiplus/sound` (`sound=off|on|stock`, `ready=off|brew|steam|both`); config.json is not touched.
-* **VOLUME** = config `volume` (shared with the stock UI; moved from STOCK UI to DISPLAY · SOUND), **capped at 70**
+* **VOLUME** = config `volume` (shared with the stock UI; in SYSTEM › DISPLAY · SOUND), **capped at 70**
   like stock; **0 = mute** (events are still detected and logged `muted`).
 * **No UART frame** is ever sent for sound; control logic, guards and frames are unchanged (the self-test checks the
   write queue and TX buffer across all sound events).
@@ -156,7 +152,7 @@ plays one sound at a time (queue of 4) and never sends a signal (the helper ends
 is still running after 10 s, sounds are skipped as *no player*), and logs every event to
 `/tmp/merakiplus_snd.log` (`<ms> <event> <outcome> vol=… mode=… ready=…`; the helper's own errors go there too).
 
-* **WAV (ours):** `dlopen("libpthread.so.0")` (RTLD_GLOBAL, for libmi_common's `sem_*`/`pthread_*` — v6.18.1, §3),
+* **WAV (ours):** `dlopen("libpthread.so.0")` (RTLD_GLOBAL, for libmi_common's `sem_*`/`pthread_*` — §3.3),
   `dlopen("libmi_common.so")` (RTLD_GLOBAL, for `CamOs*`), `libmi_sys.so`, `libmi_ao.so`;
   `MI_SYS_Init()`; then **exactly libhvplayer's sequence and parameters** (1.6): 48 kHz (our 16 kHz files are upsampled
   ×3, linear), 16 bit, mono, FrmNum 6, PtNumPerFrm 2048; `SetPubAttr → Enable → EnableChn → SetVolume(dB) → SetMute →
@@ -164,15 +160,15 @@ is still running after 10 s, sounds are skipped as *no player*), and logs every 
 * **MP3 (STOCK SOUNDS):** `libpthread.so.0` RTLD_GLOBAL first (as above), then `libhvplayer.so`'s `mm_player_*` with
   stock's options and polling (1.2).
 * `merakiplus_snd --check` loads the libraries and resolves all symbols without playing anything; exit 0 and
-  `merakiplus_snd: MI_SYS + MI_AO ok (sem_post global)` when everything is there (v6.18 printed no `(sem_post …)`).
+  `merakiplus_snd: MI_SYS + MI_AO ok (sem_post global)` when everything is there.
 * The outcome `played` in `/tmp/merakiplus_snd.log` means *handed to the helper*: merakiplus does not read the helper's
   exit code. A helper failure shows up as the helper's own `merakiplus_snd: …` line right after it (§3.1).
 * Exit codes: 0 ok, 2 usage, 3 not a 16-bit PCM WAV, 4 library/symbol missing, 5 an MI_AO call failed, 6 mp3 player failed.
 
 ### 2.4 Our sounds
 
-`tools/gen_audio.py` synthesizes all three with the Python standard library — no samples, no vendor audio. Since v6.19
-they are **struck-instrument timbres** (v6.18: a few sine harmonics per note, which sounded like plain beeps):
+`tools/gen_audio.py` synthesizes all three with the Python standard library — no samples, no vendor audio. They are
+**struck-instrument timbres**, not sine beeps:
 
 * **Modal synthesis**, like a struck bar: each note is a sum of exponentially decaying partials at the instrument's own
   frequency ratios — **marimba** 1 : 3.9 : 9.2 (a tuned wooden bar; the overtones die 4–10× faster than the
@@ -204,8 +200,6 @@ They are original work of this project (MIT).
 | `audio/ready_extract.wav` | `4e7e24f18a80ee2f237e2f5ed220afbe` |
 | `audio/ready_steam.wav` | `483d57ef122dc9929b004441fe01bc44` |
 
-v6.18 files (sine beeps, replaced): `90efa9a3…`, `d001a4f4…`, `55d50395…`.
-
 ### 2.5 Where to see it
 
 * **DIAGNOSTICS › SOUND:** `SOUND · VOLUME` (*ON · 31*, *STOCK · 31*, *OFF*, amber *VOLUME 0* / *NO PLAYER*) and
@@ -216,14 +210,12 @@ v6.18 files (sine beeps, replaced): `90efa9a3…`, `d001a4f4…`, `55d50395…`.
   (`sim/play.py`) shows the log and has *Cold boilers / Cool brew boiler / Hot* buttons.
 * **Simulator:** `mcu_sim.py` models words 62/63 as the MCU's stages once a `boilers` event switches the model on
   (`{"type":"boilers","e":…,"s":…,"e_rate":…,"s_rate":…}`); scenarios `audio_boiler_ready`, `audio_muted`,
-  `audio_power_cycle`, `audio_sound_off` (see `sim/CONTRACT.md` ADDENDUM v6.18), and since v6.19
-  `audio_boot_hot_no_ready` and `audio_cold_to_hot_ready` (ADDENDUM v6.19).
+  `audio_power_cycle`, `audio_sound_off`, `audio_boot_hot_no_ready` and `audio_cold_to_hot_ready` (see `sim/CONTRACT.md`).
 
 ### 2.6 Power-on with hot boilers (v6.19)
 
-User report on v6.18: switching on a machine whose boilers are still hot played the jingle and both ready tones
-back-to-back — three sounds for one event. v6.19 initializes the per-boiler ready latch from the boiler's state at the
-power-on instead of arming it:
+A power-on with hot boilers plays only the jingle. The per-boiler ready latch is initialized from the boiler's state
+at the power-on instead of armed:
 
 * **Latch init:** at every transition to "on" (`snd_tick`, `snd.st` → 2) the engine plays the jingle (if it is a
   power-on) and opens a **settle window of 1.5 s** (`SND_SETTLE_MS`). During the window, on every tick,
@@ -232,26 +224,25 @@ power-on instead of arming it:
   window sees ~7 fresh samples. The last sample, not any sample, decides because the UI's copies of words 62/63 can be
   stale right after a power-on or a wake (the controller does not answer while off and writes stage 0 while asleep);
   e.g. a stale 100 from before the power-off followed by the real 60 leaves the boiler armed.
-* **After the window**, the v6.18 rules apply unchanged: a tone on a real cold → hot transition (stage < 100 → 100),
+* **After the window**, the rules of §2.2 apply: a tone on a real cold → hot transition (stage < 100 → 100),
   once; re-armed only after real cooling (stage ≤ 30 or 15.0 °C below the ready point); dropped during an activity.
 * **Sleep → wake** is a power-on too (jingle). While asleep the controller writes stage 0 (heating off), so without the
   window a wake would look like a heat-up; with it, a boiler that is still hot at the wake stays quiet. After a long
   sleep that let a boiler really cool down, its tone plays when it is hot again.
-* This was already the rule for a start of Meraki+ on a running machine (v6.18); v6.19 uses the same window for every
-  "on", the only difference being the jingle.
+* The same window applies to every "on" (a start of Meraki+ on a running machine included); the only difference is the jingle.
 
-| At the power-on / wake | v6.18 | v6.19 |
-|---|---|---|
-| both boilers hot | jingle + brew tone + steam tone | **jingle only** |
-| brew hot, steam still heating | jingle + brew tone, later steam tone | jingle, later **steam tone only** |
-| both cold | jingle, later each tone | unchanged |
-| hot, then a boiler cools (stage ≤ 30) and heats up again | its tone again | unchanged |
-| wake after a short sleep (stages 0 while asleep, still hot) | jingle + both tones | **jingle only** |
+| At the power-on / wake | Result |
+|---|---|
+| both boilers hot | **jingle only** |
+| brew hot, steam still heating | jingle, later **steam tone only** |
+| both cold | jingle, later each tone |
+| hot, then a boiler cools (stage ≤ 30) and heats up again | its tone again |
+| wake after a short sleep (stages 0 while asleep, still hot) | **jingle only** |
 
-Checked by the self-test section *v6.19 boot-already-hot* (8 checks; 4 mutants against it in the dev workspace's preview pipeline) and
-the scenarios `audio_boot_hot_no_ready` (cold boot hot → jingle only; sleep → wake hot → jingle only; real cool-down →
-the tone once) and `audio_cold_to_hot_ready` (boot hot → jingle only; both boilers go cold during the session → each
-tone once); `audio_power_cycle` now expects the jingle only at both power-ons.
+Checked by the self-test section *v6.19 boot-already-hot* (8 checks) and the scenarios `audio_boot_hot_no_ready`
+(cold boot hot → jingle only; sleep → wake hot → jingle only; real cool-down → the tone once) and
+`audio_cold_to_hot_ready` (boot hot → jingle only; both boilers go cold during the session → each tone once);
+`audio_power_cycle` expects the jingle only at both power-ons.
 
 ---
 
@@ -278,12 +269,10 @@ The display's `/lib/libmi_common.so` lists only `libc.so.6` as DT_NEEDED, but us
 `pthread_key_create`, `pthread_{get,set}specific`, `pthread_rwlock_*`, `pthread_spin_*`, `pthread_mutex_trylock`,
 `pthread_condattr_setclock`, `pthread_attr_setstacksize`, `pthread_{set,get}name_np` — which glibc 2.28 defines **only
 in `libpthread.so.0`** (`libc.so.6` forwards just a few mutex/cond/attr calls). The stock `demo_v9` links libpthread,
-so in the stock UI they are in the global scope already. The v6.18 helper was linked `-ldl` only, so
+so in the stock UI they are in the global scope already. The helper was linked `-ldl` only, so
 `dlopen("libmi_common.so", RTLD_NOW)` failed on the first of them.
 
-The v6.18 container test did not catch it because it had no copy of the real `libmi_common.so`: it used a stand-in that
-only exported the `CamOs*` functions, so the real library's own dependencies were never exercised. The v6.18.1 test uses
-byte-exact copies of the display's `/lib` (§3.4).
+The test container now uses byte-exact copies of the display's `/lib` (§3.4).
 
 ### 3.3 Fix (`src/merakiplus_snd.c`, v6.18.1)
 
@@ -295,7 +284,7 @@ byte-exact copies of the display's `/lib` (§3.4).
 * `--check` also prints whether `sem_post` is in the global scope: `MI_SYS + MI_AO ok (sem_post global)`.
 * Unchanged: the MI_AO call sequence and parameters (48 kHz, 16 bit, 6 × 2048, retry on `0xA005200D`), the volume →
   dB curve, `alarm(8)` (the helper still ends itself; merakiplus sends no signal), the exit codes, `--check` exit 0 when
-  everything resolves. merakiplus itself only changed its version string.
+  everything resolves.
 * `tests/hygiene.py` fails if `bin/merakiplus_snd` lacks the `libpthread.so.0` DT_NEEDED or the source stops loading
   libpthread RTLD_GLOBAL before `libmi_common.so`.
 
@@ -303,14 +292,14 @@ byte-exact copies of the display's `/lib` (§3.4).
 
 32-bit ARM container (`arm32v7/debian:bullseye-slim`, `--network none`, non-root), with read-only copies of the
 display's `ld-2.28.so`, `libc`, `libdl`, `libpthread`, `librt`, `libgcc_s`, `libmi_common.so`, `libmi_sys.so`,
-`libmi_ao.so` (md5 checked against the display, kept outside the repository) and the display's own loader:
+`libmi_ao.so` (md5 checked against the display) and the display's own loader:
 `ld-linux-armhf.so.3 --library-path <copies> ./merakiplus_snd --check` — no LD_PRELOAD, no container libraries used.
 
 | helper | DT_NEEDED | `--check` |
 |---|---|---|
-| v6.18 `161edd2c…` | libc, libdl | `undefined symbol: sem_post`, exit **4** (as on the machine) |
-| v6.18 + `LD_PRELOAD=libpthread.so.0` | libc, libdl | ok, exit 0 (as on the machine) |
-| **v6.18.1** `a7659c17…` | libc, **libpthread**, libdl | `MI_SYS + MI_AO ok (sem_post global)`, exit **0** |
+| without the libpthread link (before the fix) | libc, libdl | `undefined symbol: sem_post`, exit **4** (as on the machine) |
+| without the libpthread link, + `LD_PRELOAD=libpthread.so.0` | libc, libdl | ok, exit 0 (as on the machine) |
+| **shipped** | libc, **libpthread**, libdl | `MI_SYS + MI_AO ok (sem_post global)`, exit **0** |
 | test variant: dlopen only (no sem_post reference) | libc, libdl | ok (sem_post global), exit 0 |
 | test variant: link only (no dlopen of libpthread) | libc, libpthread, libdl | ok (sem_post global), exit 0 |
 
@@ -326,9 +315,9 @@ Either half of the fix suffices alone. `--check` resolves `MI_SYS_Init` and the 
    from the speaker, exit 0. If it exits 5, see `/tmp/merakiplus_snd.log` (an MI_AO return code).
 3. Power the machine off and on with the button: the jingle, then the two ready tones as the boilers heat
    (`cat /tmp/merakiplus_snd.log`: no `merakiplus_snd: dlopen` lines; DIAGNOSTICS › SOUND shows the last one).
-   **v6.19:** if the boilers are still hot at the power-on, only the jingle plays (`/tmp/merakiplus_snd.log` has one
-   `start_jingle played` line and no `boiler_ready_*` line); a ready tone needs a real heat-up from cold.
+   If the boilers are still hot at the power-on, only the jingle plays (the log has one `start_jingle played` line
+   and no `boiler_ready_*` line); a ready tone needs a real heat-up from cold.
 4. Change VOLUME in SYSTEM › DISPLAY · SOUND: SAVE plays the test tone at the new level.
-5. **v6.19 listening check:** play the three files at a normal volume (`merakiplus_snd …/audio/<name>.wav 40`) and judge
+5. **Listening check:** play the three files at a normal volume (`merakiplus_snd …/audio/<name>.wav 40`) and judge
    on the real speaker: is the jingle warm (not harsh), are the two ready tones clearly different, is nothing distorted
    or too quiet? The small speaker may lose the lowest notes (G4 = 392 Hz); the marimba's second mode (3.9 ×, ≈ 1.5–2.3 kHz) still carries them.

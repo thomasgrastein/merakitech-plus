@@ -1,10 +1,8 @@
 # PROTOCOL — MerakiTech Gen 1: UART protocol display ↔ powerMcu + chip ID
 
-> **Note (public edition):** This document consists of development notes from reverse engineering a MerakiTech Gen 1 owned by the author. The manufacturer's firmware, binaries and scripts referred to (e.g. `demo_v9`, `MEM03_V514_260923.bin`, `demo.sh`, `test.sh`) are **not** included in the repository. Addresses and short excerpts are included solely for interoperability. IP addresses and other personal data have been removed. See [README → Disclaimer](../README.md#️-disclaimer--read-this-before-you-do-anything). References to `UARTLIVE.md`, `HOTWATER.md`, `SESSION.md` and `WRITETEST.md` are to the author's capture notes; their results are summarized inline.
+The manufacturer's firmware, binaries and scripts (e.g. `demo_v9`, `MEM03_V514_260923.bin`) are not in the repository; addresses and short excerpts are given for interoperability only. See [README → Disclaimer](../README.md#️-disclaimer--read-this-before-you-do-anything).
 
-**Date:** 2026-11-16 · **Method:** purely STATIC reverse engineering (binaries + datasheets/web). No contact with the device.
-**Artifacts:** `artifacts/demo_v9` (display app, ARMv7 ELF, not stripped, MD5 `d44c2414…`) and `artifacts/MEM03_V514_260923.bin` (powerMcu fw 5.1.4, raw Cortex-M, MD5 `e96155da…`).
-**Tools:** Apple LLVM `objdump` (ARM/Thumb), `capstone` (Thumb-2 recursive disassembly), `pyelftools`. All addresses below have been verified in the binaries.
+**Method:** static reverse engineering only (binaries, datasheets, public web sources). The device was not contacted. All addresses below were checked in the binaries.
 
 ---
 
@@ -14,7 +12,7 @@
 * **Protocol:** binary register sync with header `AA 55`, a command byte, sub/register offset, length in 16-bit words and **CRC-16/MODBUS**. The MCU replies with command `| 0x80`.
 * **MCU OTA:** separate header `CC DD`, length in bytes, sequential 256-byte data packets, flash staging + reboot.
 * **Chip:** **Nuvoton NuMicro M451** (ARM **Cortex-M4F @ 72 MHz**, 32 KB SRAM, 128/256 KB flash). **Not** M031/M032 (those are M0/M0+ without FPU/Thumb-2), **not** GD32/HC32. The chain of evidence in §8 is unambiguous (SystemInit is byte for byte the M451 BSP's, including the PDID check `== 0x945`).
-* **Both sides initiate:** the display polls with read queries (cmd 3) every ~100 ms; the MCU broadcasts status (cmd 0x83) every ~100–200 ms and asks for the display's version (cmd 0x89) every ~20 ms until it gets a reply. *(Live note 2026-11-16: in two captures — idle [UARTLIVE.md] and a Hot Water activity [HOTWATER.md] — **no unsolicited 0x83 broadcasts** were observed; all status came via the display's poll. The broadcast code exists in the binary, but the trigger condition has not been identified. The version handshake only happens at boot.)*
+* **Both sides initiate:** the display polls with read queries (cmd 3) every ~100 ms; the MCU broadcasts status (cmd 0x83) every ~100–200 ms and asks for the display's version (cmd 0x89) every ~20 ms until it gets a reply. *(Live: in two captures — idle, and a hot-water activity — **no unsolicited 0x83 broadcasts** were observed; all status came via the display's poll. The broadcast code exists in the binary, but the trigger condition has not been identified. The version handshake only happens at boot.)*
 
 ---
 
@@ -35,7 +33,7 @@
 
 **Baud verification on both sides:** the display calls `cfsetispeed/cfsetospeed(B57600=0x1001)`; the MCU computes the divisor in `UART_Open`/`0x86C2` from the UART clock (PLL) and `CLK_CLKDIV0`. Both end up at 57600. There is **no** 921600/115200 on the link itself (the string "921600" in demo_v9 belongs to another UART context).
 
-> The MCU's second UART, **UART3** (`0x40073000`, IRQ49), runs a *separate binary* `AA BB CMD LEN payload + CRC16` protocol (payload words **big-endian**, parser @ `0x43CC`, called by the product task `0x4F16`) — a scale/control module with grind/brew/steam/hot-water start/stop + calibration + identity. It is **not** the display link. *(Correction 2026-11-16: originally given as `@C`/`@R`/`@W` ASCII @ `0x2BC` — those were Thumb instruction bytes mistaken for ASCII. Full mapping in [registermap.md](registermap.md) §4.)*
+> The MCU's second UART, **UART3** (`0x40073000`, IRQ49), runs a *separate binary* `AA BB CMD LEN payload + CRC16` protocol (payload words **big-endian**, parser @ `0x43CC`, called by the product task `0x4F16`) — a scale/control module with grind/brew/steam/hot-water start/stop + calibration + identity. It is **not** the display link (the `@C`/`@R`/`@W` ASCII reading at `0x2BC` is Thumb instruction bytes, not commands). Full mapping in [registermap.md](registermap.md) §4.
 
 ---
 
@@ -186,7 +184,7 @@ The protocol is a **mirrored register file**: the display and the MCU each keep 
 
 * **MCU:** register file = the "APP Param" struct in RAM at **`0x20000F96`**, **129 words** (index 0..128). Initialized @ `0x9966`.
 * **Display:** mirror at `machine_struct + 0xFE8` (word offset `sub` → `machine + 0xFE8 + 2·sub`). `usart_send` reads from here; `uartRxProcess` writes here (`memcpy` src = RX payload `0x1E0525`).
-* **Validation:** the MCU rejects cmd 3 if `sub+len ≥ 0x81` (129). For cmd 6: `sub+len < 0x21` (33) → normal write + ACK; i.e. **the display can write words 0..31**. `sub+len ∈ {113,114,115}` → an extended write band for **head temperature/product setpoints** (words 112..114; special ACK). Everything else is rejected. **Words 32..111 are MCU-owned status** (the display reads them but does not write them). *(Correction 2026-11-16: words 112..114 are NOT OTA control — OTA runs exclusively via `CC DD`. See [registermap.md](registermap.md) §3.)*
+* **Validation:** the MCU rejects cmd 3 if `sub+len ≥ 0x81` (129). For cmd 6: `sub+len < 0x21` (33) → normal write + ACK; i.e. **the display can write words 0..31**. `sub+len ∈ {113,114,115}` → an extended write band for **head temperature/product setpoints** (words 112..114; special ACK). Everything else is rejected. **Words 32..111 are MCU-owned status** (the display reads them but does not write them). Words 112..114 are not OTA control; OTA runs exclusively via `CC DD`. See [registermap.md](registermap.md) §3.
 
 ### 5.1 Known register words (word index = SUB)
 
@@ -195,7 +193,7 @@ Supported by display call sites + MCU defaults + `config.json`. Values are typic
 | Word | Field | Default (MCU) | config.json | Source |
 |---|---|---|---|---|
 | 0 | **power** (1=on, 0=off) | 1 | — | `PowerOn/PowerOff` (cmd6 sub0) |
-| 1 | **sleep/drain** (1=sleep/drain, 0=awake) | — | sleepMode | `MachSleep/MachAwaken` (cmd6 sub1). *(Live correction 2026-11-17 [SESSION.md]: the values were swapped in the first edition — active captures (v2/v3) have word1=0, the sleep capture has word1=1 + the drain task. **merakiplus v3/v4's keep-awake wrongly writes 1 and sends the MCU to sleep; v5 must write 0.**)* |
+| 1 | **sleep/drain** (1=sleep/drain, 0=awake) | — | sleepMode | `MachSleep/MachAwaken` (cmd6 sub1). Active captures have word1 = 0; the sleep capture has word1 = 1 plus the drain task. **A keep-awake write must send 0** (writing 1 sends the MCU to sleep). |
 | 2 | **grind mode** | 1 | grindMode | `grinderScaleUpdate` (cmd6 sub2 len2) |
 | 4 | **grind auto_weight** (0.1 g) | 180 | autoGrindWeight=185 | MCU default `[8]=180`; "grind: mode,auto_weight" |
 | 5 | grind over_time | 60 | — | MCU default `[0xA]=60` |
@@ -211,11 +209,11 @@ Supported by display call sites + MCU defaults + `config.json`. Values are typic
 | 113 | **brew/product switch** | — | — | the NFC recipe copies hi→lo; cmd6 sub113 |
 | 114 | **head_set_temp** (brew head setpoint, 0.1 °C) | 50 | — | debug `0x993E`; init `0x9990`; the `head_heat` PID reads it 7× |
 
-**Other write call sites (display):** sub 3 (len1/4), sub 4 (len1/3/21/22 = brew recipe/NFC profile), sub 5 (len18), sub 6, sub 8, sub 9 (len1/11 = hot water), sub 16/19 (hot water start/stop), sub 18 (len14 = steam), sub 20 (page_select: the back-flush arm word, §5.3), sub 21 (grindability), sub 23/25 (goto brew/steam), sub 24 (len8), sub 26–31. These are control/recipe fields; the exact per-word semantics require deeper UI analysis, but they all lie within the write band 0..31. *(Live verification [HOTWATER.md]: Hot Water start = **one cmd 6 write `sub 9, len 11`** (words 9..19) with word9=1 (start trigger), word16=1, word17=400 (40.0 g target), word19=0. ACK after ~22–25 ms. **No stop write** — the MCU stops autonomously at the target weight; the "sub 16/19 start/stop" guess is not seen in practice.)* *(Steam correction 2026-11-17 [SESSION.md]: **steam start = cmd6 sub24 len8 with word24=1**, manual stop = word24=0; the MCU auto-stops at word48 ≥ word25 and clears work_sta **bits 5+14 (0x4020)** — not bits 1+3 as guessed. "sub 18 len14 = steam" was wrong: sub18 len14 is a mirror sync.)*
+**Other write call sites (display):** sub 3 (len1/4), sub 4 (len1/3/21/22 = brew recipe/NFC profile), sub 5 (len18), sub 6, sub 8, sub 9 (len1/11 = hot water), sub 16/19 (hot water start/stop), sub 18 (len14, mirror sync), sub 20 (page_select: the back-flush arm word, §5.3), sub 21 (grindability), sub 23/25 (goto brew/steam), sub 24 (len8), sub 26–31. These are control/recipe fields; the exact per-word semantics require deeper UI analysis, but they all lie within the write band 0..31. *(Verified live, hot-water activity: Hot Water start = **one cmd 6 write `sub 9, len 11`** (words 9..19) with word9=1 (start trigger), word16=1, word17=400 (40.0 g target), word19=0. ACK after ~22–25 ms. **No stop write** — the MCU stops autonomously at the target weight; no "sub 16/19 start/stop" write is seen in practice.)* Steam: **steam start = cmd6 sub24 len8 with word24=1**, manual stop = word24=0; the MCU auto-stops at word48 ≥ word25 and clears work_sta **bits 5+14 (0x4020)**, not bits 1+3. Sub 18 len 14 is a mirror sync, not steam.
 
 ### 5.2 Status broadcast (MCU → display)
 
-The MCU sends an unsolicited **cmd 0x83, SUB=32, LEN=80** (words 32..111) — a status block with temperatures, weights, errors and state flags. *(Live note: not observed in the v1/v2 captures — see TL;DR. The contents are, however, fully verified via poll replies.)* Contents (from MCU strings):
+The MCU sends an unsolicited **cmd 0x83, SUB=32, LEN=80** (words 32..111) — a status block with temperatures, weights, errors and state flags. Not observed as an unsolicited broadcast in live captures (see §0); the contents are verified via poll replies. Contents (from MCU strings):
 * `adc:milk=%d,s_boilert=%d,e_boilert=%d,e_head=%d` → milk, steam boiler, extraction boiler and extraction head temperatures.
 * `E1/E2/E3` (words 34/35/36), `work_sta`, `e_w_flag`, `s_w_flag`, `T_Coun`, `In:bean,e,s,power,c1,c2`.
 * The display reads the error words and shows the error UI (`uartRxProcess` → `GetE1tate(1)/(32)`).
@@ -224,8 +222,8 @@ The display also polls the whole register file itself with cmd 3 queries: `(sub0
 
 ### 5.3 Back-flush (the cleaning cycle): word 20 and the extraction lever
 
-*Added with issue #25. Evidence: static analysis of both binaries (stock display build 1.1.1-69, controller V5.1.4, Gen 1). **Not yet
-measured on a machine** — no capture so far contains word 20 ≠ 0 or word 45 ≠ 0.*
+Evidence: static analysis of both binaries (stock display build 1.1.1-69, controller V5.1.4, Gen 1). **Not yet
+measured on a machine** — no capture so far contains word 20 ≠ 0 or word 45 ≠ 0.
 
 The cleaning cycle is **not started by the display**. The display only *arms* it; the physical extraction lever starts it, and the
 controller runs and ends it by itself.
@@ -286,7 +284,7 @@ view (frame-policy intent `I_CLEAN`), word 20 = 0 for CANCEL, STOP, the 15 s tim
 | MCU version request | **20 ms** (every 2nd loop) until a reply | cmd 0x89 | `0x2916` (bit0) → `0x9A94` |
 | MCU other sensor tasks | 40/50/100/200/300/500/1000 ms | ADC, scale, heating | modulo counter @ `0x2934…0x29C8` |
 
-**Conclusion:** *both* sides initiate. The display is the master for **writes** (cmd 6, with ACK/retransmit) and polls with cmd 3; the MCU is the master for **status push** (cmd 0x83) and the version handshake (cmd 0x89). There is no single "request/response" master — it is an asynchronous register sync link. *(Parity spec 2026-11-17: **boot push** — `fuart_thread` sends **sub1 len30 + sub112 len3 at startup**, so config values are synced to the MCU at every app restart; this corrects WRITETEST's "nothing is sent at boot".)*
+**Conclusion:** *both* sides initiate. The display is the master for **writes** (cmd 6, with ACK/retransmit) and polls with cmd 3; the MCU is the master for **status push** (cmd 0x83) and the version handshake (cmd 0x89). There is no single "request/response" master — it is an asynchronous register sync link. **Boot push:** `fuart_thread` sends **sub1 len30 + sub112 len3 at startup**, so config values are synced to the MCU at every app restart.
 
 **MCU RT-Thread tick:** SysTick reload = **71999** @ `0x750`, `SystemCoreClock=72 MHz` → **1 ms tick** (`RT_TICK_PER_SECOND=1000`). `rt_thread_delay(10)` = 10 ms.
 
@@ -548,4 +546,4 @@ sends the cmd 0x86 ACK. Otherwise it falls through to the extended write band (w
 | Chip = M451 | SystemInit byte match + PDID 0x945 + peripheral map + FPU + HIRC | **High** |
 | Exact flash/package | flash probe (128/256 K), SP in SRAM1 | **Medium** — requires a physical reading |
 
-*— research sub-agent, 2026-11-16. Static analysis; the device was not touched.*
+*Static analysis; the device was not touched.*

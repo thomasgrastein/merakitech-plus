@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """mcu_sim.py — complete SIMULATED powerMcu (MerakiTech Gen 1) for E2E tests.
 
-Speaks the UART protocol (PROTOCOL.md) over a pty that merakiplus's /dev/ttyS1
+Speaks the UART protocol (docs/protocol.md) over a pty that merakiplus's /dev/ttyS1
 is redirected to in the SIM build. No contact with a physical device — local development only.
 
 Model:
-  * 129-word register file initialized from the sandbox config.json (PARITY §1.3,
+  * 129-word register file initialized from the sandbox config.json (docs/dev/PARITY.md §1.3,
     incl. byte packing word112/113/114) + MCU defaults + sensor baseline.
   * cmd3 read query → 0x83 reply with exactly the sub/len requested (≤32 B
     chunked reads are handled by the client's parser; the sim replies in whole frames).
@@ -14,14 +14,14 @@ Model:
     (0x86) with a configurable latency/loss/retransmit profile.
   * cmd8 → 0x88 echo; cmd9 reply to the 0x89 version request (every 20 ms until a reply).
   * Boot push (sub1 len30 + sub112 len3) is expected/logged on connect.
-  * Phase machine with synthetic sensor curves calibrated against BREW.md/HOTWATER.md/
-    SESSION.md (grind/brew/hotwater/steam/sleep/drain/idle pulses/heating).
+  * Phase machine with synthetic sensor curves calibrated against captured brew, hot-water,
+    steam and session traces (grind/brew/hotwater/steam/sleep/drain/idle pulses/heating).
   * Fault injection: E1/E2/E3, CRC garbage, missing ACKs, offline, wand,
     out-of-spec config, cup removal, reboot.
-  * Manual STOP (v6.13, SIM_HANDOFF/UI_v6 §18): cmd6 sub16/sub19=0 (water,
+  * Manual STOP (docs/ui-guide.md §18): cmd6 sub16/sub19=0 (water,
     also in auto mode), sub22=0 (brew), sub6=0 (grind) run the MCU's own
     auto-stop path (post/drip/decay) and are ACKed; auto-stop is unchanged.
-  * Controller firmware string (v6.22, docs/water-dosing-compat.md): words 80..87
+  * Controller firmware string (docs/water-dosing-compat.md): words 80..87
     = "V5.1.4" + copy 88..95 (SENSOR_BASELINE, the 2026-11-16 capture). Event
     "mcu_version" {"version": str, "copy": str|omitted = same} overrides both
     (survives a reboot); "copy": null leaves 88..95 as they are. A write of word16=1
@@ -30,7 +30,7 @@ Model:
     Hot water: active = word19 | word16 (hotwater-ctl 0x1B8C) — MANUAL = word19 alone
     (sub19 len1, no word 9) starts, has no weight stop and no timeout; a scale fault
     (word35 & 0x1400 only) stops AUTO (word16 = 0, weight branch 0x1C64) but not MANUAL.
-  * DEEP SLEEP/WAKE (v6.14, SIM_HANDOFF/UI_v6 §19): word0=0 (cmd6 sub0 len2 [0,0])
+  * DEEP SLEEP/WAKE (docs/ui-guide.md §19): word0=0 (cmd6 sub0 len2 [0,0])
     → ACK, then ≤0.5 s until deep sleep (sleep task 0x2F52): work_sta=0, outputs
     0, activities are stopped safely, regs are kept, and the UART is SILENT (the status
     task is deleted → no replies to cmd3/cmd6, no 0x89). Keep-awake monitoring
@@ -44,7 +44,7 @@ Model:
     (run the phase machine against captured writes and compare replies frame by frame
     with documented tolerances).
 
-Python stdlib only. Usage: see README.md / --help.
+Python stdlib only. Usage: see sim/README.md / --help.
 """
 import argparse
 import bisect
@@ -67,21 +67,20 @@ import tty
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import proto
 from proto import (REGN, WS_IDLE, WS_SLEEP, WS_GRIND, WS_BREW_PRE, WS_BREW_EXT,
-                   WS_WATER, WS_STEAM, WS_PULSE_MASK, crc16_modbus, build_frame,
+                   WS_WATER, WS_PULSE_MASK, crc16_modbus, build_frame,
                    build_version_request, hexs, s16, reg_name, config_to_words,
-                   load_baseline_config, load_spec, word_bounds, pack112, pack113,
+                   load_baseline_config, load_spec, word_bounds,
                    unpack112, unpack113, MCU_DEFAULTS, SENSOR_BASELINE,
                    serial_words, ACK_PROFILES, FrameParser)
 
-TICK = 0.010            # 10 ms status task (PROTOCOL §6)
+TICK = 0.010            # 10 ms status task (docs/protocol.md §6)
 VER_INTERVAL = 0.020    # 0x89 every 20 ms until a cmd9 reply
 POLL_LATENCY = 0.005    # ~5 ms reply time on polls (observed ~10 ms incl. UART)
 KEEPALIVE_MAX = 30.0    # word1=0 expected every ≤30 s (merakiplus keep-awake)
 BOOT_PUSH_WINDOW = 6.0  # boot push expected within 6 s of the first RX
-DVALE_DELAY = 0.5       # v6.14: the status task checks word0 every 500 ms (0x29D4)
-POWER_KEY_HOLD_MIN = 0.8  # v6.14: PC.8 low for 8×100 ms followed by a release → wake/reset
+DVALE_DELAY = 0.5       # the status task checks word0 every 500 ms (0x29D4)
+POWER_KEY_HOLD_MIN = 0.8  # PC.8 low for 8×100 ms followed by a release → wake/reset
 
 # Limits for boolean/trigger words (not in parity_spec's parameter table)
 BOOL_WORDS = {0: (0, 1), 1: (0, 1), 3: (0, 1), 6: (0, 1), 7: (0, 1),
@@ -114,10 +113,10 @@ class McuSim:
                  require_wand=True, range_policy="log", trigger_policy="reject",
                  assert_path=None, pty=True, ctrl_path=None, pty_file=None,
                  quiet=False):
-        # Since v6.6 require_wand is a LEGACY no-op (kept for ctrl/API compat):
-        # STEAMLIVE §5-6 proved that display steam (word24=1) runs WITHOUT the wand
-        # switch (the latch path), and wand flush is driven by the switch edge. The flag
-        # no longer gates any path; ping/ctrl still report it.
+        # require_wand is a legacy no-op (kept for ctrl/API compat). Display steam
+        # (word24=1) runs WITHOUT the wand switch (the latch path), and wand flush is
+        # driven by the switch edge. The flag no longer gates any path; ping/ctrl still
+        # report it.
         self.quiet = quiet
         self.rng = random.Random(seed)
         self.spec = spec or load_spec()
@@ -133,7 +132,7 @@ class McuSim:
                       "garbage_tx_bytes": 0, "version_reqs": 0, "boot_pushes": 0,
                       "reboots": 0, "dvale_entries": 0, "power_wakes": 0,
                       "dvale_rx_dropped": 0}
-        # ---- v6.14: deep sleep/wake (UI_v6 §19, SIM_HANDOFF) ----
+        # ---- deep sleep/wake (docs/ui-guide.md §19) ----
         self.power_state = "on"       # on|off (the MCU is binary; the UI has turning_*)
         self.dvale_at = None          # scheduled deep-sleep entry (word0=0 written)
         self.power_key_down = False   # simulated PC.8 button (ctrl power_key)
@@ -151,7 +150,7 @@ class McuSim:
             self.regs[w] = v
         for w, v in serial_words().items():
             self.regs[w] = v
-        self.mcu_version = None       # v6.22: (version, copy) override of words 80..95, None = baseline V5.1.4
+        self.mcu_version = None       # (version, copy) override of words 80..95; None = baseline V5.1.4
         for w, v in config_to_words(self.cfg).items():
             self.regs[w] = v
         # ---- phase machine ----
@@ -160,30 +159,30 @@ class McuSim:
         self.act = None               # active phase data (primary: grind/brew/water)
         self.pending = None           # delayed start (trigger → actuator)
         self.post = None              # after stop (drip/decay/pulse)
-        # v6.6 (STEAMLIVE §5-7): INDEPENDENT steam channel w/ latch gating.
+        # Steam channel, INDEPENDENT of primary activities, with latch gating.
         #   latch=1 (display): word24=1 → auto-stop at word48≥word25, the MCU itself
-        #     clears bits 5+14 and resets word24 (~0.18 s after the bits, measured live).
+        #     clears bits 5+14 and resets word24 (~0.18 s after the bits).
         #   latch=0 (wand/flush): PE.2 switch → bits 5+14 WITHOUT word24, NO
         #     milk auto-stop (even >650); stops on wand release. Can run
         #     CONCURRENTLY with a primary activity (work_sta = union, e.g. 0x5327).
         self.steam_ch = None          # {"latch","t0","milk0","target","src"}
         self.pending_steam = None     # delayed display start (write → bits)
         self.steam_clear_at = None    # MCU's delayed word24 reset
-        # v6.6: the steam after-phase (milk overshoot/cooling, boiler recovery,
-        # cur decay) is INDEPENDENT of primary activities — live, the milk keeps
-        # cooling through grind/brew. {"t0","auto"|"flush","milk_stop","milk_peak"}
+        # The steam after-phase (milk overshoot/cooling, boiler recovery, cur decay)
+        # is INDEPENDENT of primary activities: the milk keeps cooling through
+        # grind/brew. {"t0","auto"|"flush","milk_stop","milk_peak"}
         self.steam_post = None
-        # v6.18 (additive): the boiler heat model for words 62/63. None = the pre-v6.18 behaviour
-        # (62 = 63 = 100 whenever awake). Switched on by the "boilers" event:
+        # Boiler heat model for words 62/63. None = 62 = 63 = 100 whenever awake.
+        # Switched on by the "boilers" event:
         # {"e_rate": units/s, "s_rate": units/s} (0.1 °C per second while heating toward 997 / 1300).
         self.heat = None
         self.wand_state = bool(self.regs[44] & 1)   # PE.2 switch (debounced)
-        # issue #25 (additive): the back-flush cleaning program (MCU 0x1AE0). None = not running;
+        # Back-flush cleaning program (MCU 0x1AE0, issue #25). None = not running;
         # {"t0", "pump", "rest"} once the extraction lever (word 45) has started it while word 20 != 0.
         self.clean = None
         self.steam_consumed = False   # steam has lowered the s water level → refill
         # float accumulators for slow temperatures/levels (int regs
-        # would truncate otherwise); 68/70 accumulate since v6.6 (live refill)
+        # would truncate otherwise); 68/70 accumulate during live refill
         self.ft = {w: float(self.regs[w]) for w in (40, 42, 47, 48, 68, 70)}
         self.ft_last = {w: self.regs[w] for w in self.ft}
         # ADC baselines from the seed (replay) or SENSOR_BASELINE (live)
@@ -191,9 +190,9 @@ class McuSim:
         self.wraw_base = {53: self.regs[53], 55: self.regs[55]}
         self.next_pulse = self.rng.uniform(2.0, 6.0)
         self.pulse = None
-        # v6.6: small maintenance heating cycles (cur1 ~400-1000, word51 ~400-900)
-        # — observed in ALL captures (v3/v2/session/steam-live: 28-47 % of
-        # idle frames have cur1 200-1500). Without ws bits (live: 0x0101 during them).
+        # Small maintenance heating cycles (cur1 ~400-1000, word51 ~400-900), observed
+        # in all captures: 28-47 % of idle frames have cur1 200-1500. Without ws bits
+        # (live: 0x0101 during them).
         self.next_small = self.rng.uniform(1.0, 3.0)
         self.small_pulse = None
         self.faults = {}              # word -> (value, until|None)
@@ -314,7 +313,7 @@ class McuSim:
 
     # ------------------------------------------------------------ writes
     def _check_write(self, sub, words):
-        """Return (ok, reasons[]) — band + trigger + range per the task/PARITY."""
+        """Return (ok, reasons[]) — band + trigger + range per the parity spec."""
         reasons = []
         n = len(words)
         end = sub + n
@@ -375,7 +374,7 @@ class McuSim:
                 self.stats["writes_rejected"] += 1
                 self.alog.log(self.t, "write_rejected", verdict="range", reasons=reasons, **entry)
                 return False
-        # memcpy (REGISTERMAP §3: no MCU range checks; the sim logs them)
+        # memcpy (docs/registermap.md §3: no MCU range checks; the sim logs them)
         self.regs[sub:sub + n] = [w & 0xFFFF for w in words]
         self.stats["writes_ok"] += 1
         prev_write_t = self.last_write_t
@@ -394,7 +393,7 @@ class McuSim:
                     self.alog.log(self.t, "sleep_write", word=1, value=w)
             if word == 0:
                 self.alog.log(self.t, "power_write", word=0, value=w)
-                # v6.14: word0=0 → the status task starts sleep within ≤0.5 s
+                # word0=0 → the status task starts sleep within ≤0.5 s
                 # (0x29D4 checks every 500 ms). It is ACKed normally first.
                 if w == 0 and self.power_state == "on" and self.dvale_at is None:
                     self.dvale_at = self.t + DVALE_DELAY
@@ -405,9 +404,9 @@ class McuSim:
             if word in (26, 27) and w != 0:
                 self.alog.log(self.t, "calib_trigger", word=word, value=w)
             if word == 16 and w != 0 and not self.mcu_version_dosing():
-                # v6.22: AUTO hot water to a controller that is not > 5.1.2 — never sent by the stock UI
+                # AUTO hot water to a controller that is not > 5.1.2; never sent by the stock UI
                 self.alog.log(self.t, "legacy_word16", word=16, value=w)
-        # boot push detection (PARITY §1.4)
+        # boot push detection (docs/dev/PARITY.md §1.4)
         if sub == 1 and n == 30:
             self.boot_push_setup = True
             self.stats["boot_pushes"] += 1
@@ -436,12 +435,12 @@ class McuSim:
                 heavy = True
         delay_ms = p["latency_ms"]
         if heavy and p.get("first_delay_ms") and self.t - prev_write_t > 2.0:
-            delay_ms = p["first_delay_ms"]   # v3: first ACK ~250-280 ms at grind/brew start
+            delay_ms = p["first_delay_ms"]   # first ACK ~250-280 ms at grind/brew start
         delay_ms += self.rng.uniform(-p.get("jitter_ms", 0), p.get("jitter_ms", 0))
         ack = build_frame(0x86, sub, words)
         self.send_tx(ack, max(0.001, delay_ms / 1000.0))
         self.stats["acks_sent"] += 1
-        # v6.13: the ACK echo is logged so scenarios can assert the stop write's ACK
+        # The ACK echo is logged so scenarios can assert the stop write's ACK
         # byte for byte (sub+words = exact echo, cf. 0x99C6).
         self.alog.log(self.t, "ack", sub=sub, len=len(words), words=list(words))
 
@@ -456,7 +455,7 @@ class McuSim:
 
     def handle_frame(self, cmd, sub, payload):
         if self.power_state == "off":
-            # v6.14: deep sleep — the status task (RX parser + replies) is deleted:
+            # Deep sleep: the status task (RX parser + replies) is deleted:
             # everything on the UART is ignored (polls, writes, cmd8). Silent MCU.
             self.stats["dvale_rx_dropped"] += 1
             return
@@ -470,7 +469,7 @@ class McuSim:
         elif cmd == 0x06:
             self.handle_write(sub, payload)
         elif cmd == 0x08:
-            # v6.14: cmd8 = time/alarm (10 bytes: year u16, month 1-12, day,
+            # cmd8 = time/alarm (10 bytes: year u16, month 1-12, day,
             # hour, minute, second, alarm day/hour/minute). The MCU (0x9C88)
             # stores them and replies with a 0x88 echo. The sleep task wakes on the alarm
             # (day+hour+minute ≠ 0 and RTC = the alarm) — model: the RTC runs with
@@ -500,29 +499,29 @@ class McuSim:
         self.post = None              # a new activity takes over the after-phase
         if kind == "grind":
             target = r[4]
-            # v6.6 (STEAMLIVE §8): live stop ~187 at target 185 (target+2);
-            # cur2 peak 1500 / mean 868 (live; v3: 1355/656 — within fast-tol)
+            # Live stop ~187 at target 185 (target+2); cur2 peak 1500 / mean 868
+            # (v3: 1355/656, within fast-tol)
             self.act = {"kind": kind, "t0": self.t, "target": target,
                         "stop_w": target + 2, "rate": 19.4}
-            r[3] = 0                      # trigger consumed (BREW §5.1)
+            r[3] = 0                      # trigger consumed
             r[38] = 0                     # tare
             r[33] = WS_GRIND
             self.mode = "grind"
         elif kind == "brew":
             target = r[23]
             pre = unpack113(r[113])[0] if unpack112(r[112])[0] else 0
-            # v6.6 (STEAMLIVE §3/§7): the weight ramp starts ~pre+2.75 s after start,
-            # rate ~18.6 units/s, predictive stop ~target-8 (live 352/360, after-drip
-            # +5..15). The bit9 pulse placement is stochastic (v3: el 1.14 s;
-            # steam-live: el 4.97 s) — the sim uses the v3 placement; verify filters
-            # short pre-pulses out of the ws sequence (like idle pulses, see _verify_report).
+            # The weight ramp starts ~pre+2.75 s after start, rate ~18.6 units/s,
+            # predictive stop ~target-8 (live 352/360, after-drip +5..15). The bit9
+            # pulse placement is stochastic (v3: el 1.14 s; steam-live: el 4.97 s); the
+            # sim uses the v3 placement, and verify filters short pre-pulses out of the
+            # ws sequence (like idle pulses, see _verify_report).
             self.act = {"kind": kind, "t0": self.t, "target": target,
                         "pre": float(pre), "stop_w": max(1, target - 8),
                         "rate": 18.6, "drip_t": pre + 2.75,
                         "bit9_pulse_done": pre < 2, "flush_overlap": False}
             r[9] = 0
             r[39] = 0xFFFd                # tare ~ -3 (the puck absorbs)
-            r[33] = WS_BREW_PRE | (0x4020 if self.steam_ch else 0)   # v6.20: steam keeps its bits
+            r[33] = WS_BREW_PRE | (0x4020 if self.steam_ch else 0)   # steam keeps its bits
             self.mode = "brew"
         elif kind == "water":
             target = r[17]
@@ -539,7 +538,7 @@ class McuSim:
         self.log(f"START {kind} (work_sta={r[33]:#06x})")
 
     def _start_steam(self, latch, src="display"):
-        """v6.6: the steam channel (latch=1 display / latch=0 wand flush)."""
+        """The steam channel (latch=1 display / latch=0 wand flush)."""
         r = self.regs
         if self.steam_ch:
             # display start on top of a running flush: the latch takes over (milk continues)
@@ -558,11 +557,11 @@ class McuSim:
         self.log(f"START steam ({src}, latch={latch}, work_sta={r[33]:#06x})")
 
     def _stop_steam(self, reason):
-        """v6.6: stop the steam channel. Auto-stop (latch=1, milk≥target) → the MCU
-        itself clears word24 ~0.18 s after the bits (live t+96.676→96.838) + thermal
-        overshoot +39 units (~11 s to peak, STEAMLIVE §5.2). Manual/error stop
-        keeps v6.5's small deterministic peak. Flush (latch=0): short
-        boiler lag, the milk is left to idle/verify sync."""
+        """Stop the steam channel. Auto-stop (latch=1, milk≥target): the MCU itself
+        clears word24 ~0.18 s after the bits (live t+96.676→96.838), then thermal
+        overshoot +39 units (~11 s to peak). Manual/error stop keeps a small
+        deterministic peak. Flush (latch=0): short boiler lag; the milk is left to
+        idle/verify sync."""
         r = self.regs
         sc = self.steam_ch or {}
         auto = bool(sc.get("latch")) and "milk" in reason
@@ -596,7 +595,7 @@ class McuSim:
         kind = act.get("kind", self.mode)
         if kind == "grind":
             r[33] = self.ws_idle()
-            # v6.13: a MANUAL stop (word6=0) halts the grinder immediately —
+            # A MANUAL stop (word6=0) halts the grinder immediately —
             # the weight stops rising (w_end=w0). Auto-stop already reaches
             # stop_w=target+2, so the after-phase there is flat; a manual stop must NOT
             # keep ramping toward the target. Cur2 decay + word6 clear are shared.
@@ -606,10 +605,10 @@ class McuSim:
                          "tare_clear_at": self.t + 0.4}
         elif kind == "brew":
             r[33] = self.ws_idle()
-            # v6.6: word22 is cleared ~0.16 s after stop (live 24.577→24.739 /
+            # word22 is cleared ~0.16 s after stop (live 24.577→24.739 /
             # 245.851→246.007); after-drip +12 (live +5..+15). The post-stop
             # bit2 pulse is suppressed if a flush overlapped the brew (live
-            # brew#2: the pulse (+179 ms, 90 ms) was not sampled by sub33 —
+            # brew#2: the pulse (+179 ms, 90 ms) was not sampled by sub33;
             # the ws sequence in verify must match the CAPTURED sequence).
             self.post = {"kind": "brew", "t0": self.t, "w0": r[39],
                          "w_end": r[39] + 12, "pulse_until": self.t + 0.21,
@@ -631,9 +630,9 @@ class McuSim:
         self.mode = ("off" if r[0] == 0 else "sleep" if r[1] == 1 else
                      ("steam" if self.steam_ch else "idle"))
 
-    # ------------------------------------------------------------ v6.14: deep sleep/wake
+    # ------------------------------------------------------------ deep sleep/wake
     def _enter_dvale(self):
-        """v6.14 (MEM03 sleep task 0x2F52, UI_v6 §19): word0=0 → work_sta=0,
+        """Deep sleep (sleep task 0x2F52, docs/ui-guide.md §19): word0=0 → work_sta=0,
         outputs 0, boiler_heat/head_heat/status/run are deleted. Activities
         are stopped SAFELY (no after-phase — the tasks are gone), the register
         file is kept, and the UART is silent (no replies, no 0x89)."""
@@ -662,9 +661,9 @@ class McuSim:
         self.log("DEEP SLEEP (word0=0): silent UART, work_sta=0, regs kept")
 
     def _power_wake(self, cause):
-        """v6.14: wake from deep sleep (button hold ≥0.8 s or alarm) → CPU reset
-        (0x326) to the FACTORY start values — not the config. The host's
-        boot push/re-push (the 0x89 round) restores the config."""
+        """Wake from deep sleep (button hold ≥0.8 s or alarm) → CPU reset (0x326) to
+        the FACTORY start values, not the config. The host's boot push/re-push (the
+        0x89 round) restores the config."""
         if self.power_state != "off":
             return
         self.stats["power_wakes"] += 1
@@ -674,7 +673,7 @@ class McuSim:
     def _power_key_release(self):
         """PC.8 released: held ≥0.8 s (8×100 ms) in deep sleep → wake/reset.
         While the MCU is on, the button does nothing in the MCU (the display owns
-        the power-off semantics — UI_v6 §19.1)."""
+        the power-off semantics, docs/ui-guide.md §19.1)."""
         if not self.power_key_down:
             return
         held = self.t - self.power_key_t0
@@ -726,23 +725,23 @@ class McuSim:
             self.regs[w] = v
         for w, v in serial_words().items():
             self.regs[w] = v
-        self._apply_mcu_version()     # v6.22: the injected firmware string survives a reset
+        self._apply_mcu_version()     # the injected firmware string survives a reset
         defaults = None
         if factory:
-            # v6.14 power wake: CPU reset to the start values (REGISTERMAP §2,
-            # init 0x9966) — the config is NOT preloaded; the host's
-            # boot push/re-push is expected (boot_push_missing otherwise).
+            # Power wake: CPU reset to the start values (docs/registermap.md §2,
+            # init 0x9966). The config is NOT preloaded; the host's boot push/re-push
+            # is expected (boot_push_missing otherwise).
             self.regs[33] = self.ws_idle()  # word0=1, word1=0 → awake idle
             defaults = {str(w): self.regs[w] for w in (0, 4, 11, 14, 17, 23, 25, 114)}
         else:
-            # compat: ctrl reboot / word30 preloads the config (as before)
+            # ctrl reboot / word30 preloads the config
             for w, v in config_to_words(self.cfg).items():
                 self.regs[w] = v
             self.regs[33] = WS_SLEEP
         self.alog.log(self.t, "reboot", factory=factory, cause=cause,
                       defaults=defaults)
-        # v6.16: the cmd8 alarm lives in MCU RAM (0x20000E18) — a CPU reset clears it; the RTC
-        # peripheral keeps counting. The host re-arms it (merakiplus: pre-arm after the wake).
+        # The cmd8 alarm lives in MCU RAM (0x20000E18): a CPU reset clears it, while the
+        # RTC peripheral keeps counting. The host re-arms it (merakiplus: pre-arm after the wake).
         if self.alarm is not None:
             self.alog.log(self.t, "alarm_cleared", alarm=list(self.alarm), cause="reset")
         self.alarm = None
@@ -756,7 +755,7 @@ class McuSim:
         self.steam_ch = self.pending_steam = self.steam_clear_at = None
         self.steam_post = None
         self.wand_state = bool(self.regs[44] & 1)
-        self.clean = None             # issue #25: RAM is gone — word 20 = 0, and word 45 stays 0 until the lever is moved again (boot latch)
+        self.clean = None             # back-flush (issue #25): RAM is gone; word 20 = 0, and word 45 stays 0 until the lever is moved again (boot latch)
         self.steam_consumed = False
         self.version_received = False
         self.next_ver = self.t + 0.05
@@ -766,7 +765,7 @@ class McuSim:
         self.first_rx_t = None
         self.last_awake_write = self.t
         self.keepalive_logged_at = -1e9
-        # v6.14: a reboot takes the MCU out of deep sleep (word0 starts as 1)
+        # A reboot takes the MCU out of deep sleep (word0 starts as 1)
         self.power_state = "on"
         self.dvale_at = None
         self.power_key_down = False
@@ -780,7 +779,7 @@ class McuSim:
         r = self.regs
         awake = r[0] == 1 and r[1] == 0
         if r[20] != 0 and awake:
-            # issue #25: while word 20 != 0 (back-flush armed / running) brew-ctl (0x1EF2) and
+            # Back-flush (issue #25): while word 20 != 0 (armed / running) brew-ctl (0x1EF2) and
             # steam-ctl (0x2138) return before they look at their start words, and hot water
             # (0x1BC6) cancels words 16/19. Start words written now stay in the register file —
             # a latched word 22 would start a brew the moment word 20 clears (which is why
@@ -797,10 +796,9 @@ class McuSim:
                 if awake and (self.mode == "idle" or
                               (self.mode == "steam" and kind == "brew")):
                     self._start_activity(kind)
-        # v6.6: display steam (word24=1) is an INDEPENDENT latch path — does NOT require
-        # the wand switch (STEAMLIVE §5: live wand bit0=0 throughout display steam;
-        # the require_wand gating was a verify hole, now removed). Can start on top of
-        # a running primary activity (bits 5+14 are disjoint from brew/grind).
+        # Display steam (word24=1) is an INDEPENDENT latch path and does NOT require
+        # the wand switch (live wand bit0=0 throughout display steam). Can start on top
+        # of a running primary activity (bits 5+14 are disjoint from brew/grind).
         if self.pending_steam:
             if self.t >= self.pending_steam["at"]:
                 self.pending_steam = None
@@ -818,7 +816,7 @@ class McuSim:
                 and self.steam_clear_at is None):
             # word24=1 during a running flush (latch=0) → the display latch takes over
             self.pending_steam = {"at": self.t + 0.30}
-        # primary triggers (idle; v6.20: a BREW also during steam — brew-ctl 0x1E9C does not
+        # primary triggers (idle; a BREW also during steam: brew-ctl 0x1E9C does not
         # read the steam bits/words, docs/concurrent-brew-steam.md §3.2. Grind/water during
         # steam stay unmodelled: their triggers are not consumed while steam runs.)
         if self.mode not in ("idle", "steam") or self.pending:
@@ -832,15 +830,15 @@ class McuSim:
         if r[3] != 0:
             self.pending = {"kind": "grind", "at": self.t + 0.39}
         elif r[9] == 0 and r[19] == 1 and r[16] == 0 and not (r[34] or r[35] or r[36]):
-            # v6.22: MANUAL hot water — word19 alone (sub19 len1, the stock legacy page);
+            # MANUAL hot water: word19 alone (sub19 len1, the stock legacy page);
             # hotwater-ctl 0x1B8C recomputes active=(word19|word16) every cycle, no word 9.
             self.pending = {"kind": "water", "at": self.t + 0.18}
         elif r[9] != 0:
             if r[16] == 1 or r[19] == 1:
                 self.pending = {"kind": "water", "at": self.t + 0.18}
             elif r[22] == 1:
-                # v6.6: live write→brew bits ~0.17 s (STEAMLIVE §3: 218.956→
-                # 219.123); v3's 0.39 s was too late for steam-live's ws timing.
+                # Live write→brew bits ~0.17 s (218.956→219.123); v3's 0.39 s was too
+                # late for steam-live's ws timing.
                 self.pending = {"kind": "brew", "at": self.t + 0.17}
             else:
                 r[9] = 0                  # plain tare without a product flag
@@ -912,8 +910,7 @@ class McuSim:
 
     @staticmethod
     def _milk_rate(temp):
-        """v6.6 milk ramp (the STEAMLIVE §5 curve): mid rate 14.0 units/s
-        (1.403 °C/s, kept from v6.5); cold start ~9.8 units/s (<150) and
+        """Milk ramp: mid rate 14.0 units/s (1.403 °C/s); cold start ~9.8 units/s (<150) and
         end phase ~12.6 units/s (≥600) — linear fit of the live curve
         (116→155: 9.6; 223→500: 14.15; 571→646: 12.5)."""
         if temp < 150:
@@ -932,20 +929,20 @@ class McuSim:
         self._sync_ft()
         el = self.t - a["t0"]
         kind = a["kind"]
-        # v6.22: a scale fault alone (word35 & 0x1400) is not in hotwater-ctl's cancel masks
-        # (word35 & 0x8001); only the AUTO weight branch (0x1C64) checks it and clears word16.
-        # MANUAL water keeps running (the display has to stop it).
+        # A scale fault alone (word35 & 0x1400) is not in hotwater-ctl's cancel masks
+        # (word35 & 0x8001); only the AUTO weight branch (0x1C64) checks it and clears
+        # word16. MANUAL water keeps running (the display has to stop it).
         scale_only = (not r[34] and not r[36] and r[35] and not (r[35] & ~0x1400))
         if kind == "water" and scale_only:
             if not a.get("manual"):
                 r[16] = 0
                 self._stop_activity("scale fault word35&0x1400 (auto weight branch)")
                 return
-        # error → safety stop (MCU stop path, SESSION §5.2)
+        # error → safety stop (MCU stop path)
         elif r[34] or r[35] or r[36]:
             self._stop_activity("fault E1/E2/E3")
             return
-        # v6.13 (SIM_HANDOFF/UI_v6 §18): MANUAL stop. The control tasks
+        # MANUAL stop (docs/ui-guide.md §18). The control tasks
         # recompute the run flags every 10 ms round, and the MCU's own
         # auto-stop writes exactly the same words to 0 — a manual write
         # therefore hits the same stop path (post/drip/decay):
@@ -966,7 +963,7 @@ class McuSim:
             w = min(a["stop_w"], int(el * a["rate"]))
             r[38] = w & 0xFFFF
             r[53] = self.wraw_base[53] + w // 40
-            # v6.6: cur2 live peak 1500 / mean 868 (STEAMLIVE §8; v3: 1355/656)
+            # cur2 live peak 1500 / mean 868 (v3: 1355/656)
             r[58] = 1500 if el < 0.25 else 868 + self.rng.randint(-60, 60)
             r[33] = WS_GRIND
             if w >= a["stop_w"] or el > max(5, r[5]):
@@ -976,8 +973,8 @@ class McuSim:
             if el < pre + 0.55:
                 r[33] = WS_BREW_PRE
                 if not a["bit9_pulse_done"] and 1.14 <= el <= 1.36:
-                    r[33] |= 0x0200       # short bit9 pulse (BREW §5.2; stochastic
-                                          # placement — verify filters, see §9)
+                    r[33] |= 0x0200       # short bit9 pulse (stochastic placement;
+                                          # verify filters it, see _verify_report)
                 if el > 1.36:
                     a["bit9_pulse_done"] = True
                 r[51] = 358 + self.rng.randint(-9, 9)
@@ -1017,11 +1014,11 @@ class McuSim:
             w = int(el * a["rate"])
             r[39] = w & 0xFFFF
             r[55] = self.wraw_base[55] + w // 50
-            # v6.13: a manual stop (word16/19=0) is handled at the top of the tick —
-            # also in auto mode — and stops at the CURRENT weight (r[39]=w),
-            # not at the target. The auto-stop snaps to target+overshoot as before.
-            # v6.22: MANUAL (word19) has no weight stop and no timeout (controller 0x1C64 only
-            # checks the weight when word16 ≠ 0) — it runs until word19 = 0.
+            # A manual stop (word16/19=0) is handled at the top of the tick, also in
+            # auto mode, and stops at the CURRENT weight (r[39]=w), not at the target.
+            # The auto-stop snaps to target+overshoot. MANUAL (word19) has no weight
+            # stop and no timeout (controller 0x1C64 only checks the weight when
+            # word16 ≠ 0); it runs until word19 = 0.
             if a.get("manual"):
                 pass
             elif w >= a["target"]:
@@ -1031,14 +1028,14 @@ class McuSim:
                 self._stop_activity("safety")
 
     def _tick_steam(self, dt):
-        """v6.6: the steam channel — runs independently of (and concurrently with) a primary
-        activity. Two paths (STEAMLIVE §5-6):
+        """The steam channel runs independently of (and concurrently with) a primary
+        activity. Two paths:
           latch=1 display: milk ramp + AUTO-stop at word48≥word25; cur1 ~7340,
             word51 ~16650 (deadhead), word52=0, s-boiler drop ~6.5→0.4 units/s.
           latch=0 wand flush: NO milk auto-stop (even >650); stops on
             wand release; s-boiler drop ~11.6 units/s (free venting);
             cur1/word51 ≈ brew level (live flush-during-brew ~1024/~1387).
-        word46 = wand switch 0/1 (the STEAMLIVE §6.3 correction of REGISTERMAP)."""
+        word46 = wand switch 0/1."""
         r = self.regs
         sc = self.steam_ch
         if not sc:
@@ -1058,8 +1055,8 @@ class McuSim:
         self.ft[48] += self._milk_rate(self.ft[48]) * dt
         r[48] = int(self.ft[48]) & 0xFFFF
         # s-boiler (word47) + s water level (word68)
-        # v6.20: latched steam DURING A BREW follows the MCU heater task 0x3502 (docs/concurrent-
-        # brew-steam.md §3.4, hardware §11): the steam heater (work_sta bit 13) gets NO slots while
+        # Latched steam DURING A BREW follows the MCU heater task 0x3502 (docs/concurrent-
+        # brew-steam.md §3.4): the steam heater (work_sta bit 13) gets NO slots while
         # the brew runs (and none during phase-controlled pre-infusion) until the steam boiler has
         # fallen below target - 10.0 °C (target by gear word 14: 1=120, 2=125, 3=130, else 135 °C);
         # from then on (latch r5) it runs 100 % until the target, each slot still stopped above
@@ -1097,14 +1094,14 @@ class McuSim:
             r[68] = max(0, int(self.ft[68]) + self.rng.randint(-12, 12))
         else:
             self.ft[47] = max(1240.0, self.ft[47] - 11.6 * dt)
-            # live flush draw: ~200 units over ~1.5 s (free venting, STEAMLIVE §7)
+            # live flush draw: ~200 units over ~1.5 s (free venting)
             self.ft[68] = max(1050.0, self.ft[68] - 130.0 * dt)
             r[68] = max(0, int(self.ft[68]) + self.rng.randint(-5, 5))
         r[47] = max(0, int(self.ft[47]) + self.rng.randint(-3, 3))
         self.steam_consumed = True
         # current/pressure/flow
         if sc["latch"] and brew:
-            # v6.20: the brew owns pressure/flow (word 51/52); cur1 = pump (+ steam heater)
+            # The brew owns pressure/flow (word 51/52); cur1 = pump (+ steam heater)
             if heat:
                 r[50] = 7950 + self.rng.randint(-150, 150)
         elif sc["latch"]:
@@ -1125,7 +1122,7 @@ class McuSim:
         if not (self.act and self.act["kind"] == "grind"):
             r[58] = 5 + self.rng.randint(0, 1)   # grinder off during steam
         r[46] = 1 if (r[44] & 1) else 0
-        # v6.6: update ft_last IMMEDIATELY for words written from ft in this tick —
+        # Update ft_last IMMEDIATELY for words written from ft in this tick;
         # otherwise later _sync_ft calls see our own noise/truncation as an
         # "external change" (random walk in boiler/level + lost ramp rate).
         for w in (47, 48, 68):
@@ -1133,10 +1130,10 @@ class McuSim:
         # work_sta = union (primary bits | steam bits | maintenance pulses)
         r[33] |= 0x4020
         if heat:
-            r[33] |= 0x2000           # v6.20: steam-boiler heater slot (bit 13)
+            r[33] |= 0x2000           # steam-boiler heater slot (bit 13)
         if self.pulse and self.t < self.pulse["until"]:
             r[33] |= self.pulse["bits"]
-        # stop conditions per path (latch gating, STEAMLIVE §6.1)
+        # stop conditions per path (latch gating)
         if sc["latch"]:
             if r[24] == 0:
                 self._stop_steam("manual stop word24=0")
@@ -1164,12 +1161,12 @@ class McuSim:
             r[38] = int(p["w0"] + (p["w_end"] - p["w0"]) * min(1.0, el / 1.0)) & 0xFFFF
             r[58] = max(5, int(727 * math.exp(-2.5 * el)))
             if self.t >= p.get("tare_clear_at", 1e9):
-                r[6] = 0                  # word6 is consumed late (BREW §5.1)
+                r[6] = 0                  # word6 is consumed late
             if el > 2.5:
                 self.post = None
         elif kind == "brew":
             if p.get("pulse", True) and el < 0.21:
-                r[33] = self.ws_idle() | 0x0004   # post-stop bit2 pulse (BREW §5.2)
+                r[33] = self.ws_idle() | 0x0004   # post-stop bit2 pulse
             else:
                 r[33] = self.ws_idle()
             if self.steam_ch:
@@ -1194,8 +1191,8 @@ class McuSim:
                 self.post = None
 
     def _tick_steam_post(self, dt):
-        """v6.6: the steam after-phase — INDEPENDENT of primary activities (live:
-        the milk keeps cooling through grind/brew, STEAMLIVE §5.2/§3). Owns word48
+        """The steam after-phase is INDEPENDENT of primary activities (live: the milk
+        keeps cooling through grind/brew). Owns word48
         (milk) and word47 (boiler recovery); current/pressure/flow only when no primary
         activity/after-phase is running (otherwise they own them)."""
         sp = self.steam_post
@@ -1224,7 +1221,7 @@ class McuSim:
         if not (self.act and self.act["kind"] == "grind"):
             r[58] = 5 + self.rng.randint(0, 1)
         if sp.get("auto"):
-            # v6.6 AUTO-stop overshoot (STEAMLIVE §5.2, measured live +3.9 °C):
+            # AUTO-stop overshoot (measured live +3.9 °C):
             # the milk keeps rising for ~11 s after stop (thermal inertia in
             # probe/jug): exponential approach toward peak = stop+39
             # (tau 3.2 s → ~97 % at 11 s), holds the peak ~40 s (live
@@ -1263,9 +1260,8 @@ class McuSim:
             if el > 50 and self.ft[48] <= 240:
                 self.steam_post = None
         else:
-            # v6.5 manual/error stop: DETERMINISTIC small peak (+1..8),
-            # held ≥0.15 s (≥ one poll interval) before 0.5 units/s cooling
-            # (the steam_auto flake fix, unchanged for backward compatibility).
+            # Manual/error stop: DETERMINISTIC small peak (+1..8), held ≥0.15 s
+            # (≥ one poll interval) before 0.5 units/s cooling.
             r[48] = int(sp["milk_peak"] - max(0.0, el - 0.15) * 0.5) & 0xFFFF
             if not self.act and not self.post:
                 r[50] = 5 + self.rng.randint(0, 1)
@@ -1281,10 +1277,10 @@ class McuSim:
         r = self.regs
         self._sync_ft()
         awake = r[0] == 1 and r[1] == 0
-        # v6.6: the steam channel is independent of primary activity
+        # The steam channel is independent of primary activity
         steam_act = self.steam_ch is not None
-        # v6.5 scenarios: during after-steam (post) _tick_post owns word48 —
-        # the idle noise (±1) must not overwrite the peak (second part of the v6.4 flake).
+        # During after-steam, _tick_post owns word48: the idle noise (±1) must not
+        # overwrite the peak.
         steam_post = self.steam_post is not None
         flush_post = bool(self.steam_post and self.steam_post.get("flush"))
         # boiler maintenance (awake) / cooling (sleep/drain/off)
@@ -1301,7 +1297,7 @@ class McuSim:
                 r[62] = 100
                 r[63] = 100
         else:
-            # SESSION §5.1: s-boiler 102.5→94.3 °C / 729 s = 0.1125 units/s;
+            # Drain: s-boiler 102.5→94.3 °C / 729 s = 0.1125 units/s;
             # e-boiler 85.2→80.1 °C / 729 s = 0.07 units/s (heating off, drain)
             self.ft[47] = max(200.0, self.ft[47] - 0.1125 * dt)
             self.ft[40] = max(200.0, self.ft[40] - 0.07 * dt)
@@ -1312,7 +1308,7 @@ class McuSim:
         r[40] = max(0, min(65535, r[40]))
         r[41] = r[40]                     # mirror always identical (proven live)
         r[47] = max(0, min(65535, r[47]))
-        # e-head (word42): v6.6 (STEAMLIVE §9): a cold head (<600) heats up toward
+        # e-head (word42): a cold head (<600) heats up toward
         # equilibrium ~585 with tau ~155 s (live 467→583 over 729 s); a warm head
         # is PID-held around the setpoint (v3 behavior, unchanged).
         head_target = r[114] * 10 if awake else 230
@@ -1326,7 +1322,7 @@ class McuSim:
         if not steam_act and not (steam_post and not flush_post):
             self.ft[48] = self._approach(self.ft[48], 230, 0.05 * dt)
             r[48] = max(0, int(self.ft[48]) + self.rng.randint(-1, 1))
-        # water levels (v6.6, STEAMLIVE §9): word68 (s-boiler) flash-boils during
+        # water levels: word68 (s-boiler) flash-boils during
         # steam (owned by _tick_steam) and is then refilled toward ~1345 (fast to
         # ~1270, slowly after that); a low level (<1200) rises ~0.35 units/s.
         # word70 (e-boiler) is refilled toward ~910 with tau ~280 s from a low level.
@@ -1373,11 +1369,11 @@ class McuSim:
         r[69] = self.adc_base[69] + self.rng.randint(-1, 1)
         r[71] = self.adc_base[71] + self.rng.randint(-2, 2)
         r[72] = self.adc_base[72] + self.rng.randint(-2, 2)
-        # raw load cells loosely follow the calibrated weights (BREW §8; live /45)
+        # raw load cells loosely follow the calibrated weights (live /45)
         r[53] = self.wraw_base[53] + max(0, s16(r[38])) // 40 + self.rng.randint(-1, 1)
         r[55] = self.wraw_base[55] + max(0, s16(r[39])) // 45 + self.rng.randint(-1, 1)
         # work_sta in idle/sleep/off + stochastic maintenance pulses.
-        # v6.6 (STEAMLIVE §9.3 item 12): the pulses (bits 10/11/13) also run
+        # The pulses (bits 10/11/13) also run
         # DURING steam (live 0x6121/0x4521) — only the ws bits are overlaid here;
         # the steam channel/after-phase still owns current/pressure.
         if self.act or self.post:
@@ -1405,8 +1401,8 @@ class McuSim:
                                   "bits": bits, "cur": self.rng.randint(800, 4900),
                                   "p": self.rng.randint(3000, 16670)}
                     self.next_pulse = self.t + self.rng.uniform(3.0, 9.0)
-            # v6.6: small maintenance heating cycles (cur1 400-1000, word51
-            # 400-900 in ~60 % of the cycles) — WITHOUT ws bits (live 0x0101).
+            # Small maintenance heating cycles (cur1 400-1000, word51 400-900 in
+            # ~60 % of the cycles), WITHOUT ws bits (live 0x0101).
             if not steam_act and not sp_cur:
                 if self.small_pulse and self.t < self.small_pulse["until"]:
                     if not (self.pulse and self.t < self.pulse["until"]):
@@ -1425,7 +1421,7 @@ class McuSim:
 
     @staticmethod
     def heat_stage(r):
-        """v6.18: words 62/63 as the MCU's boiler_heat (MEM03 0x3502) writes them — a heat STAGE, not a power:
+        """Words 62/63 as the MCU's boiler_heat (0x3502) writes them: a heat STAGE, not a power:
         extract (62): e boiler (word 40) < 40.0 °C -> 0, < 60.0 -> 30, < brew set temp (word 11) -> 60, else 100;
                       100 while work_sta bit 12.
         steam (63):   s boiler (word 47) < 50.0 °C -> 0, < 80.0 -> 30, < steam target - 10.0 °C -> 60, else 100;
@@ -1458,12 +1454,11 @@ class McuSim:
                     self.alog.log(self.t, "fault_clear", word=w)
                 else:
                     self.regs[w] = val
-            elif self.regs[w] and w not in self.faults:
-                pass                      # natural errors (not injected) are kept
+            # natural errors (not injected) are kept
 
     def _tick_keepalive(self):
         if self.power_state == "off":
-            return                        # v6.14: keep-awake pauses in deep sleep
+            return                        # keep-awake pauses in deep sleep
         if not self.expect_keepawake or self.first_rx_t is None:
             return
         gap = self.t - self.last_awake_write
@@ -1477,7 +1472,7 @@ class McuSim:
 
     def _tick_boot_push_check(self):
         if self.power_state == "off":
-            return                        # v6.14: no RX expected in deep sleep
+            return                        # no RX expected in deep sleep
         if self.first_rx_t is None or self.replay or self.boot_checked:
             return
         if self.t - self.first_rx_t > BOOT_PUSH_WINDOW:
@@ -1544,8 +1539,8 @@ class McuSim:
         self.log(f"REPLAY {mode}: {len(frames)} frames, {self.replay['duration']:.1f} s")
 
     def _seed_precapture_brew(self):
-        """v6.6 (STEAMLIVE §9.3): if the capture starts IN THE MIDDLE of a brew (start write
-        before the window — a replay artifact), the brew activity is seeded from the
+        """If the capture starts IN THE MIDDLE of a brew (start write before the window,
+        a replay artifact), the brew activity is seeded from the
         observed dynamics: the pre→ext time gives t0; the weight ramp's
         start/end gives rate/drip_t/stop_w. The bit9 pulse lies before the window
         (invisible in the capture) and is suppressed. Verify mode only."""
@@ -1639,14 +1634,14 @@ class McuSim:
                 self.alog.log(self.t, "replay_end", rp_t=self.rp_t)
 
     # ---- verify: frame-by-frame comparison against captured ground truth ----
-    # Tolerance classes (documented in README.md):
+    # Tolerance classes (documented in sim/README.md):
     #   exact  : setup/flag/static — must match exactly
     #   event  : trigger/work_sta — time-shifted match ±0.75 s allowed
-    #   sensor : temperatures/ADC — |Δ| ≤ 15; v6.6: physical events are synced
+    #   sensor : temperatures/ADC — |Δ| ≤ 15; physical events are synced
     #            (word48 milk refill/probe: rec<sim-30 or dev>60; word68
     #            water consumption: dev>60) — like weight physync
     #   weight : weights — |Δ| ≤ 30 or time-shifted; physical jumps are synced
-    #            (v6.6: >150 for calibrated, >40 for raw cells + base adjustment)
+    #            (>150 for calibrated, >40 for raw cells + base adjustment)
     #   fast   : current/flow/pressure — |Δ| ≤ max(400, 35 %) or time-shifted ±15 %;
     #            stochastic idle maintenance cycles are tolerated on both sides
     #            (min<200 vs max>200 — small 400-1000 and large >1000, all captures)
@@ -1699,8 +1694,8 @@ class McuSim:
                 v["events"].append({"t": fr["t"], "kind": "write", "sub": fr["sub"],
                                     "words": fr["words"]})
             elif fr["dir"] == "rx" and fr["cmd"] == 0x83:
-                # v6.6: the wand switch is a PHYSICAL input (no UART write,
-                # STEAMLIVE §6) — in verify it is reconstructed from the capture's
+                # The wand switch is a PHYSICAL input (no UART write) — in verify it
+                # is reconstructed from the capture's
                 # word44 bit0, so the flush model is tested autonomously against ground truth.
                 if fr["sub"] <= 44 < fr["sub"] + len(fr["words"]):
                     rec_wand = bool(fr["words"][44 - fr["sub"]] & 1)
@@ -1752,7 +1747,7 @@ class McuSim:
                 st["tol"] += 1
                 v["ok"] += 1
                 return
-            # v6.6 physical sensor events are synced from ground truth (like weights):
+            # Physical sensor events are synced from ground truth (like weights):
             # word48: cold milk poured in / probe moved (rec < sim-20) or
             # steam jet directly on the probe during flush (dev > 60). word68:
             # water consumption/refill events (dev > 40).
@@ -1773,7 +1768,7 @@ class McuSim:
                 st["tol"] += 1
                 v["ok"] += 1
                 return
-            # v6.6: cup removed / tare glitch = jump >100 (raw cells >40);
+            # Cup removed / tare glitch = jump >100 (raw cells >40);
             # sync from ground truth AND adjust the raw-cell base so the formula follows.
             # (100 not 150: a cup removal can land on an intermediate value whose
             # distance to the final value is <150 — then the sim gets "stuck" there.)
@@ -1799,9 +1794,9 @@ class McuSim:
         if cls == "fast":
             ws_m = self.regs[33] & ~WS_PULSE_MASK
             idle = ws_m in (self.ws_idle(), self.ws_idle() | 0x0004) and not self.act
-            # v6.6: stochastic idle maintenance cycles are tolerated on both sides:
+            # Stochastic idle maintenance cycles are tolerated on both sides:
             # live cur1 400-1000 / word51 400-900 in ~30-45 % of idle frames
-            # (ALL captures) — the phase cannot be matched deterministically. Same
+            # (ALL captures); the phase cannot be matched deterministically. Same
             # principle as the large idle spikes (>1000 vs <200).
             if idle and min(sim, rec) < 200 and max(sim, rec) > 200:
                 st["spike"] += 1
@@ -1819,8 +1814,8 @@ class McuSim:
         hi = bisect.bisect_right(times, t + self.TIMESHIFT)
         window = [x[1] for x in tl[lo:hi]]
         if lo > 0:
-            # v6.6 fix: the value that was ACTIVE at the window start (last change
-            # before lo) — otherwise long static periods fail (e.g. trigger words
+            # The value that was ACTIVE at the window start (last change before lo);
+            # otherwise long static periods fail (e.g. trigger words
             # that stay put for minutes between two changes).
             window.append(tl[lo - 1][1])
         if sim in window:
@@ -1848,11 +1843,11 @@ class McuSim:
 
     @staticmethod
     def _filter_bit9_pulses(trans):
-        """v6.6: short bit9 pulses DURING pre-infusion (0x1107→0x1307→0x1107,
-        <0.5 s) are stochastic: the v3 capture has the pulse at el 1.14 s, steam-live
-        at el 4.97 s — same pre length, different placement. No deterministic
-        model can hit both; the pulses are therefore filtered out of the ws sequence on
-        BOTH sides (same principle as WS_PULSE_MASK for idle pulses bits 10/11/13)."""
+        """Short bit9 pulses DURING pre-infusion (0x1107→0x1307→0x1107, <0.5 s) are
+        stochastic: the v3 capture has the pulse at el 1.14 s, steam-live at el 4.97 s,
+        same pre length and different placement. No deterministic model can hit both;
+        the pulses are therefore filtered out of the ws sequence on BOTH sides (same
+        principle as WS_PULSE_MASK for idle pulses bits 10/11/13)."""
         out = []
         skip_return = False
         for i, (t, w) in enumerate(trans):
@@ -1947,7 +1942,7 @@ class McuSim:
                     "steam": ({"latch": self.steam_ch["latch"],
                                "src": self.steam_ch["src"]}
                               if self.steam_ch else None),
-                    # v6.14: the MCU's power state (deep sleep/wake)
+                    # The MCU's power state (deep sleep/wake)
                     "power": {"state": self.power_state,
                               "key_down": self.power_key_down,
                               "hold_s": (round(self.t - self.power_key_t0, 3)
@@ -2031,7 +2026,7 @@ class McuSim:
             return {"ok": True}
         return {"ok": False, "error": f"unknown cmd: {cmd}"}
 
-    # ---- v6.22: controller firmware string (words 80..87 + copy 88..95) ----
+    # ---- controller firmware string (words 80..87 + copy 88..95) ----
     @staticmethod
     def _ver_words(text):
         b = (text or "").encode("ascii", "replace")[:16].ljust(16, b"\x00")
@@ -2057,7 +2052,7 @@ class McuSim:
         typ = ev.get("type")
         r = self.regs
         if typ == "mcu_version":
-            # v6.22 (additive): {"version": "V5.1.2"} (copy = same), {"copy": "V5.1.3"} (mismatch),
+            # {"version": "V5.1.2"} (copy = same), {"copy": "V5.1.3"} (mismatch),
             # {"copy": null} (88..95 untouched), {"version": ""} (not reported). Survives a reboot.
             copy = ev.get("copy", None) if "copy" in ev else None
             if "copy" in ev and ev["copy"] is None:
@@ -2084,7 +2079,7 @@ class McuSim:
             self.alog.log(self.t, "fault_clear", word="all")
             return True
         if typ == "boilers":
-            # v6.18 (additive): boiler temperatures + the heat-stage model for words 62/63.
+            # Boiler temperatures + the heat-stage model for words 62/63.
             # {"e": 0.1 °C, "s": 0.1 °C, "e_rate": 0.1 °C/s, "s_rate": 0.1 °C/s}; every key optional.
             # Rates default to the idle model's 5.0 (0.5 °C/s). "model": false switches the model off again.
             if ev.get("model", True) is False:
@@ -2109,14 +2104,14 @@ class McuSim:
             self.alog.log(self.t, "set_reg", word=w, value=r[w])
             return True
         if typ == "bean_tank":
-            # v6.25: the bean container switch (work_sta bit 8). Removed = bit 8 clear while awake
+            # The bean container switch (work_sta bit 8). Removed = bit 8 clear while awake
             # (stock lackBeenTank.png); the idle work_sta is recomputed from ws_idle() every tick.
             self.bean_tank = bool(ev.get("present", True))
             self.alog.log(self.t, "bean_tank", present=self.bean_tank)
             return True
         if typ in ("wand", "wand_down", "wand_up"):
-            # v6.6: PE.2 wand switch (STEAMLIVE §6). word44 bit0 + word46 mirror
-            # the switch (0/1 — NOT a flowmeter counter; the REGISTERMAP correction).
+            # PE.2 wand switch. word44 bit0 + word46 mirror the switch (0/1, NOT a
+            # flowmeter counter).
             # The wand EDGE starts/stops the flush path (latch=0, no word24,
             # no milk auto-stop); display steam (latch=1) is unaffected.
             on = (typ == "wand_down") or (typ == "wand" and bool(ev.get("on", True)))
@@ -2137,8 +2132,7 @@ class McuSim:
             return True
         if typ in ("lever", "lever_on", "lever_off"):
             # issue #25: the extraction lever (the "e" switch, PA.15). Word 45 is its debounced
-            # state as brew-ctl writes it (0x1ECE) — 0/1, NOT a flow meter (the REGISTERMAP
-            # correction). Only its role in the cleaning program is modelled: a lever moved while
+            # state as brew-ctl writes it (0x1ECE) — 0/1, NOT a flow meter. Only its role in the cleaning program is modelled: a lever moved while
             # word 20 = 0 would start a manual brew on the machine; the sim logs it and does nothing.
             on = (typ == "lever_on") or (typ == "lever" and bool(ev.get("on", True)))
             if typ == "lever_off":
@@ -2150,7 +2144,7 @@ class McuSim:
                           modelled=bool(r[20]) or not on)
             return True
         if typ == "power_key":
-            # v6.14: simulated power button (PC.8 / k62091). value=1 down,
+            # Simulated power button (PC.8 / k62091). value=1 down,
             # value=0 release; hold ≥0.8 s in deep sleep → wake/reset. Or a single
             # combined hold: {"action":"hold","dur":1.6} (auto-release after dur).
             if ev.get("action") == "hold":
@@ -2220,10 +2214,9 @@ class McuSim:
             r[48] = int(ev["value"]) & 0xFFFF
             return True
         if typ == "bad_len":
-            # v6.5 scenarios (rx-stall-repro): one 0x83 frame with a BIT ERROR IN THE
-            # LENGTH BYTE (default: set bit7 → L+128 > REGN). A parser that
-            # blindly waits for 2*L+7 bytes stalls until the buffer overflows
-            # (UI_v6.md v6.4 finding: ~3.5 s in merakiplus's rx_feed). The CRC is still
+            # One 0x83 frame with a BIT ERROR IN THE LENGTH BYTE (default: set bit7 →
+            # L+128 > REGN). A parser that blindly waits for 2*L+7 bytes stalls until
+            # the buffer overflows (~3.5 s in merakiplus's rx_feed). The CRC is still
             # valid for the ORIGINAL length — the error is only in LEN.
             sub = int(ev.get("sub", 33))
             ln = max(1, min(int(ev.get("len", 7)), 60))
@@ -2242,7 +2235,7 @@ class McuSim:
         while self.t < target_t - 1e-9:
             dt = min(TICK, target_t - self.t)
             self.t += dt
-            # v6.14: word0=0 written → deep sleep within ≤0.5 s (status task 500 ms)
+            # word0=0 written → deep sleep within ≤0.5 s (status task 500 ms)
             if self.dvale_at is not None and self.t >= self.dvale_at:
                 self._enter_dvale()
             if self.power_state == "off":
@@ -2282,7 +2275,7 @@ class McuSim:
                     med = sorted(hist)[len(hist) // 2]      # median-3: kills single-sample spikes
                     prev = self.calm_prev.get(w, med)
                     val = int(round(prev + (med - prev) * a))
-                    if signed and abs(val) < 2.5:      # deadband: <0.25 g → 0 (user's request)
+                    if signed and abs(val) < 2.5:      # deadband: <0.25 g → 0
                         val = 0
                     self.regs[w] = (val & 0xFFFF) if signed else val
                     self.calm_prev[w] = val

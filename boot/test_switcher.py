@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""test_switcher.py — local verification of the switcher without a device (v6.12).
+"""test_switcher.py — local verification of the switcher without a device.
 
 Two layers:
  1. C self-test (switcher_selftest): deterministic unit test of the center-hold
     gesture (≥5000 ms within radius 40 of (240,240)), corner fallback, raw→screen
     scaling in BOTH ranges (device 0..480 + sim 0..4095), pick_ranges (EVIOCGABS
-    auto-detection), sysfs samples (grab bypass b) and mode classification.
+    auto-detection), sysfs samples and mode classification.
  2. End-to-end file mode: switcher_host (the SAME daemon code as the ARM binary, just
     built for the host) reads a synthetic evdev stream from a file via
     SWITCHER_INPUT_FILE. Gesture timing follows event timestamps, so a 5.2 s
@@ -13,11 +13,11 @@ Two layers:
     /proc nor pidof → the mode check must log "no demo_v9 → no action"
     (proves that the mode-check logic runs and is safe without a demo).
 
-File mode's raw default is now the device's constant 0..480 (SWITCHER_RAW_MAX overrides;
+File mode's raw default is the device's constant 0..480 (SWITCHER_RAW_MAX overrides;
 sim-fed streams use 4095). Gesture default = center; corner is tested via
-SWITCHER_GESTURE=corner (fallback).
+SWITCHER_GESTURE=corner.
 
-Evidence is saved in test-logs/. Usage: python3 test_switcher.py
+Evidence is saved in build/test-logs-switcher/. Usage: python3 test_switcher.py
 """
 import os
 import pathlib

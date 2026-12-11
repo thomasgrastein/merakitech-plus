@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""selftest.py — mcu_sim selftests (DELIVERABLE 5): the protocol is proven WITHOUT
+"""selftest.py — mcu_sim selftests: the protocol is proven WITHOUT
 a merakiplus SIM build and without the runner (except T17).
 
 Covers: CRC vectors, frame parsing (cmd9 byte-LEN, cmd8 fixed, cmd3 query),
 chunked reads ≤32 B + resync, write policy (band/trigger/range), ACK echo +
 latency/loss profiles, boot push + version handshake, packing 112-114,
-auto-stop (grind/brew/water/steam auto+manual), MANUAL STOP v6.13
+auto-stop (grind/brew/water/steam auto+manual), manual STOP
 (word16/19/22/6 → auto-stop equivalent, T12), keep-awake assertion,
-fault injection (E1/E2/E3, garbage, offline), cmd8 echo, DEEP SLEEP/WAKE v6.14
+fault injection (E1/E2/E3, garbage, offline), cmd8 echo, DEEP SLEEP/WAKE
 (word0=0 → silent deep sleep, button hold/alarm → reboot to factory defaults +
 re-push, T13), and REPLAY verify against v3/v2/session/steam-live
 (frame-for-frame with documented tolerances).
@@ -26,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import proto
 from proto import (crc16_modbus, build_frame, build_query, build_version_request,
-                   build_version_response, build_power_frame, FrameParser, hexs,
+                   build_version_response, build_power_frame, FrameParser,
                    pack112, pack113, unpack112, unpack113, config_to_words,
                    load_baseline_config, s16)
 from mcu_sim import McuSim
@@ -126,7 +126,7 @@ def t1_crc():
         ("boot-push preinf sub112 len3 (v6 selftest)",
          "aa55067003040105064600c702",
          lambda: build_frame(6, 112, [0x0104, 0x0605, 70])),
-        # v6.13 (UI_v6 §18.1): manual stop frames, byte for byte
+        # manual stop frames (docs/ui-guide.md §18.1), byte for byte
         ("water stop auto (v6.13 §18.1)", "aa550610010000c00f",
          lambda: build_frame(6, 16, [0])),
         ("water stop manual sw (v6.13 §18.1)", "aa550613010000c04b",
@@ -347,9 +347,8 @@ def t6_autostop():
     sim.advance(32.0)
     check("steam: AUTO stop at word48≥word25, word24 cleared by MCU",
           sim.regs[33] == 0x0101 and sim.regs[24] == 0 and sim.regs[48] >= 645)
-    # steam manual + display latch (v6.6: STEAMLIVE §5-6 — display steam does NOT
-    # require the wand; SESSION §5.2's wand requirement was a static guess, disproven live.
-    # require_wand is now a legacy no-op; the wand switch drives the flush path).
+    # steam manual + display latch: display steam does NOT require the wand (the
+    # wand switch drives the flush path; require_wand is a legacy no-op).
     sim = fresh_sim()
     sim.handle_write(24, [1, 650, 0, 0, 0, 0, 0, 0])
     sim.advance(2.0)
@@ -364,7 +363,7 @@ def t6_autostop():
     sim.advance(sim.t + 0.2)
     check("steam: MANUAL stop (word24=0) clears bits 5+14 before setpoint",
           sim.regs[33] == 0x0101 and sim.regs[48] < 650)
-    # v6.6: wand flush (latch=0) — word24=0, NO milk auto-stop, release stop
+    # wand flush (latch=0): word24=0, no milk auto-stop, release stops it
     sim = fresh_sim()
     sim.inject({"type": "milk_jump", "value": 640})
     sim.inject({"type": "wand_down"})
@@ -378,7 +377,7 @@ def t6_autostop():
     sim.advance(sim.t + 0.2)
     check("flush: wand_up → bits cleared, word46=0, word44 bit0=0",
           sim.regs[33] == 0x0101 and sim.regs[46] == 0 and not (sim.regs[44] & 1))
-    # v6.6: concurrent phases — flush DURING brew (work_sta union, STEAMLIVE §7)
+    # concurrent phases: flush during brew (work_sta is a union)
     sim = fresh_sim()
     sim.handle_write(5, [60, 0, 0, 0, 1, 0, 870, 0, 60, 3, 60, 0, 400, 0, 0, 0, 0, 1])
     sim.advance(9.0)                      # brew in extraction
@@ -392,7 +391,7 @@ def t6_autostop():
     sim.inject({"type": "wand_up"})
     sim.advance(sim.t + 0.2)
     check("concurrent: wand release → 0x1307 (brew continues)", sim.regs[33] == 0x1307)
-    # v6.6: display steam (latch=1) on top of brew + auto-stop → brew keeps running
+    # display steam (latch=1) on top of brew: the auto-stop leaves brew running
     sim = fresh_sim()
     sim.handle_write(5, [60, 0, 0, 0, 1, 0, 870, 0, 60, 3, 60, 0, 400, 0, 0, 0, 0, 1])
     sim.advance(9.0)
@@ -404,7 +403,7 @@ def t6_autostop():
     sim.advance(sim.t + 3.0)                      # milk 630→650 in ~1.6 s → auto-stop
     check("concurrent: milk auto-stop → 0x1307 (brew continues), word24=0",
           sim.regs[33] == 0x1307 and sim.regs[24] == 0)
-    # v6.6: thermal overshoot — peak ~stop+39 (~689) ~11 s after auto-stop
+    # thermal overshoot: peak ~stop+39 (~689) ~11 s after auto-stop
     sim = fresh_sim()
     sim.handle_write(24, [1, 650, 0, 0, 0, 0, 0, 0])
     sim.advance(40.0)                     # auto-stop ~30.2 (milk 232→650)
@@ -503,7 +502,6 @@ def t9_ack():
     check("normal: ACK ~22 ms w/ exact echo",
           any(f[0] == 0x86 and f[2] == [880] for f in fr))
     c.close(); sim.alog.close(); sim._close_pty()
-    # no_ack
     sim = fresh_sim(pty=True, profile="no_ack")
     c = RawClient(sim)
     c.send(build_version_response("x"))
@@ -589,14 +587,14 @@ def t11_replay():
               f"timing={'OK' if rep['work_sta_timing_ok'] else 'FAIL'})",
               rep["pass"], json.dumps({w: s for w, s in rep["per_word"].items()
                                        if s["fail"] > 5})[:300])
-        # v6.6: steam-live is the calibration target (≥99 %); the others ≥92 %
+        # steam-live is the calibration target (≥99 %); the others ≥92 %
         th = 0.99 if "steam-live" in name else 0.92
         check(f"replay-verify {name}: match-ratio ≥{int(th*100)}%",
               rep["match_ratio"] >= th, f"{rep['match_ratio']:.4f}")
         check(f"replay-verify {name}: exact words 100%", rep["exact_fail"] == 0)
 
 
-# ---------------------------------------------------------------- T12: manual STOP (v6.13)
+# ---------------------------------------------------------------- T12: manual STOP
 def t12_manual_stop():
     print("== T12: manual STOP v6.13 (word16/19/22/6 → auto-stop equivalent) ==")
     BREW_START = [60, 0, 0, 0, 1, 0, 870, 0, 60, 3, 60, 0, 400, 0, 0, 0, 0, 1]
@@ -697,7 +695,7 @@ def t12_manual_stop():
     check("idle: stop writes are ACKed and do nothing (no activity_stop)",
           ok and sim.regs[33] == 0x0101
           and not any(e["kind"] == "activity_stop" for e in sim.alog.events))
-    # --- word3/word9 are NOT stop words (tare triggers, UI_v6 §18.1) ---
+    # --- word3/word9 are NOT stop words (tare triggers, docs/ui-guide.md §18.1) ---
     sim = fresh_sim()
     sim.handle_write(5, BREW_START)
     sim.advance(12.0)
@@ -714,7 +712,7 @@ def t12_manual_stop():
           sim.regs[33] == 0x0141)
 
 
-# ---------------------------------------------------------------- T13: deep sleep/wake (v6.14)
+# ---------------------------------------------------------------- T13: deep sleep/wake
 def t13_power():
     print("== T13: DEEP SLEEP/WAKE v6.14 (word0=0 → silent; button/alarm → reboot + re-push) ==")
     check("power-off frame = aa 55 06 00 02 00 00 00 00 56 94 (stock powerOff)",
@@ -847,7 +845,7 @@ def t13_power():
     sim.inject({"type": "power_key", "value": 1})
     sim.advance(sim.t + 2.0)
     sim.inject({"type": "power_key", "value": 0})
-    check("button hold while on: no reboot/deep sleep (UI_v6 §19.1)",
+    check("button hold while on: no reboot/deep sleep (docs/ui-guide.md §19.1)",
           sim.power_state == "on" and sim.stats["reboots"] == 0)
     # --- ctrl conveniences + ping.power ---
     sim = fresh_sim()
@@ -909,7 +907,7 @@ def t13_power():
     sim._close_pty()
 
 
-# ---------------------------------------------------------------- T14: heat stages (v6.18)
+# ---------------------------------------------------------------- T14: heat stages
 def t14_heat_stage():
     print("== T14: boiler heat stages words 62/63 + the boilers event (v6.18, MCU boiler_heat 0x3502) ==")
     sim = fresh_sim()
@@ -946,7 +944,7 @@ def t14_heat_stage():
 
 
 def t15_concurrent_brew_steam():
-    """v6.20: brew + latched steam both ways round, and the MCU heater rule during the overlap
+    """Brew + latched steam both ways round, and the MCU heater rule during the overlap
     (docs/concurrent-brew-steam.md §3.4 / §11)."""
     BREW = [60, 0, 0, 0, 1, 0, 870, 0, 60, 3, 60, 0, 400, 0, 0, 0, 0, 1]
     # brew started DURING latched steam: the MCU accepts it (brew-ctl does not read steam)
@@ -994,7 +992,7 @@ def t15_concurrent_brew_steam():
           cur_ok)
 
 
-# ---------------------------------------------------------------- T16: controller version + manual water (v6.22)
+# ---------------------------------------------------------------- T16: controller version + manual water
 def t16_water_dosing():
     print("== T16: controller firmware string words 80..95 + MANUAL hot water (word19 alone) + scale fault (v6.22) ==")
     sim = fresh_sim()
@@ -1051,7 +1049,7 @@ def t16_water_dosing():
 
 
 def _circle_check_ref(raw):
-    """The per-pixel definition of run_e2e.circle_check (its original implementation, kept as the oracle)."""
+    """The per-pixel definition of run_e2e.circle_check, kept as the oracle."""
     from run_e2e import W, H, CX, CY, R_PHYS, R_SAFE
     viol, maxr, worst = 0, 0.0, None
     for y in range(H):

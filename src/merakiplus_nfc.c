@@ -208,7 +208,7 @@ static int utf8_valid(const uint8_t*s,int n){
     }
     return 1;
 }
-/* a JSON string at *pp (after the opening quote) -> v (JT_STR). Returns 0 on a syntax error. */
+/* a JSON string at *pp (after the opening quote) -> decoded bytes in o, length in *olen. Returns 0 on a syntax error. */
 static int js_string(const char**pp,const char*e,char*o,int cap,int*olen){
     const char*p=*pp; int n=0;
     while(p<e&&*p!='"'){
@@ -359,7 +359,7 @@ static int elf_find_key(const uint8_t*d,size_t n,uint8_t out[16]){
         else if(typ==2&&!strcmp(name,"app_nfc_thread")) fthr=1;
         else if(!strcmp(name,"key")||!strcmp(name,"iv")){
             int isk=name[0]=='k';
-            if(typ!=1) continue;                                                  /* only data objects */
+            if(typ!=1) continue;
             if(sz!=16) return EK_SIZE;
             if((isk&&kv>=0&&kv!=val)||(!isk&&iv>=0&&iv!=val)) return EK_DUP;
             if(isk){ kv=val; kx=ndx; } else { iv=val; ivx=ndx; }
@@ -569,7 +569,7 @@ static int identify(TagRes*t,int sel){
         if(n<0) return n;
         if(n!=3||!rx_crc_ok(r,3)) return PC_ERR;
         t->sak=r[0];
-        if(!(r[0]&0x04)) return (casc?PC_ERR:1);                                /* complete */
+        if(!(r[0]&0x04)) return (casc?PC_ERR:1);                                /* SAK cascade bit clear: UID complete */
         if(!casc) return PC_ERR;
     }
     return PC_ERR;
@@ -610,7 +610,7 @@ static void ext_make(uint8_t b[16],uint32_t pid,int day){
     int d=day>EXT_EPOCH&&day-EXT_EPOCH<=0xFFFF?day-EXT_EPOCH:0; b[8]=(uint8_t)d; b[9]=(uint8_t)(d>>8);
     uint16_t c=crc_a(b,14); b[14]=(uint8_t)c; b[15]=(uint8_t)(c>>8);
 }
-/* our own record: 1 (day = 0 when it has no date or belongs to another payload, or when it is damaged / a newer version) */
+/* our own record (version 1): *day = 0 when it has no date, belongs to another payload, or is damaged or a newer version */
 static int ext_ours(const uint8_t b[16],uint32_t pid,int*day){
     *day=0; if(b[0]!='M'||b[1]!='K'||b[2]!='+') return 0;
     uint16_t c=crc_a(b,14);
@@ -918,11 +918,11 @@ static size_t mk_elf(uint8_t*b,size_t cap,const uint8_t key[16],int x){
     #define P32(o,v) do{ uint32_t _v=(uint32_t)(v); b[(o)]=(uint8_t)_v; b[(o)+1]=(uint8_t)(_v>>8); b[(o)+2]=(uint8_t)(_v>>16); b[(o)+3]=(uint8_t)(_v>>24); }while(0)
     #define P16(o,v) do{ b[(o)]=(uint8_t)(v); b[(o)+1]=(uint8_t)((v)>>8); }while(0)
     P32(32,sho); P16(40,52); P16(46,40); P16(48,x==X_SECTS?2000:7); P16(50,6);
-    memcpy(b+data+8,key,16);                                      /* key at data+8 */
-    memcpy(b+data+24,key,16);                                     /* iv  at data+24 */
+    memcpy(b+data+8,key,16);
+    memcpy(b+data+24,key,16);
     if(x==X_DIFF) b[data+24+5]^=1;
     if(x==X_CONST){ memset(b+data+8,0x41,16); memset(b+data+24,0x41,16); }
-    uint32_t da=0x1000;                                           /* .data address */
+    uint32_t da=0x1000;
     struct { uint32_t nm,val,sz; uint8_t info; uint16_t ndx; } sy[5]={
         {1,da+8,(uint32_t)(x==X_KEYSIZE?32:16),(uint8_t)(x==X_NOTOBJ?0x12:0x11),(uint16_t)(x==X_BSS?3:2)},
         {5,da+(x==X_NOTADJ?40u:24u),16,0x11,2},

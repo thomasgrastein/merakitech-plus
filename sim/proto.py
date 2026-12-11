@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """proto.py — shared protocol helpers for the E2E test environment (MerakiTech Gen 1).
 
-Sources: PROTOCOL.md (frame AA 55 CMD SUB LEN + CRC-16/MODBUS little-endian),
-REGISTERMAP.md (129-word model), PARITY.md/parity_spec.json (packing 112-114,
-limits), BOOT.md/tinj_hold.c (evdev touch format).
+Sources: docs/protocol.md (frame AA 55 CMD SUB LEN + CRC-16/MODBUS little-endian),
+docs/dev/PARITY.md + sim/fixtures/parity_spec.json (packing 112-114, limits),
+boot/tinj_hold.c (evdev touch format).
 
 Python stdlib only. No device contact — everything runs locally against mcu_sim's pty.
 """
@@ -42,7 +42,7 @@ def build_query(sub: int, nwords: int) -> bytes:
     return body + struct.pack("<H", crc16_modbus(body))
 
 def build_version_request() -> bytes:
-    """The MCU's fixed 0x89 frame (PROTOCOL §2.2): AA 55 89 01 00 00 6F 81."""
+    """The MCU's fixed 0x89 frame (docs/protocol.md §2.2): AA 55 89 01 00 00 6F 81."""
     return bytes([0xAA, 0x55, 0x89, 0x01, 0x00, 0x00, 0x6F, 0x81])
 
 def build_version_response(ver: str) -> bytes:
@@ -82,7 +82,7 @@ class FrameParser:
                 continue
             cmd = buf[i + 2]
             if cmd in (0x09, 0x89):
-                # version frames: [3]=LEN(bytes), [4]=SUB (PROTOCOL §2.2)
+                # version frames: [3]=LEN(bytes), [4]=SUB (docs/protocol.md §2.2)
                 sub, ln = buf[i + 4], buf[i + 3]
                 total = ln + 7
             else:
@@ -118,11 +118,6 @@ class FrameParser:
         if len(buf) > 4096:                         # safety valve
             del buf[:-64]
         return out
-
-def parse_frames(data: bytes):
-    """One-shot parse of a buffer (yields (cmd, sub, words/payload))."""
-    p = FrameParser()
-    return p.feed(data)
 
 def hexs(data: bytes) -> str:
     return " ".join(f"{b:02x}" for b in data)
@@ -176,14 +171,14 @@ def reg_name(n: int) -> str:
     return REG_NAMES.get(n, f"word{n}")
 
 # ---------------------------------------------------------------- work_sta phases
-# SESSION.md §6 / BREW.md §4 / HOTWATER.md §5 (live-verified bits)
+# work_sta bit patterns per phase (live-verified)
 WS_IDLE = 0x0101          # bits 0+8 (always set in normal operation)
 WS_SLEEP = 0x0001         # drain-task (word1=1)
 WS_GRIND = 0x0141         # +bit6
 WS_BREW_PRE = 0x1107      # +bits 1,2,12
 WS_BREW_EXT = 0x1307      # +bits 1,2,9,12
 WS_WATER = 0x030B         # +bits 1,3,9
-WS_STEAM = 0x4121         # +bits 5,14 (static evidence, SESSION §5.2)
+WS_STEAM = 0x4121         # +bits 5,14 (static evidence)
 WS_PULSE_MASK = 0x2C00    # bits 10,11,13 = stochastic idle pulses (masked in replay)
 WS_ACTIVITY_MASK = 0x537F & ~WS_PULSE_MASK  # everything except idle pulses
 
@@ -240,12 +235,13 @@ def unpack113(w: int):
 def config_to_words(cfg: dict) -> dict:
     """config.json -> setup words per PARITY §1.3 (model_data_init + boot push).
 
-    Includes byte packing 112/113/114 and the boot hardcodes word5/13/15=60.
+    Includes byte packing 112/113/114 and the boot hardcodes word5/13/15=60
+    (docs/dev/PARITY.md §1.3-§1.4).
     """
     g = lambda k, d: cfg.get(k, d)
     words = {
         0: 1,                                   # power on (app_init PowerOn)
-        1: 0,                                   # awake (keep-awake, SESSION §10.1)
+        1: 0,                                   # awake (keep-awake)
         2: int(g("grindMode", 1)),
         4: int(g("autoGrindWeight", 185)),
         5: 60,                                  # hardcoded at boot (PARITY §1.4)
@@ -266,11 +262,11 @@ def load_baseline_config(path=None) -> dict:
     p = Path(path) if path else BASELINE_CONFIG
     return json.loads(p.read_text())
 
-# MCU defaults from REGISTERMAP §2 (init 0x9966) — used before config/boot push.
+# MCU power-on defaults (init 0x9966) — used before config/boot push.
 MCU_DEFAULTS = {0: 1, 2: 1, 4: 180, 5: 60, 11: 920, 13: 60, 14: 4,
                 15: 60, 17: 360, 23: 360, 25: 550, 114: 50}
 
-# Idle baseline for sensor words (first frames of the v3 capture, BREW.md §8).
+# Idle baseline for sensor words (first frames of the v3 capture).
 SENSOR_BASELINE = {
     33: WS_IDLE, 37: 16, 38: 0, 39: 0, 40: 998, 41: 998, 42: 696,
     43: 0, 44: 12, 45: 0, 46: 0, 47: 1302, 48: 232, 49: 236, 50: 5,
@@ -286,7 +282,7 @@ def serial_words(serial: bytes = SERIAL_DEFAULT) -> dict:
     return {96 + i: struct.unpack_from("<H", serial, 2 * i)[0] for i in range(16)}
 
 # ---------------------------------------------------------------- evdev touch
-# tinj_hold.c / test_switcher.py: 16-byte input_event (32-bit timeval, ARM 4.9)
+# boot/tinj_hold.c / boot/test_switcher.py: 16-byte input_event (32-bit timeval, ARM 4.9)
 EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
 SYN_REPORT, BTN_TOUCH = 0x00, 0x14A
 ABS_X, ABS_Y = 0x00, 0x01
@@ -296,7 +292,7 @@ EV_FMT = struct.Struct("<iiHhi")
 def evdev_event(sec: int, usec: int, typ: int, code: int, val: int) -> bytes:
     return EV_FMT.pack(sec, usec, typ, code, val)
 
-# The device's ACTUAL ABS_MT range (FINDINGS 'Gesture debug': 0..480, not 4095).
+# The device's ACTUAL ABS_MT range is 0..480, not 4095.
 # switcher/tinj/merakiplus auto-detect it via EVIOCGABS with 480 as the fallback constant.
 # The SIM's virtual touch surface KEEPS its declared 0..4095 (merakiplus.c SIM HAL);
 # streams feeding switcher_host in file mode must pass rmax=4095 (or 480) so that

@@ -1,4 +1,4 @@
-"""ota_fixture.py — a local stand-in for GitHub releases over real TLS (OTA phase 3 tests and the simulator).
+"""ota_fixture.py — a local stand-in for GitHub releases over real TLS (OTA tests and the simulator).
 
 Used by tests/test_ota_fetch.py and sim/fixtures/ota/upd_sim.py. Everything is generated per run in a temp dir and is
 never trusted by a shipped build:

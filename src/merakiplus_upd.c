@@ -1,9 +1,9 @@
-/* merakiplus_upd.c — the Meraki+ updater: signed release manifests (docs/signing.md, docs/ota-plan.md phase 2) and the
- * on-device HTTPS check + fetch (phase 3).
+/* merakiplus_upd.c — the Meraki+ updater: signed release manifests (docs/signing.md, docs/ota-plan.md) and the
+ * on-device HTTPS check + fetch.
  *
  * The on-device half of "one verifier": checks manifest.sig (Ed25519, signify format) against the public keys built
  * into this binary, validates manifest.json (format 1, the same rules as tools/merakiplus.py check_manifest), refuses
- * older releases and hashes files against the manifest. Phase 3 adds the network: `check` and `install` fetch the
+ * older releases and hashes files against the manifest. The network part: `check` and `install` fetch the
  * manifest from the fixed discovery URL over HTTPS (src/merakiplus_upd_net.c: static BearSSL, pinned roots), verify the
  * signature and the anti-downgrade rule BEFORE any asset is downloaded, and `install` streams the release files into
  * rel/.stage-<name>/ (size + SHA-256 per file, fsync, re-hash from flash), writes the MANIFEST, renames the directory
@@ -49,7 +49,7 @@
 
 #include "merakiplus_upd_net.h"
 
-static const char MARK[] = "@(#)merakiplus-upd 2";      /* what(1) marker, also --version (2 = phase 3: check/install) */
+static const char MARK[] = "@(#)merakiplus-upd 2";      /* what(1) marker, also --version (2 = the build with check/install) */
 #define REPO "thomasgrastein/merakitech-plus"
 #define MANIFEST_MAX 65536
 #define SIG_MAX 4096
@@ -437,7 +437,7 @@ static int verify(int argc, char **argv)
     return E_OK;
 }
 
-/* ============================================================ phase 3: on-device check + install (docs/ota-plan.md §5, §6.2)
+/* ============================================================ on-device check + install (docs/ota-plan.md §5, §6.2)
  * Paths are the launcher's (src/merakiplus_boot.c); test builds prefix them with MERAKIPLUS_UPD_ROOT. */
 #define OURDIR     "/new_customer/merakiplus"
 #define RELDIR     OURDIR "/rel"
@@ -678,7 +678,7 @@ static void fetch_notes(const Manifest *m, long long deadline)
     }
 }
 
-static int run_lock(void)                  /* one updater at a time */
+static int run_lock(void)
 {
     int fd = open(P(RUNLOCK_F), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB)) { if (fd >= 0) close(fd); return -1; }
@@ -956,7 +956,7 @@ static int selftest(void)
     T("version", is_version("6.23") && is_version("6.18.1") && !is_version("6") && !is_version("6.x") && !is_version("6.1.2.3"));
     int k = 0; for (const Key *p = keys; p->id; p++) { unsigned char t[32]; T("built-in key well-formed", strlen(p->id) == 16 && !unhex(p->pk, t, 32)); k++; }
     T("at least one built-in key", k > 0);
-    /* phase 3: URL rules (HTTPS, pinned hosts, no port/userinfo), the certificate clock floor */
+    /* URL rules (HTTPS, pinned hosts, no port/userinfo), the certificate clock floor */
     char hh[128], pp[256];
     T("url: discovery URL parses", !mp_url_parse(DISCOVERY "manifest.json", hh, sizeof hh, pp, sizeof pp) && !strcmp(hh, "github.com") && mp_host_pinned(hh));
     T("url: http:// refused", mp_url_parse("http://github.com/x", hh, sizeof hh, pp, sizeof pp) != 0);

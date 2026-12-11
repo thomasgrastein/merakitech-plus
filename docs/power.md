@@ -1,16 +1,9 @@
 # POWER-VERIFY — v6.14 power button: on-device evidence + hardware findings (MerakiTech Gen 1)
 
-> **Note (public edition):** Development notes written during development. Paths such as
-> `artifacts/…`, `boot_install.py` steps and md5 tables refer to the author's working environment; as
-> an end user, use `./install.sh` and `./revert.sh` (see the [README](../README.md)). The
-> manufacturer's files are not included; IP addresses and other personal data have been removed.
-
-**Date:** 2026-11-18 · **Device:** <display-ip> (Sanbon SAT62091M, kernel 4.9.84) · **Binary:** merakiplus v6.14
-`1dd63f42e4b0d649ef851660fc123a10` (LIVE in slot B, see `INSTALL-v614-B.md`)
-**Method:** passive strace (`-f -tt -yy -z -e trace=read,write`) on the LIVE process + a lossless
-persistent stream (`tail -f | nc -l`) to the workstation; evdev write injection (`keyinj.c`) for a
-synthetic button press; framebuffer captures via `fbpage`; reading DIAGNOSTICS. **No reboot, no
-config/flag/slot/OTA writes.**
+**Evidence:** measured on a Gen 1 display (Sanbon SAT62091M, kernel 4.9.84) running Meraki+ v6.14 from slot B.
+Method: passive strace (`-f -tt -yy -z -e trace=read,write`) on the live process, a lossless persistent log stream,
+evdev write injection (`src/keyinj.c`) for a synthetic button press, framebuffer captures and reading DIAGNOSTICS.
+**No reboot, no config/flag/slot/OTA writes.**
 
 **Conclusion:**
 1. ✅ **The POWER-OFF sequence is proven byte for byte on the device** with the real MCU: cmd8
@@ -23,10 +16,9 @@ config/flag/slot/OTA writes.**
 3. ⚠️ **BUT: the physical button cannot trigger merakiplus's software path on this device.** Two hardware
    mechanisms cut the display's power: (a) a kernel/PMIC cut on a hold of ≥ ~0.8 s on the k62091
    node (event1) — **before** merakiplus's 1.5 s threshold; (b) the MCU's sleep cuts the display power
-   ~8 ms after the PowerOff frame. §19's premise *"merakiplus does not suspend the display, so the
-   network/telnet stays up"* and the live OFF screen / TURNING ON… transition are therefore **not
-   achievable on this hardware** — power off = power loss, power on = cold boot. The evidence below
-   was captured around these cuts.
+   ~8 ms after the PowerOff frame. The network/telnet staying up during OFF and the live OFF screen /
+   TURNING ON… transition are therefore **not achievable on this hardware** — power off = power loss,
+   power on = cold boot. The evidence below was captured around these cuts.
 
 ---
 
@@ -53,11 +45,11 @@ available in the off state.
 
 ---
 
-## 2. Power-off frames byte for byte (capture: `power_v614_live/attempt5/uart_sluk_window.log`)
+## 2. Power-off frames byte for byte
 
 Test mode: B launched stop-first with `MERAKIPLUS_KBD=/dev/input/event0 MERAKIPLUS_NOGRAB=1` (watchdog-safe;
-no files changed). Button injected on event0 with code 17 (merakiplus counts every EV_KEY code, §19).
-Hold 1.6 s: key-down read by the kbd fd at **21:18:13.694905**.
+no files changed). Button injected on event0 with code 17 (merakiplus counts every EV_KEY code). Hold 1.6 s: key-down
+read by the kbd fd at **21:18:13.694905**.
 
 | Time (UTC) | Direction | Frame (byte for byte) | Remark |
 |---|---|---|---|
@@ -69,7 +61,7 @@ Hold 1.6 s: key-down read by the kbd fd at **21:18:13.694905**.
 **0 CRC errors in TX and RX** in the window. No start/stop frames; no other cmd6 writes in the window
 (keep-awake stopped from fire, cf. `proto_keepawake`: `pw.state != PW_ON → return`).
 
-**Not observable because of the power loss (documented, not hidden):**
+**Not observable because of the power loss:**
 * The PowerOff **ACK** (0x86 sub0 len2): the MCU did not get to reply before the display died (cut at
   +7.8 ms).
 * The **word 0 = 0** reply and the silent sleep period: the display dies before the MCU's sleep task
@@ -84,7 +76,7 @@ Hold 1.6 s: key-down read by the kbd fd at **21:18:13.694905**.
 
 ---
 
-## 3. Power-on frames byte for byte (capture: `power_v614_live/attempt7/uart_boot_window.log`)
+## 3. Power-on frames byte for byte
 
 Power-on on this hardware = the user's press → cold boot → merakiplus's startup (the same frames as the
 stock UI's startup: PowerOn + awake + boot push). Captured from the first write after the watchdog
@@ -105,27 +97,24 @@ reload at 21:24:42 (strace armed before the reload; pid 3374):
 **650**, word 114 = **70** — and the controller's subsequent replies (sub0/sub112 polls) show the same
 values; DIAGNOSTICS framebuffer: **BOOT PUSH 1-30 OK · 112-114 OK**, CONFIG MD5 **B1F33E23**, AWAKE
 (WORD 1) **YES**. After an MCU reset (cold boot) the controller is therefore back on the config's
-values — that is the restore that §19's re-push is meant to guarantee on a live wake; here it is
-delivered by the boot push at startup. **0 CRC errors.** No start/stop frames; no writes beyond
-PowerOn/awake/boot push/keep-awake/polls.
+values. The live re-push on a wake is meant to guarantee the same restore; here the boot push at startup delivers it.
+**0 CRC errors.** No start/stop frames; no writes beyond PowerOn/awake/boot push/keep-awake/polls.
 
-*The re-push path (v6.6, the 0x89 round while merakiplus is running) could not be tested live on this
-device:* an MCU reset requires a power cycle or word 30 (forbidden by the frame policy), and a power
-cycle kills the display. The code is token-identical to v6.13 (build_v614.sh's FROZEN list:
-`repush_step()` unchanged).
+*The re-push path (the 0x89 round while merakiplus is running) could not be tested live on this device:* an MCU
+reset requires a power cycle or word 30 (forbidden by the frame policy), and a power cycle kills the display.
 
 ---
 
 ## 4. Framebuffer and DIAGNOSTICS evidence
 
-| Evidence | File | Contents |
-|---|---|---|
-| Button node + counters before the test | `v614P_diag_power2.png` | POWER BUTTON: STATE ON · POWER WORD 0 = 1 · PRESS·OFF·ON 0·0·0 · LAST BUTTON NO PRESS YET · **BUTTON NODE /dev/input/event1 · k62091 · NO GRAB** |
-| Short press registered | `v614P_diag_efter_kort.png` | PRESS·OFF·ON **1·0·0** · LAST BUTTON **28 = 0 · 26 s** (physical 0.52 s press) |
-| Final V6.14 + boot push | `v614P_slut_diag.png` | **VERSION MERAKI+ V6.14** · LINK OK · PHASE READY · BOOT PUSH 1-30 **OK** / 112-114 **OK** · FLAG PRESENT · NEXT BOOT MERAKI+ · STARTED FROM SLOT B · SLOT B MERAKI+ FOUND |
-| Final HOME healthy | `v614P_slut_home.png` | READY · 99.5 °C · TARGET 87.0 · 4 icons + gear |
-| Install/reload framebuffer | `v614B_diag_version.png` · `v614B_slut_home.png` | VERSION V6.14 after the watchdog reload at 20:04 |
-| **OFF framebuffer / backlight off** | **not achievable** | the display power is cut before merakiplus's backlight-off (fire + 1.5 s) and OFF rendering (after the ACK); see §2 |
+| Evidence | What it shows |
+|---|---|
+| Button node + counters before the test | POWER BUTTON: STATE ON · POWER WORD 0 = 1 · PRESS·OFF·ON 0·0·0 · LAST BUTTON NO PRESS YET · **BUTTON NODE /dev/input/event1 · k62091 · NO GRAB** |
+| Short press registered | PRESS·OFF·ON **1·0·0** · LAST BUTTON **28 = 0 · 26 s** (physical 0.52 s press) |
+| Final V6.14 + boot push | **VERSION MERAKI+ V6.14** · LINK OK · PHASE READY · BOOT PUSH 1-30 **OK** / 112-114 **OK** · FLAG PRESENT · NEXT BOOT MERAKI+ · STARTED FROM SLOT B · SLOT B MERAKI+ FOUND |
+| Final HOME healthy | READY · 99.5 °C · TARGET 87.0 · 4 icons + gear |
+| Install/reload | VERSION V6.14 after the watchdog reload at 20:04 |
+| **OFF framebuffer / backlight off** | **not achievable** — the display power is cut before merakiplus's backlight-off (fire + 1.5 s) and OFF rendering (after the ACK); see §2 |
 
 Backlight before/after the whole round: `pwm2/enable = 1`, `duty_cycle = 50` (measured at 20:57 and
 21:26 via telnet; intermediate values in the off state could not be measured because of the power
@@ -133,49 +122,28 @@ cut).
 
 ---
 
-## 5. Deviations from the expectations of §19 / verify_power_v614.py (honest register)
+## 5. Deviations from the expectations (honest register)
 
-| §19 expectation | On-device reality | Consequence for the evidence |
+| Expected | On-device reality | Consequence for the evidence |
 |---|---|---|
 | HOLD 1.5 s → merakiplus powers off | the kernel cut at ~0.8 s on event1 comes first; merakiplus never sees the hold | power-off proven with an injected hold on event0 (test mode), not the physical button |
 | OFF screen shown, backlight off, telnet alive | the display power is cut at PowerOff (+8 ms) | no OFF framebuffer, no enable=0 measurement, no sleep silence in the log; sleep proven by the power cut + cold-boot power-on |
 | A NEW HOLD wakes the MCU live → TURNING ON… → PowerOn + re-push | an MCU GPIO hold of ≥ 0.8 s cuts the display power; wake = cold boot | power-on proven as the startup sequence (PowerOn + awake + boot push + ACKs + config words), not as a live re-push |
 | cmd8 → ≥ 80 ms → cmd6 (stock `usleep(80000)`) | measured 60.2 ms between the cmd8 **write** and the cmd6 write (merakiplus's 80 ms is counted from fire; the cmd8 write came 19 ms after fire) | order + contents correct; gap deviation explained and documented |
 | PowerOff ACKed (0x86) | not seen — the display died +7.8 ms after the frame | the ACK cannot be observed on this hardware; 0x88 for cmd8 was seen |
-| run.sh mode (stock SIGSTOPped) usable for the test | B boot: no stock UI to pause (BOOT.md §9.3); B owns the touch grab | passive strace on the live process + lossless stream instead |
+| run.sh mode (stock SIGSTOPped) usable for the test | B boot: no stock UI to pause ([boot.md §9.3](boot.md#93-general-requirements-unchanged-guarantees)); B owns the touch grab | passive strace on the live process + lossless stream instead |
 
-**Recommendation:** §19's semantics are mirrored correctly in the code (frames byte-identical to the
-stock UI), but **the hardware of this device does not support the live off state**: (a) the kernel
-cut at ~0.8 s on k62091 makes any software hold threshold ≥ 0.8 s impossible to trigger physically;
-(b) the MCU sleep cuts the display power, so "only the backlight is switched off" cannot be done.
+**Recommendation:** the frames match the stock UI byte for byte, but **the hardware of this device does not support the
+live off state**: (a) the kernel cut at ~0.8 s on k62091 makes any software hold threshold ≥ 0.8 s impossible to
+trigger physically; (b) the MCU sleep cuts the display power, so "only the backlight is switched off" cannot be done.
 Possible paths (maintainer decision): lower the hold threshold below 0.8 s (e.g. 0.6 s) so merakiplus fires
 before the kernel cut — but the display still dies at PowerOff, so the OFF screen remains invisible;
-or accept that the button on this hardware revision is a hardware power switch and document §19 as
-applying to other hardware revisions. **No code was changed in this round.**
+or accept that the button on this hardware revision is a hardware power switch and treat the live OFF
+behavior as applying to other hardware revisions.
 
 ---
 
 ## 6. Evidence files
 
-| File | Contents |
-|---|---|
-| `power_v614_live/power_frames.json` | byte-exact TX frames + RX ACKs for the power-off and boot windows, with timestamps, 0 CRC errors |
-| `power_v614_live/attempt5/uart_sluk_window.log` | strace window 21:18:1x (key-down, cmd8, 0x88, PowerOff, death) |
-| `power_v614_live/attempt5/uart_stream_final.log` | full lossless stream from test mode (incl. startup 21:15:35+) |
-| `power_v614_live/attempt7/uart_boot_window.log` | strace window 21:24:4x (PowerOn → boot push → ACKs) |
-| `power_v614_live/attempt7/uart_stream.log` | full stream from the watchdog reload at 21:24 |
-| `power_v614_live/attempt3/uart_stream3.log` | lossless stream showing a physical minimal hold **without** events/frames until death at 21:00:02 |
-| `power_v614_live/attempt4/uart_stream.log` | injected event1 hold: death +829 ms after key-down |
-| `power_v614_live/attempt2/uart_off.log` | (lossy chunk spool; for traceability only — superseded by attempts 3/4/5) |
-| `power_v614_live/attempt5/config_words.json` · `attempt7/config_words.json` | the boot push's config words |
-| `keyinj.c` / `keyinj` | the injector (evdev write injection; KEYINJ_DEV/KEYINJ_CODE) |
-| `power_live_v614.py` | live power driver (passive strace; start/off/on/abort) |
-| `boot/ondevice/INSTALL-v614-B.md` | install + reload + final state + revert |
-
----
-
-*Test agent, 2026-11-18. The power-off and power-on frames are proven byte for byte on the hardware
-with the real MCU; on this device the physical button is a hardware power switch (kernel cut ~0.8 s +
-MCU sleep cut), so §19's live OFF / TURNING ON… states cannot be reached here. v6.14 is LIVE in slot
-B, healthy, with intact backups and a documented revert; no config/flag/slot metadata/vendor OTA
-writes, no reboots by the agent.*
+The raw logs behind the tables above (strace windows, lossless streams, config words) were kept outside the repository.
+The injector used for the synthetic press is [src/keyinj.c](../src/keyinj.c) (`KEYINJ_DEV`/`KEYINJ_CODE`).

@@ -1,4 +1,4 @@
-/* merakiplus_boot.c — the Meraki+ launcher (docs/ota-plan.md §5.4, phase 1b).
+/* merakiplus_boot.c — the Meraki+ launcher (docs/ota-plan.md §5.4).
  *
  * Installed as /new_customer/demo_v9: the file the vendor watchdog (/customer/test.sh new_customer)
  * restarts whenever no "demo_v9" process exists, and the file the gesture switcher starts. It picks a
@@ -359,7 +359,6 @@ static int selftest(const char *dir)
       sha_hex(&s, h); n++; ok += !strcmp(h, "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"); }
     n++; ok += name_ok("6.21-42cd7b9d") && !name_ok(".stage-x") && !name_ok("a/b") && !name_ok("..") && !name_ok("");
     n++; ok += vcmp("6.9", "6.21") < 0 && vcmp("6.21-a", "6.20-b") > 0 && vcmp("6.21", "6.21") == 0;
-    /* state round trip through the real atomic writer, inside <dir> */
     snprintf(root, sizeof root, "%s", dir ? dir : "");
     char p[520]; P(p, sizeof p, OURDIR); mkdir(root, 0755);
     char q[520]; snprintf(q, sizeof q, "%s/new_customer", root); mkdir(q, 0755); mkdir(p, 0755); P(p, sizeof p, OTADIR); mkdir(p, 0755);
@@ -442,7 +441,6 @@ int main(int argc, char **argv)
                 v.level++; v.streak = 0; v.nw = 0; continue;
             }
         } else { snprintf(v.rel, sizeof v.rel, "%s", t); v.streak = 0; v.nw = 0; }
-        /* record this start, then exec */
         v.streak++; if (v.nw == WIN_N) { memmove(v.w, v.w + 1, sizeof v.w[0] * (WIN_N - 1)); v.nw--; } v.w[v.nw++] = up;
         v.pid = (long)getpid();
         if (!strcmp(t, "stock")) {
