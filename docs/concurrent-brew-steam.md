@@ -2,26 +2,25 @@
 
 > **Status: implemented in v6.20 (§12).** During a brew the brew screen offers **HOLD·STEAM** next to STOP BREW; holding it
 > starts a latched steam session on top of the brew. §1–§11 are the feasibility study and the hardware verification that led
-> to it; they describe the state *before* v6.20 where they say "Meraki+ today".
+> to it. Where they describe Meraki+ as it was before v6.20, they say so.
 
 **Date:** 2026-11-22 · **Method:** static analysis of the MCU firmware (`MEM03_V514_260923.bin`, Nuvoton M451) and the
-stock display UI (`demo_v9`), a re-analysis of the existing live UART capture (the STEAMLIVE session, 2026-11-17), and a new
-sim scenario. The static/sim round had no device access; the hardware runbook (§8) was **executed on the real machine later
-the same day — see §11 (PASS)**. This round changed no code; the only additions are this document and one sim scenario.
+stock display UI (`demo_v9`), a re-analysis of an existing live UART capture (2026-11-17), and a sim scenario. The static
+and sim work had no device access; the hardware runbook (§8) was executed on the real machine the same day (§11, PASS).
 
 ## 1. Verdict
 
 | Question | Answer |
 |---|---|
-| Can the MCU run a full latched steam session (word 24 = 1, milk auto-stop) while a brew runs? | **Yes. There is no brew↔steam lock in the MCU**, and the heater task has a branch written for exactly this case (§3.4). |
+| Can the MCU run a full latched steam session (word 24 = 1, milk auto-stop) while a brew runs? | **Yes.** There is no brew↔steam lock in the MCU, and the heater task has a branch written for exactly this case (§3.4). |
 | Does the hardware share anything critical? | **The pump is shared, but steam does not use it.** Steam = boiler pressure + the wand solenoid (PE.6). Brew = pump + inlet valve + group valve. They use different outputs (§2). |
-| Power / thermal? | **Handled by the MCU.** Its heater task never runs both heaters at once, and it switches the brew-boiler heater off while a brew runs. During brew + steam the only heater allowed on is the steam heater, and only once the steam boiler has fallen 10 °C below its target (§3.4). Peak load ≈ steam heater + pump (§4). |
+| Power / thermal? | **Handled by the MCU.** Its heater task never runs both heaters at once. During brew + steam the only heater allowed on is the steam heater, and only once the steam boiler has fallen 10 °C below its target (§3.4). Peak load ≈ steam heater + pump (§4). |
 | Does the stock UI allow it? | **Yes — proven on hardware (§11).** The brew screen's back button reaches HOME, the steam start latches during a brew, and `dealBrewAndSteam` / `brewAndSteamRuningPlay` show a combined view with live brew weight + milk temperature. |
-| Does Meraki+ allow it? | **Since v6.20: yes, steam during a brew (§12).** Up to v6.19 `act_guard()` refused every start while any activity ran (toast *ACTIVITY IN PROGRESS*) and sent nothing (§6). Showing both was already correct: EXTRACTION + STEAM·AUTO and two STOP buttons (sim, §7). |
-| Sim | **Allows it:** 26/26 PASS (EN and DA). Each activity stops on its own (§7). |
-| Easy to enable? | **Yes, and hardware-confirmed (§11): small UI change, nothing to change in the MCU.** Relax one guard and add a "start steam" button to the brew screen (§9). The hardware session is done. |
+| Does Meraki+ allow it? | **Since v6.20: yes (§12).** Up to v6.19, `act_guard()` refused every start while any activity ran (toast *ACTIVITY IN PROGRESS*) and sent nothing (§6). |
+| Sim | Models it since v6.20 (§12). |
+| Easy to enable? | **Yes, and hardware-confirmed (§11).** A small UI change; nothing to change in the MCU. Implemented in v6.20 (§9, §12). |
 
-**What actually blocks it today: only Meraki+'s own activity guard.** The MCU's real locks are elsewhere: the grinder blocks
+**Before v6.20 the only blocker was Meraki+'s own activity guard.** The MCU's real locks are elsewhere: the grinder blocks
 brew and steam, and the cleaning program blocks both (§3.2).
 
 ## 2. Who drives what (work_sta word 33 → outputs)
@@ -40,8 +39,8 @@ The run task at `0x2782` copies each work_sta bit to one output pin (REGISTERMAP
 | 13 | PA.7 | heater task `0x394E` | **steam-boiler heater** (time slot) |
 | 12 / 14 | — | brew / steam | status flags only |
 
-> Correction: STEAMLIVE §3 and the sim call bits 10/13 "boiler refill pulses". The heater task shows they are the **heater
-> time slots** (brew boiler / steam boiler). Refill is bits 4+9 / 1+9.
+> Note: bits 10 and 13 are the heater time slots (brew boiler / steam boiler), not refill pulses as an earlier reading had
+> it. Refill is bits 4+9 / 1+9.
 
 So brew (1, 2, 9, 12) and steam (5, 14) share no output. Steam needs no pump: the steam boiler makes the pressure.
 
@@ -93,7 +92,7 @@ Steam stops at milk ≥ word 25 (`0x21C8`, latched path only), on a manual word 
 seconds from the 1 Hz RTC tick `0x8DDC → 0x17EE`; Meraki+ and stock boot-push 60), or on E1/E2/E3. Brew stops at its weight target or its own
 stop. Neither stop touches the other's bits.
 
-## 4. Live evidence (re-analysis of the STEAMLIVE capture, 12 900 CRC-OK frames)
+## 4. Live evidence (re-analysis of the live steam capture, 12 900 CRC-OK frames)
 
 | Phase | Polls | Bit 13 (steam heater) | Bit 10 (brew heater) | cur1 word 50 min/median/max | Steam boiler word 47 | Mains word 49 |
 |---|---|---|---|---|---|---|
@@ -105,7 +104,7 @@ stop. Neither stop touches the other's bits.
 
 * During a brew **neither heater ever came on**, and cur1 ≈ 1.0 k is the pump alone. That matches §3.4.
 * During the 3.1 s flush the steam boiler fell 129.5 → 125.9 °C. That stayed above target − 10 (120 °C), so the steam heater stayed **off**,
-  exactly as the r5 rule predicts. Brew weight (216 → 279) and flow continued normally (STEAMLIVE §7).
+  exactly as the r5 rule predicts. Brew weight (216 → 279) and flow continued normally.
 * Projected peak load for a latched session during a brew: steam heater (~7.3 k) + pump (~1.0 k) ≈ **8.3 k on cur1**, about 10 % above the highest value
   seen in any captured phase (7.6 k). The units of cur1 are not verified. If they are mA, that is ≈ 8.3 A at 237 V.
 
@@ -127,79 +126,39 @@ stop. Neither stop touches the other's bits.
 ## 6. Meraki+ before v6.20 (`src/merakiplus.c`)
 
 * `act_guard()` (`/* ---- activity guards */`): `if(phase_active(phase_raw(now))) return TR(TX_G_BUSY);`. So a steam start during a brew
-  becomes the toast *ACTIVITY IN PROGRESS* and **no frame is sent**. The same guard blocks a brew start during steam. The feature-page HOLD TO START and the
-  HOME icon both go through `act_request()`, so the result is the same either way.
-* If both run anyway (the wand path, or a write from elsewhere), Meraki+ already handles it. `phase_main()` keeps brew as the main
-  activity. `steam_track()` classifies AUTO/WAND. `stop_btns()` shows **STOP BREW + STOP STEAM** side by side. HOME shows the STEAM·AUTO chip
-  and the milk temperature (§7 screenshot). The guard comment says "any activity — including a wand flush — blocks start". That is the only obstacle.
+  became the toast *ACTIVITY IN PROGRESS* and **no frame was sent**. The same guard blocked a brew start during steam. The feature-page HOLD TO START
+  and the HOME icon both went through `act_request()`.
+* If both ran anyway (the wand path, or a write from elsewhere), Meraki+ already handled it. `phase_main()` kept brew as the main
+  activity, `steam_track()` classified AUTO/WAND, and `stop_btns()` showed **STOP BREW + STOP STEAM** side by side. HOME showed the STEAM·AUTO chip
+  and the milk temperature. The guard comment said "any activity — including a wand flush — blocks start". That was the only obstacle.
 * SAVE, SWITCH NOW, power-off and sleep stay blocked while anything runs. Those guards should stay as they are.
 
-## 7. Sim — `sim/scenarios/concurrent_brew_steam.json` (new, `ui_only`)
+## 7. Sim — `sim/scenarios/concurrent_brew_steam.json`
 
-> This section describes the scenario as written for the feasibility round (v6.19 UI). v6.20 turned it into a real UI start and
-> removed both simplifications below — see §12.
-
-The scenario: brew starts (UI) → at t = 9 s the UI tries to start steam → at t = 10.5 s it writes word 24 = 1 directly, bypassing the guard. That write has the same register
-effect as `cmd6 sub24 len8` (it stands in for a UI without the guard). Cold milk (12.0 °C), target 65.0 °C.
-
-| t | UI phase / phase_main | steam | work_sta | weight w39 | milk w48 |
-|---|---|---|---|---|---|
-| 1.3 | PRE / PRE | — | `0x1107` | — | 23.0 °C |
-| 9.1 | EXT / EXT | toast *ACTIVITY IN PROGRESS*, **no word 24 write** | `0x1307` | — | |
-| 10.9 | STEAM / **EXT** | AUTO, concurrent, STOP STEAM shown | **`0x5327`** | 1.7 g | 12.0 °C |
-| 29.0 | STEAM / STEAM | brew stopped **by weight** on its own | `0x4121` | 35.2 g → 36.4 g | 34.1 °C |
-| 51.4 | READY | steam stopped at **milk ≥ word 25** on its own | `0x0101` | | 64.9 °C |
-
-**26/26 checks PASS** in EN and DA, against the real UI SIM build (`build/merakiplus_sim`, fresh `./build.sh`-equivalent host build). The
-reference client is skipped (it has no guard to test). Brew+steam screen, t = 15 s:
-
-![brew + steam in the sim](img/concurrent-brew-steam-sim.png)
-
-How the sim compares with the MCU:
-* It matches the MCU on the main point: steam is a separate channel (`steam_ch`) that can start on top of a brew, and the bits are combined.
-* **Simplification 1:** primary activities only start in `idle` mode. A **brew start during latched steam is ignored** by the sim, but the MCU
-  would accept it (§3.2). The sim needs this before Meraki+ allows that direction.
-* **Simplification 2:** the steam-boiler/heater model has no heater-gating rule. During the overlap the sim uses the steam-only curve (≈ 124.7 °C).
-  The real machine runs the steam boiler **unheated until target − 10 °C** (§3.4), so its pressure will sag more (§10).
+The feasibility round used a v6.19 scenario with a `set_reg` bypass of the guard and a simplified heater model. Since v6.20 the
+scenario makes a real UI start during pre-infusion and models the heater rule (§12). The CONTRACT addendum is in
+[sim/CONTRACT.md](../sim/CONTRACT.md).
 
 ## 8. Hardware test runbook (executed 2026-11-22 — result in §11)
 
-Purpose: confirm on the real machine that a latched steam session runs alongside a brew, and measure the load and the steam-boiler sag.
-Meraki+ cannot start it today, so **use the stock UI**. Its frames are the stock frames, and Meraki+ sends nothing.
-**This runbook was run on the real machine; every pass criterion met — see §11.**
+Purpose: confirm on the real machine that a latched steam session runs alongside a brew, and measure the load and the
+steam-boiler sag. The runbook was executed on 2026-11-22 and every pass criterion was met (§11). The stock UI sent every
+frame; Meraki+ sent nothing. Capture was passive: a read-only trace of the stock UI's serial and input file descriptors,
+plus framebuffer grabs. No register writes, no touch injection.
 
-**Preparation**
-1. Machine on and fully hot (both boilers ready, no E-code). Portafilter dosed, cup on the scale, jug with ~200 ml **cold** milk, probe in the
-   jug, wand in the milk. Drip tray empty.
-2. Meraki+: SYSTEM › STOCK UI › SWITCH TO ORIGINAL NOW (the stock UI takes over until the next switch/boot).
-3. Capture, read-only, as in STEAMLIVE §1: over telnet to `<display-ip>`, attach `strace -f -tt -yy -e trace=read,write -s 4096` to the stock UI
-   process (the `/dev/ttyS1` and `/dev/input/event0` fds), and take a framebuffer grab before and after.
-   Note the PID and config md5 before and after; both must be unchanged. **No register writes, no touch injection.**
-
-**Steps (all physical taps by the user)**
-1. t0: start a normal brew from the stock UI.
-2. As soon as extraction starts (the pump sound changes, about 7 s in), try to start steam: from the brew screen go back to HOME → steam icon → start.
-   Note every screen and whether steam starts (a wand hiss and the steam animation).
-3. Let both run without touching anything. The brew should stop by weight and the steam at the milk target (65 °C). Note the order.
-4. If stock offers no way to start steam during the brew, note that, and as a fallback hold the wand during extraction for ≥ 10 s
-   (momentary path; already proven for 3 s). This still measures the heater rule and the sag.
-
-**Abort at once** (STOP on the screen for both; last resort: power key or mains switch) if any of these happen:
-any E1/E2/E3 on screen (words 34/35/36 ≠ 0) · steam boiler above 150 °C or below 110 °C · a breaker trips or lights dim ·
+**Abort at once** (STOP on the screen for both; last resort: power key or mains switch) if any of these happen: any
+E1/E2/E3 on screen (words 34/35/36 ≠ 0) · steam boiler above 150 °C or below 110 °C · a breaker trips or lights dim ·
 unusual noise or smell · steam runs past its 60 s cap without stopping.
 
-**Analysis (offline)**
-* Decode with `workspace/artifacts/uart_live_v3/decode_uart_v3.py`. Per phase, tabulate as in §4: words 22, 24, 25, 33, 39, 44, 46,
-  47, 48, 49, 50, 52, 58, 62, 63 and 34–36.
-* **Pass:** work_sta `0x5327` with **word 24 = 1** during the brew. Brew weight keeps rising and stops by weight (word 22 → 0). Steam continues
-  as `0x4121` and auto-stops at word 48 ≥ word 25 (word 24 → 0 set by the MCU). Words 34/35/36 stay 0 throughout.
-* **Measure:** steam-boiler sag during the overlap. When does bit 13 first appear (expected: word 47 < target − 100)? Peak cur1 (expected ≈ pump +
-  steam heater) and the mains dip on word 49. Brew-boiler temperature after the shot, and steam duration compared with a steam-only session.
+**Pass criteria:** work_sta `0x5327` with **word 24 = 1** during the brew; brew weight stops by weight (word 22 → 0); steam
+continues as `0x4121` and auto-stops at word 48 ≥ word 25 (word 24 → 0, set by the MCU); words 34/35/36 stay 0 throughout.
+**Measured:** steam-boiler sag during the overlap, peak cur1, the mains dip on word 49. Results in §11.
 
 ## 9. Recommendation
 
-**Enable "steam during a brew" in Meraki+. The hardware confirmation run (§8) is done and PASSED (§11).** The MCU supports it, protects the
-power budget itself, and stops each activity on its own. Proposed change — **implemented in v6.20 (items 1, 2 and 5; see §12)**:
+**Enable "steam during a brew" in Meraki+.** The hardware run (§8) passed (§11). The MCU supports it, protects the power
+budget itself, and stops each activity on its own. Implemented in v6.20 for items 1, 2 and 5 (§12). Not done: item 3
+(recovery hint) and item 4 (brew during latched steam).
 
 1. `act_guard(ACT_STEAM)`: allow it when the **only** running activity is a brew (`phase_main` ∈ {PRE, EXT}). Steam bits must be clear
    (no flush running), word 24 = 0, no error, link up, write queue idle, nothing pending. **Everything else stays blocked**: steam during grind (the MCU would
@@ -207,17 +166,14 @@ power budget itself, and stops each activity on its own. Proposed change — **i
 2. A way to start it: on the brew screen the right-hand button slot is free until steam is latched. Show **HOLD · STEAM** there. It turns into
    STOP STEAM once latched; the layout and both STOP paths already exist.
 3. Optional hint while the steam boiler is still recovering (word 47 < target − 5 °C): *"Steam pressure is lower during a shot"*. Information only,
-   not a block.
-4. Brew during latched steam: the MCU allows it as well. Do it only after the sim learns it (§7, simplification 1).
-5. Tests: change the new scenario from the `set_reg` bypass to a real UI start. Assert the `sub24 len8` write, the two STOP buttons, and the independent
-   stops. Add a negative case (steam during grind/water still toasts). Add selftest rows for the relaxed guard.
+   not a block. **Not done.**
+4. Brew during latched steam: the MCU would allow it as well. **Not offered in the UI** (§12).
+5. Tests: a real UI start in the scenario (not a `set_reg` bypass); assert the `sub24 len8` write, the two STOP buttons and the independent
+   stops; a negative case (steam during grind or water still toasts); selftest rows for the relaxed guard. Done (§12).
 
 **No extra power or thermal guard is needed in the UI.** Heater time-slicing, the grinder lockout, the E3 over-temperature cut-off and the 60 s
 steam cap are all in the MCU and apply regardless of the UI. Meraki+'s role is to show both activities and keep both STOP buttons working,
-which it already does.
-
-**Effort:** about half a day (guard + button + scenario + selftest), plus one hardware session. The MCU needs no changes, and the frames are
-unchanged (the same `sub24 len8` stock sends).
+which it already does. The MCU needed no changes, and the frames are the same `sub24 len8` stock sends.
 
 ## 10. Risks and open points
 
@@ -259,11 +215,9 @@ Brew circle and the live milk temperature in the steam circle** at the same time
 exercised the pre-infusion gating branch (no steam heat for the first ~6 s) as well as the brew+steam branch; it did not affect any pass
 criterion. The 20.7 s overlap is the extraction portion.
 
-**Conclusion / green light:** the only thing blocking concurrent brew+steam today is Meraki+'s own `act_guard()`. The MCU accepts the
-combined state, time-slices the heaters so only one is ever on, and stops each activity autonomously. The §9 change (relax the guard for
-steam during a brew, add a HOLD·STEAM button on the brew screen) is now hardware-validated and can be implemented. No extra power or
-thermal guard is needed in the UI. The end state was restored exactly (Meraki+ live again, boot flag and config unchanged, temp files
-removed); the switch back used the gesture switcher with no reboot.
+**Conclusion:** the only thing that blocked concurrent brew+steam before v6.20 was Meraki+'s own `act_guard()`. The MCU accepts the
+combined state, time-slices the heaters so only one is ever on, and stops each activity autonomously. No extra power or thermal guard is
+needed in the UI. The §9 change was implemented in v6.20 (§12).
 
 ## 12. Implementation (v6.20)
 
@@ -284,19 +238,19 @@ It is still red, first in reading order, and the same size it already had whenev
 hold-to-start look of the feature pages (outline in the steam colour, fill while held), so it cannot be mistaken for a STOP.
 A tap never starts anything.
 
-**Simulator.** `mcu_sim.py` now (a) accepts a brew start during steam (brew-ctl does not read the steam state, §3.2), keeping the steam bits
+**Simulator.** `mcu_sim.py` (a) accepts a brew start during steam (brew-ctl does not read the steam state, §3.2), keeping the steam bits
 on top; (b) models the heater rule of §3.4 for latched steam during a brew: no steam-heater slots until the steam boiler is below target − 10 °C
 (gear word 14), then bit 13 (work_sta `0x7327`) and cur1 ≈ 7.95 k (pump + heater) until the target; none during phase-controlled pre-infusion;
-brew pressure/flow stay the brew's. Steam alone and the wand flush are unchanged (replays unaffected).
+brew pressure and flow stay the brew's. Steam alone and the wand flush are unchanged (replays unaffected).
 
 **Tests.** UI self-test section *v6.20 steam during a brew* (9 checks: the guard allows PRE/EXT and blocks grind, water, steam, brew + steam,
 word 24 already set, a combined grind/water state; error and busy queue; the HOME layout and tap; the hold's frame; the confirmed latch with
 no *NO START* toast; STOP STEAM mid-brew with the brew timer unchanged; STOP BREW while steaming; the label width in both languages).
-Six older checks that tapped STOP BREW in the centre now tap its left-hand slot. Sim self-test T15 (brew during steam; the heater rule).
-Scenarios (all `ui_only`): `concurrent_brew_steam` (now a real UI start during pre-infusion — the §11 timing — instead of the `set_reg` bypass: the
-`sub24` write, `0x5327`, the heater slots `0x7327`, brew stops by weight, steam by milk, the button states), `concurrent_brew_steam_stops`
-(STOP STEAM mid-brew, a second steam via the direct word 24 write, STOP BREW while steaming, STOP STEAM) and `concurrent_steam_blocked`
-(steam refused during grind, hot water and an E2 during a brew; no word 24 write). All three fail against the v6.19 build.
+Sim self-test T15 (brew during steam; the heater rule). Scenarios (all `ui_only`): `concurrent_brew_steam` (a real UI start during
+pre-infusion, the §11 timing, instead of the `set_reg` bypass: the `sub24` write, `0x5327`, the heater slots `0x7327`, brew stops by weight,
+steam by milk, the button states), `concurrent_brew_steam_stops` (STOP STEAM mid-brew, a second steam via the direct word 24 write, STOP BREW
+while steaming, STOP STEAM) and `concurrent_steam_blocked` (steam refused during grind, hot water and an E2 during a brew; no word 24 write).
+All three fail on the v6.19 build.
 
 **On a real machine (2026-11-22, v6.20 installed with `./install.sh`, Danish UI, passive UART capture, the user pressed every button):**
 

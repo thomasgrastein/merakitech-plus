@@ -1,7 +1,6 @@
-# Presets — specification (planning, not implemented)
+# Presets — specification (tag layer implemented, preset engine planned)
 
-Status: **plan / spec for review**. Nothing in this file is implemented yet. Phasing and the NFC side are in
-[nfc-plan.md](nfc-plan.md). Addresses are virtual addresses in `demo_v9` (build 1.1.1-69, symbols kept).
+Status (v6.26): **partly implemented; the rest is spec for review.** Implemented: the tag recipe layer of a tapped CoffeeSense tag (§4.6, stored as the `nfc=` line and the `[tag]` block of the own file, §5). It is applied on a tap, survives a restart, and a SAVE of one of its fields drops that field from the layer (there is no tweak layer yet). Not implemented: the preset engine (`[preset]` blocks, `active`, tweaks and `effective` over presets, §3.2 and §4.1–§4.5), SWITCH TO ORIGINAL pushing base (§4.5), the PRESETS sheet and SAVE AS PRESET (§8), stock import (§6), the tag-link map and NDEF cards (§7, nfc-plan phase 3). Phasing and the NFC side are in [nfc-plan.md](nfc-plan.md); its §13.1 lists what is in the code. Addresses are virtual addresses in `demo_v9` (build 1.1.1-69, symbols kept).
 
 A *preset* is a named recipe set: grind, brew, steam and hot water values. You switch between presets from the UI.
 Presets need no NFC hardware.
@@ -10,7 +9,7 @@ Presets need no NFC hardware.
 
 | nfc-plan phase | Uses from this file |
 |---|---|
-| 1a — overlay engine | §3.2, §4.2–§4.5, §5: the layers, the own file, boot push / re-push / assert. Built first, because both presets and tags stand on it |
+| 1a — overlay engine | §3.2, §4.2–§4.5, §5: the layers, the own file, boot push / re-push / assert. Not built yet, except for the tag layer; presets will stand on the same overlay |
 | 1b–1d — CoffeeSense read parity | §4.6: a tapped CoffeeSense tag becomes a *tag recipe* layer in the same overlay. It is not a preset and does not use a preset slot |
 | 2 — presets UI | §4.1, §6, §8: the list, the preset sheet, stock import, SAVE AS PRESET from a bean card |
 | 3 — optional | §7 (Meraki+'s own NDEF card format) and tag links. Demoted: reading the tags people already own comes first |
@@ -266,8 +265,9 @@ Rules:
 * The optional tag-link map lives in a **separate** file, `/new_customer/merakiplus/nfc`
   ([nfc-plan.md §8, phase 3a](nfc-plan.md#8-phasing)). That way linking never
   rewrites the preset file and the two cannot corrupt each other.
-* Install/revert: the installer creates nothing; the file appears on the first save. `revert` removes it together with the
-  other own files (the same list as `schedule`/`sound`). Its absence means "no presets, base active".
+* Install/revert: the installer creates nothing; the file appears on the first save. `revert` does not remove it (it removes
+  only `nfc.key`); `--purge` removes the whole `/new_customer/merakiplus/` directory, this file included. Its absence means
+  "no presets, base active".
 
 ## 6. Importing stock presets (phase 2b)
 
@@ -418,6 +418,8 @@ The selftest checks for both languages, matching printf conversions, glyph cover
 
 ## 9. Code touch points (`src/merakiplus.c`)
 
+The tag layer already exists as `tagl` and the `tag_*` functions. The names below are the preset engine's planned names; none of them is in the code yet.
+
 * New: `struct preset`, `pr_load`/`pr_save` (the `sched_*` pattern), `pr_effective(i)`, `pr_apply(id)`, `pr_assert()`,
   `pr_capture()`, `pr_import_stock()`; for the tag layer `tag_apply()`, `tag_clear()` (same guard, push and rollback as
   `pr_apply`).
@@ -430,7 +432,7 @@ The selftest checks for both languages, matching printf conversions, glyph cover
 
 ## 10. Tests
 
-Selftest section `st_presets` (v6.20):
+Planned selftest section `st_presets` (not in the code yet; the tag-layer tests are the `st_tag` section, nfc-plan §9.1):
 * Parser: valid file, garbage lines, more than 8 blocks, an off-step value, an unknown group, a duplicate `id`, a missing
   `active`, a 4 KiB overflow. Round trip: save → load → byte-identical.
 * Effective: base only, preset with a partial group set, tweak precedence, tag layer over a preset and over base, tweak
@@ -448,7 +450,7 @@ Selftest section `st_presets` (v6.20):
 * Import: stock fixture with 3 items (one with an out-of-range value, one with non-font glyphs).
 * Strings: EN/DA presence, conversions, glyph, budget.
 
-Sim scenarios (`sim/scenarios/`, additive): `preset_apply`, `preset_apply_busy`, `preset_apply_nack_rollback`,
+Planned sim scenarios (`sim/scenarios/`, additive; none exist yet): `preset_apply`, `preset_apply_busy`, `preset_apply_nack_rollback`,
 `preset_tweak_update`, `preset_reboot_reassert`, `preset_switch_to_stock`, `preset_import_stock`. Each one checks the
 controller words on the mcu_sim side and the unchanged `config.json`.
 

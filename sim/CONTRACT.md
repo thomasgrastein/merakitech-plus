@@ -1,12 +1,9 @@
-# CONTRACT — the SIM build of merakiplus (for the UI work stream)
+# CONTRACT — the SIM build of merakiplus
 
-**Date:** 2026-11-17 · **Owner:** the test work stream (this file + `sim/`) · **Recipient:** the UI work stream (owner of `merakiplus.c`/`UI_v6.md`/`REVERT.md`/`round_v6/`)
 **Purpose:** a precise, minimal contract so `run_e2e.py` can run our UI against the simulated MCU (`mcu_sim.py`) without hardware. The contract is **backward compatible**: when `MERAKIPLUS_SIM` is not set, the device build is unchanged (no behavior change, no new files, no new writes).
 
-> **Repository layout (public edition):** paths such as `workspace/…` refer to the author's
-> working directory; in this repository the UI source is `src/merakiplus.c` and the SIM build is
-> `build/merakiplus_sim` (`./build.sh host`). Toast texts in the examples are quoted exactly as the state
-> field contains them (the `toast.text` field holds the Danish string — see Addendum v6.4 A).
+The UI source is `src/merakiplus.c`; the SIM build is `build/merakiplus_sim` (`./build.sh host`). Toast texts in the examples are quoted
+exactly as the state field contains them (the `toast.text` field holds the Danish string — see Addendum v6.4 A).
 
 Everything below has already been implemented and proven by the **reference client** (`sim/ref_client.py`), which the runner used until the SIM build landed. The reference client follows the contract 1:1 — your build can therefore be verified against the same scenarios without changes.
 
@@ -185,15 +182,12 @@ When your build lands, the same scenarios must run green **without changes** to 
 * No contact with the physical device (no network, no telnet, no `/dev/ttyS1` on the device).
 * No change to the device build when `MERAKIPLUS_SIM` is not set (guarantee: byte-identical behavior).
 * No new config fields, no writes to wifi/ssid/password, no OTA, no word26/27/30≠0 (the frame policy in v6 is already correct — the sim rejects and logs).
-* No touching the `sim/` files (the test work stream's property) — feedback is given via `UI_v6.md`/a message, and the contract is adjusted here.
-
-*— test work stream, 2026-11-17. The contract is minimal, backward compatible and already proven by the reference client (22 scenarios, 107 self-test checks).*
 
 ---
 
 ## ADDENDUM v6.4 — from the UI work stream: how merakiplus's SIM build fulfills the contract
 
-**Date:** 2026-11-17 · **Written by:** the design/UI work stream (owner of `merakiplus.c`) · **Applies to:** `workspace/merakiplus.c` v6.4, `build/merakiplus_sim`.
+**Applies to:** `src/merakiplus.c` v6.4, `build/merakiplus_sim`.
 The contract above is unchanged. This addendum documents (A) where the SIM build deviates or clarifies, (B) the fields and hooks that were added, (C) where the reference client and the real UI behave differently — and how the runner handles it — (D) the additive changes in `run_e2e.py` and (E) findings for the test work stream. Details and rationale: `workspace/UI_v6.md` §13 + CHANGES-v6.4.
 
 ### A. Deviations and clarifications
@@ -262,11 +256,9 @@ A raw run against the real UI: 17/22 scenarios (matrix 172/188; the 26 checks th
 * **`regs` in the reference client** lacks words 3, 6, 16, 22 and 24, so `word` checks on them pass on a missing key (the runner reads it as 0). The SIM build exports them; all also pass with real values.
 * **`sim/play.py`** already uses the `layout` hook against the SIM build (PLAY.md). The UI language can also be changed without restarting the UI: write the language file and send `config_reload` (it rereads the language file), or `save {"param":"ui_language","value":0|1}`.
 
-*— design/UI work stream, 2026-11-17 (v6.4). The device was not contacted; `boot/` was not touched; in `sim/` only `run_e2e.py` (additive) and this addendum were changed.*
-
 ## ADDENDUM v6.5 — from the UI work stream: boot push on the device, activity guard, RX resync
 
-**Date:** 2026-11-17 · **Written by:** the design/UI work stream · **Applies to:** `workspace/merakiplus.c` v6.5, `build/merakiplus_sim`.
+**Applies to:** `src/merakiplus.c` v6.5, `build/merakiplus_sim`.
 The contract and ADDENDUM v6.4 are unchanged. Details: `workspace/UI_v6.md` CHANGES-v6.5.
 
 ### A. The SIM build's behavior is unchanged
@@ -286,16 +278,13 @@ The contract and ADDENDUM v6.4 are unchanged. Details: `workspace/UI_v6.md` CHAN
 
 ### C. Findings for the test work stream
 
-* **`sim/rx_stall_repro.py` was run against both binaries** (`workspace/sim_e2e.py --only rxstall` → `sim/reports/v6.5/rx_stall.txt`): v6.5 = *verified* (never OFFLINE, `rx_resync` = 1); a SIM binary built from `merakiplus_v6_4.c` = about 4 s without RX (3.98 / 4.01 s), OFFLINE after about 1.3 s. `stall_s` for v6.5 is the measurement's floor (a 0.6 s plateau window); the recovery itself is 0 ms for an impossible length (self-test).
 * **The stall can be triggered without bit errors in the length byte:** a stray `AA 55` immediately in front of a valid frame (`AA 55 AA 55 83 …`) is read by v6.4 as command `AA` with length `0x83` = 131 words. This is covered in merakiplus's self-test (9 "worst" prefixes), but not by a sim injection. Proposal: an inject type that sends a given prefix (`"prefix": "aa55"`, `"aa5503"`, `"aa5508"`) right before the next reply.
 * **The sim starts with the config preloaded** (`config_to_words` in `__init__` and `do_reboot`), i.e. as if the stock UI had already boot-pushed. For a "slot B boot", `sim_e2e.py` sets the controller's start values (registermap §2) with `set_reg` before the UI is started. Proposal: a sim option `--mcu-defaults` (and let `reboot` give the start values), so scenarios can express it.
 * **The default profile:** `workspace/sim_e2e.py` now runs without `--ui-profile`, i.e. with the runner's own default (`sim/sim_ui_profile-ui.json`). The v6.4 profile file is no longer used and can be dropped.
 
-*— design/UI work stream, 2026-11-17 (v6.5). The device was not contacted; `boot/`, `sim/scenarios/`, `sim/mcu_sim.py` and `sim/run_e2e.py` were not touched; in `sim/` only this addendum and `reports/v6.5/` are new.*
-
 ## ADDENDUM v6.6 — from the UI work stream: phase fields (two steam paths, concurrent phases), clock offset, re-push after an MCU restart
 
-**Date:** 2026-11-17 · **Written by:** the design/UI work stream · **Applies to:** `workspace/merakiplus.c` v6.6, `build/merakiplus_sim`.
+**Applies to:** `src/merakiplus.c` v6.6, `build/merakiplus_sim`.
 The contract and ADDENDUM v6.4 / v6.5 are unchanged. Details: `workspace/UI_v6.md` CHANGES-v6.6.
 
 ### A. Unchanged
@@ -326,11 +315,9 @@ The contract and ADDENDUM v6.4 / v6.5 are unchanged. Details: `workspace/UI_v6.m
 * **`reboot` still preloads the config** (as if the stock UI had boot-pushed). For the re-push test `sim_e2e.py` sets the start values (registermap §2) with `set_reg` right after `reboot`. The proposal from ADDENDUM v6.5 C about `--mcu-defaults` stands.
 * **The runner has no generic state field assert** (e.g. `{"kind":"state","path":"steam.kind","value":"wand","t0":…,"t1":…}`). With it the new fields could be asserted in the scenario files instead of in `sim_e2e.py`.
 
-*— design/UI work stream, 2026-11-17 (v6.6). The device was not contacted; `boot/`, `sim/scenarios/`, `sim/mcu_sim.py` and `sim/run_e2e.py` were not touched; in `sim/` only this addendum and `reports/v6.6/` are new.*
-
 ## ADDENDUM v6.6-calibration — from the test work stream: mcu_sim calibrated against STEAMLIVE (two steam paths, flush, concurrent phases)
 
-**Date:** 2026-11-17 · **Written by:** the test work stream (owner of `sim/`) · **Applies to:** `sim/mcu_sim.py`, `sim/scenarios/`, `sim/selftest.py`, `sim/ref_client.py`.
+**Applies to:** `sim/mcu_sim.py`, `sim/scenarios/`, `sim/selftest.py`, `sim/ref_client.py`.
 The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full documentation: `sim/reports/v6.6-calibration/REPORT.md`.
 
 ### A. The sim now supports the two steam paths + concurrent phases (answer to the v6.6 addendum C.2)
@@ -354,8 +341,6 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 * **The suite: 25/25 scenarios · 644/644 checks** in raw EN + raw DA (V6.6 binary, md5 5658cfc3…) + REF profile (20 overrides). `steam_auto` 30/30 deterministic.
 * `sim/run_e2e.py` was **not** changed; `workspace/*` and `boot/` were not touched.
 
-*— test work stream, 2026-11-17 (v6.6-calibration). The device was not contacted; everything is local against the STEAMLIVE measurements.*
-
 ---
 
 ## ADDENDUM v6.7/v6.8 — from the UI work stream: network guard (Wi-Fi model), word 113 in the boot push, no REVERT button
@@ -368,8 +353,6 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 * **New hook `net {name}`:** `kill | ip_drop | if_down | cold | ap_down | ap_up | status` — only affects the SIM build's MODEL of wlan0/wpa_supplicant/udhcpc (no network on the host). The network guard writes `<sandbox>/appconfigs/wpa_supplicant.conf` and `<sandbox>/tmp/merakiplus_net.log` on bring-up.
 * **`layout`:** `revert` is gone (v6.8: the REVERT button on HOME has been removed; no scenario used it).
 * **Boot push:** word 113 is sent as the stock UI's recorded boot push: `(preInfusionTime<<8) | 0` (GROUND-TRUTH.md). The SAVE path (sub113) is unchanged `time<<8 | breakTime` — `settings_save_matrix`'s 1541 expectations still apply.
-
-*— UI work stream, 2026-11-17 (v6.7/v6.8). Reports: `sim/reports/v6.7-v6.8/`.*
 
 ## ADDENDUM v6.9 — from the UI work stream: display conditioning, stable weight source, weight dead band
 
@@ -385,8 +368,6 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 
 ### C. For the test work stream
 * Scenario asserts on `shown.hero` during a ramp must take into account that the hero lags about 0.3 s behind the raw value (median-3 + EMA 0.25). At DONE and other phase changes it snaps to raw. No existing scenario is affected (E2E results in `sim/reports/v6.9/`).
-
-*— UI work stream, 2026-11-17 (v6.9). Reports: `sim/reports/v6.9/`.*
 
 ## ADDENDUM v6.13 — from the test work stream: manual STOP in mcu_sim (words 16/19/22/6) + stop scenarios
 
@@ -413,13 +394,11 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 * **New scenarios** (auto-discovered in `sim/scenarios/`): `stop_water` (14 s), `stop_brew` (20 s, stop in the middle of the extraction), `stop_grind` (14 s), `stop_control_auto` (15 s, no stop write → auto-stop unchanged). All assert: the stop frame byte for byte, ACK, bits cleared ≤ 0.5 s, weight/flow ramp stopped, post/drip/pulse run, `stop.ok≥1`, toast STOP/STOPP, READY at the end.
 * The `--quick` subset is unchanged (the stop scenarios are run specifically: `--scenario stop_water` or `--all`).
 
-*— test work stream, 2026-11-18 (v6.13-sim). Local only; the device was not touched; `workspace/*` and `boot/` were not touched. Reports: `sim/reports/v6.13-sim/`.*
-
 ---
 
 ## ADDENDUM v6.14-sim — from the test work stream: MCU sleep/wake in mcu_sim (word0=0 → silent; button/alarm → reboot + re-push)
 
-**Date:** 2026-11-18 · **Written by:** the test work stream (owner of `sim/`) · **Applies to:** `sim/mcu_sim.py`, `sim/ref_client.py`, `sim/run_e2e.py`, `sim/selftest.py`, `sim/scenarios/`.
+**Applies to:** `sim/mcu_sim.py`, `sim/ref_client.py`, `sim/run_e2e.py`, `sim/selftest.py`, `sim/scenarios/`.
 **Background:** `sim/reports/v6.14/SIM_HANDOFF.md` — on a HOLD of the power button merakiplus v6.14 sends cmd8 (alarm 0/0/0) + cmd6 sub0 len2 [0,0] and expects an MCU that goes to sleep (UI_v6 §19). Now modeled. The contract above is **unchanged**; the v6.14 SIM build had already implemented the UI side (the `key` hook + `power` in the state JSON).
 
 ### A. New in `sim/mcu_sim.py` (the MCU model, MEM03 sleep task 0x2F52 / reset 0x326)
@@ -443,13 +422,11 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 * **New scenarios** (auto-discovered): `power_off_wake` (55 s: power off → silent sleep for 34 s → sim button hold → reboot to factory defaults → re-push restores the config → PowerOn/HOME/READY) + `power_during_activity` (42 s: a hold during a brew is blocked with a toast and no frames, the brew auto-stops undisturbed, a new hold after the brew powers off normally). Both green against the **v6.14 SIM build** (EN+DA) and the **reference client** (REF profile).
 * The `--quick` subset is unchanged (the power scenarios are run specifically: `--scenario power_off_wake` or `--all`).
 
-*— test work stream, 2026-11-18 (v6.14-sim). Local only; the device was not touched; `workspace/*` and `boot/` were not touched. Reports: `sim/reports/v6.14-sim/`.*
-
 ---
 
 ## ADDENDUM v6.15 — the HOME graph resets on activity start (state.chart fields, expect kind `chart`)
 
-**Date:** 2026-11-19 · **Applies to:** `sim/run_e2e.py`, `sim/scenarios/graph_reset.json`, `sim/sim_ui_profile-ref.json`. The contract above is **unchanged**; everything here is additive.
+**Applies to:** `sim/run_e2e.py`, `sim/scenarios/graph_reset.json`, `sim/sim_ui_profile-ref.json`. The contract above is **unchanged**; everything here is additive.
 
 * **merakiplus SIM build, state JSON:** `chart` keeps its v6.9 fields and adds `buf` (samples in the graph ring), `w_max` / `w_top` (the weight line's maximum and axis top in brew/water mode, 0.1 g; 0 in other modes), `resets` (idle → active clears since start), `reanchors` (re-clears within 1.5 s of a start: late tare / late weight-source latch) and `act_ms` (ms since the current curve started, −1 = none). Display only: `regs`/`regs_s` stay raw.
 * **Expect kind `chart`** (`run_e2e.py`): `{"kind":"chart","t0":…,"t1":…,"field":"buf","min":…,"max":…,"mode":"any"?}` — every sample in the window that has `chart.<field>` must be in `[min,max]` (`"mode":"any"`: at least one). Extra keys (e.g. `"label"`) are ignored by the evaluator and let profiles match one expectation exactly.
@@ -457,12 +434,11 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 * **REF profile:** the reference client has no HOME graph, so `sim_ui_profile-ref.json` replaces the 6 `chart` expectations 1:1 with phase/word checks for the same windows (`phase` READY/PRE/STEAM, `phase_hold` EXT, `word_hold`/`word_min_seen` 39). Green against the reference client (21/21).
 * `--quick` is unchanged (run `--scenario graph_reset` or `--all`).
 
-
 ---
 
 ## ADDENDUM v6.16 — clock, planned pre-heat and auto off (state.clock / state.sched, `ui_env`, expect kind `state`)
 
-**Date:** 2026-11-19 · **Applies to:** `sim/run_e2e.py`, `sim/mcu_sim.py`, `sim/scenarios/{time_display,timemode_stock_parity,schedule_prewarm}.json`. The contract above is **unchanged**; everything here is additive.
+**Applies to:** `sim/run_e2e.py`, `sim/mcu_sim.py`, `sim/scenarios/{time_display,timemode_stock_parity,schedule_prewarm}.json`. The contract above is **unchanged**; everything here is additive.
 
 * **merakiplus SIM build, state JSON:** `clock` = `{utc, valid, local "YYYY-MM-DDTHH:MM:SS", wday, timemode, tz, dst, shown}` (`shown` = HOME's top line, stock `update_time` format) and `sched` = `{preheat, at "HH:MM", repeat once|daily|mon-fri|sat-sun, auto_off (min), once_at, file, alarm [d,h,m] (what a power-off would send now), next_utc, armed [d,h,m]|null (last pre-arm sent), arm_sent, arm_ack, idle_s, auto_offs, home (HOME's pre-heat line)|null}`.
 * **merakiplus SIM build, environment:** `MERAKIPLUS_SIM_CLOCK=YYYY-MM-DDTHH:MM:SSZ` sets the UI's UTC wall clock at start (it then runs in real time); `MERAKIPLUS_SCHEDFILE` overrides the schedule file (default `<sandbox>/new_customer/merakiplus/schedule`). **ctrl:** `{"cmd":"clock","utc":"…Z"}` jumps the clock, `{"cmd":"clock","advance_s":N}` moves it; `save` accepts `preheat`, `preheat_at` (minutes after midnight, step 5), `preheat_repeat` (0 once, 1 daily, 2 Mon–Fri, 3 Sat–Sun), `auto_off` (0..4 = off/15/20/30/60 min).
@@ -473,12 +449,11 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 * `--quick` is unchanged.
 * **Timing margin (v6.16):** in `power_during_activity` (second hold) and `schedule_prewarm` the button release moved from 1.6 s to 2.1 s after the press. The power-off fires at 1.5 s of hold regardless of the release; with 1.6 s a ctrl call delivered ~270 ms late on a busy CI runner turned the hold into a short press (full-E2E DA run on 697961b). Checks and windows are unchanged.
 
-
 ---
 
 ## ADDENDUM v6.17 — IA consolidation: one page per feature, SYSTEM in sections (state.tab / state.shown, `page`, `layout`)
 
-**Date:** 2026-11-20 · **Applies to:** `src/merakiplus.c` (SIM build), `sim/scenarios/{ia_navigation,feature_page_start,activity_takes_home}.json`, `sim/play_viewer.html`. The §3 `page` keys are **unchanged** (`home | settings | detail | sys | diag | bye | off`): the four feature pages and SYSTEM all report `"settings"`. Background: `docs/ux-audit-v617.md`.
+**Applies to:** `src/merakiplus.c` (SIM build), `sim/scenarios/{ia_navigation,feature_page_start,activity_takes_home}.json`, `sim/play_viewer.html`. The §3 `page` keys are **unchanged** (`home | settings | detail | sys | diag | bye | off`): the four feature pages and SYSTEM all report `"settings"`. Background: `docs/ux-audit-v617.md`.
 
 * **State `tab`** is now `home | grind | brew | water | steam | system | diag` (v6.4–v6.16: `home | brew | steam | system | diag`). Nothing in the existing scenarios read it.
 * **State `shown` on a list page** (`page: "settings"`): `title` (the page's title in the UI language), `rows` (rows in the list right now), `scroll`, **`live`** (the line under the title: live values, or the reason a start is blocked) and **`section`** (`display | clock | schedule | stock`, `null` when SYSTEM is closed or on a feature page). SYSTEM closed = 5 rows (4 section headers + DIAGNOSTICS).
@@ -488,12 +463,11 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 * **Scenarios** (all `ui_only`): `ia_navigation` (34 s, 45 checks; real taps through HOME → BREW page → editor → back, SYSTEM sections, DIAGNOSTICS and back — no frame, no config write), `feature_page_start` (43 s; a brew started with HOLD TO START on the BREW page = the `brew` scenario's expectations shifted by 2.15 s), `activity_takes_home` (22 s; the GRIND page is open when the wand starts steam → HOME; SYSTEM stays).
 * `--quick` is unchanged (idle, brew, steam_auto, no_ack, out_of_spec).
 
-
 ---
 
 ## ADDENDUM v6.18 — sound: start jingle + per-boiler ready tones (state.audio, `boilers` event, `sim.init_events`, `sandbox_files`)
 
-**Date:** 2026-11-21 · **Applies to:** `src/merakiplus.c` (SIM build), `sim/mcu_sim.py`, `sim/run_e2e.py`, `sim/play.py`, `sim/play_viewer.html`, `sim/scenarios/audio_{boiler_ready,muted,power_cycle,sound_off}.json`. The contract above is **unchanged**; everything here is additive. Background: [docs/audio.md](../docs/audio.md).
+**Applies to:** `src/merakiplus.c` (SIM build), `sim/mcu_sim.py`, `sim/run_e2e.py`, `sim/play.py`, `sim/play_viewer.html`, `sim/scenarios/audio_{boiler_ready,muted,power_cycle,sound_off}.json`. The contract above is **unchanged**; everything here is additive. Background: [docs/audio.md](../docs/audio.md).
 
 * **merakiplus SIM build, state JSON `audio`:** `mode` (`off | on | stock`), `ready_mask` (0 off, 1 brew, 2 steam, 3 both), `vol` (config `volume` capped at 70), `machine` (0 = no link, decision held · 1 = off/asleep/turning on · 2 = on), `armed` / `ready` (`[extract, steam]`), `cold_boot`, per event `n_<event>` (detected) and `played_<event>` for `start_jingle`, `boiler_ready_extract`, `boiler_ready_steam`, `preview`; `n_suppressed` (dropped during an activity), `n_muted` (volume 0), `n_off` (SOUND / READY TONE off); `log` = the last 8 events oldest first as `event:outcome,…` (outcomes `played | off | muted | suppressed | noplayer | dropped`); `file` (what the speaker would get); `last`. The SIM plays nothing. `regs` now also lists words **62** and **63**.
 * **merakiplus SIM build:** `MERAKIPLUS_SOUNDFILE` overrides the sound file (default `<sandbox>/new_customer/merakiplus/sound`); a cold display boot is read from `<sandbox>/proc/uptime` (< 120 s). **ctrl `save`** accepts `sound` (0..2) and `ready_tone` (0..3); `layout` has the row targets `sound` / `ready_tone` (and `volume`, now in `sec_display`).
@@ -505,7 +479,7 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 
 ## ADDENDUM v6.20 — steam during a brew (relaxed steam guard, HOLD·STEAM, sim: brew during steam + heater rule)
 
-**Date:** 2026-11-22 · **Applies to:** `src/merakiplus.c` (SIM build), `sim/mcu_sim.py`, `sim/selftest.py`, `sim/scenarios/concurrent_brew_steam.json` (rewritten), `sim/scenarios/concurrent_brew_steam_stops.json` + `concurrent_steam_blocked.json` (new). Everything is additive. Background: [docs/concurrent-brew-steam.md §12](../docs/concurrent-brew-steam.md#12-implementation-v620).
+**Applies to:** `src/merakiplus.c` (SIM build), `sim/mcu_sim.py`, `sim/selftest.py`, `sim/scenarios/concurrent_brew_steam.json` (rewritten), `sim/scenarios/concurrent_brew_steam_stops.json` + `concurrent_steam_blocked.json` (new). Everything is additive. Background: [docs/concurrent-brew-steam.md §12](../docs/concurrent-brew-steam.md#12-implementation-v620).
 
 * **merakiplus SIM build:** ctrl `action` `steam` now **starts** steam while a brew (PRE/EXT) is the only activity (before: guard `TX_G_BUSY`); steam during grind / hot water / steam and every other start during an activity still answer `ok:false` with the guard id. **State JSON `stop.steam_hold`:** `"on"` (HOLD·STEAM shown and a hold would start steam), `"dim"` (shown, the guard says no), `null` (not shown). `stop.btns` is unchanged (`["brew"]` while HOLD·STEAM is in the right-hand slot). **`layout`** lists `steam_hold` (the right-hand 160 × 60 slot) next to `brew_stop` (left-hand slot) while it is shown.
 * **`mcu_sim.py`:** (1) a brew trigger (word 9 + word 22 = 1) is accepted while steam runs (mode `steam`), as the MCU's brew-ctl does; the steam bits stay set. Grind / water triggers during steam are still not consumed. (2) **Heater rule for latched steam during a brew** (MCU heater task 0x3502): steam boiler word 47 falls 6.5 units/s with no steam-heater slot until it is below target − 100 (target by gear word 14: 1200/1250/1300, else 1350; none during phase-controlled pre-infusion), then work_sta **bit 13** (`0x7327`) and cur1 ≈ 7950 until the target; the brew keeps words 51/52. Steam alone and the wand flush are unchanged. `sim/selftest.py` T15 (3 checks) → 195/0.
@@ -513,15 +487,14 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 
 ## ADDENDUM v6.19 — sound: no ready tone at a power-on with hot boilers (scenarios only)
 
-**Date:** 2026-11-21 · **Applies to:** `sim/scenarios/audio_boot_hot_no_ready.json`, `sim/scenarios/audio_cold_to_hot_ready.json` (new), `sim/scenarios/audio_power_cycle.json` (expectations). The contract above, `mcu_sim.py`, `run_e2e.py`, `play.py` and the state JSON are **unchanged**. Background: [docs/audio.md §2.6](../docs/audio.md#26-power-on-with-hot-boilers-v619).
+**Applies to:** `sim/scenarios/audio_boot_hot_no_ready.json`, `sim/scenarios/audio_cold_to_hot_ready.json` (new), `sim/scenarios/audio_power_cycle.json` (expectations). The contract above, `mcu_sim.py`, `run_e2e.py`, `play.py` and the state JSON are **unchanged**. Background: [docs/audio.md §2.6](../docs/audio.md#26-power-on-with-hot-boilers-v619).
 
 * **Rule under test:** at every "on" (cold boot of the display, OFF → on, sleep → wake) a boiler already at heat stage 100 counts as announced — only the start jingle plays; a ready tone needs a cold → hot transition during the session.
 * **Scenarios** (all `ui_only`): `audio_boot_hot_no_ready` (42 s, 26 checks: cold boot with both boilers hot → jingle only, latches `[0,0]`; sleep → wake while hot → second jingle, still no ready event; the extract boiler cools to 65 °C → `armed [1,0]` → heats up → its tone once; no UART write), `audio_cold_to_hot_ready` (38 s, 22 checks: boot hot → jingle only; both boilers go cold at 6 s → armed → extract tone, then the steam tone, each once). `audio_power_cycle` now expects the jingle only at both power-ons and no ready event (25 checks). Green EN + DA; the three fail against the v6.18.1 SIM build.
 
-
 ## ADDENDUM v6.22 — water dosing gate + manual hot water (state.water, `mcu_version` event, word 19 alone starts water)
 
-**Date:** 2026-11-22 · **Applies to:** `src/merakiplus.c` (SIM build), `sim/mcu_sim.py`, `sim/selftest.py`, `sim/scenarios/dosing_{version_detect,gated_old_mcu,scale_fault}.json` (new). Everything is additive; the contract above is unchanged. Background: [docs/water-dosing-compat.md §10–§11](../docs/water-dosing-compat.md#11-implementation-v622).
+**Applies to:** `src/merakiplus.c` (SIM build), `sim/mcu_sim.py`, `sim/selftest.py`, `sim/scenarios/dosing_{version_detect,gated_old_mcu,scale_fault}.json` (new). Everything is additive; the contract above is unchanged. Background: [docs/water-dosing-compat.md §10–§11](../docs/water-dosing-compat.md#11-implementation-v622).
 
 * **Baseline:** words 80..87 = `"V5.1.4"` (ASCII, lo byte first) and 88..95 = the same copy — already in `SENSOR_BASELINE`, so every existing water scenario (`hotwater`, `stop_water`, `stop_control_auto`, `activity_takes_home`, `concurrent_steam_blocked`, `replay_v2`, `settings_save_matrix`) keeps its meaning.
 * **`mcu_sim.py` — event `mcu_version`:** `{"type":"mcu_version","version":"V5.1.2"}` (copy = the same), `"copy":"V5.1.3"` (mismatch), `"copy":null` (88..95 untouched), `"version":""` (not reported). Survives a controller reset. Logged `mcu_version` (`dosing` = the stock rule `> 5.1.2`). A write of word 16 ≠ 0 while the reported version is not > 5.1.2 is logged **`legacy_word16`**.
@@ -532,7 +505,7 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 
 ## ADDENDUM v6.23 — auto off default 30 min (state.sched.auto_off)
 
-**Date:** 2026-11-23 · **Applies to:** `sim/scenarios/schedule_prewarm.json` (additive expectations only). The contract above is unchanged.
+**Applies to:** `sim/scenarios/schedule_prewarm.json` (additive expectations only). The contract above is unchanged.
 
 * **merakiplus SIM build, state JSON `sched`:** `auto_off` is **30** when the sandbox has no schedule file (v6.16–v6.22: 0); `file` is `default` until the first SAVE.
 * **`schedule_prewarm`:** + 4 state checks (mode `all`): `sched.auto_off = 30` and `sched.file = "default"` in [1.0, 1.8] s, `sched.auto_off = 30` and `sched.file = "file"` in [4.5, 6.0] s. They fail against a v6.22 SIM build (39/41).
@@ -540,7 +513,7 @@ The contract and ADDENDUM v6.4/v6.5/v6.6 (UI work stream) are unchanged. Full do
 
 ## ADDENDUM v6.24 — water tank messages (state.err, fault_water_tank)
 
-**Date:** 2026-11-25 · **Applies to:** the merakiplus SIM build's state JSON (one additive key) and the new scenario `sim/scenarios/fault_water_tank.json`. The contract above is unchanged.
+**Applies to:** the merakiplus SIM build's state JSON (one additive key) and the new scenario `sim/scenarios/fault_water_tank.json`. The contract above is unchanged.
 
 * **merakiplus SIM build, state JSON `err`:** `null` while words 34/35/36 are all 0; otherwise `{"id": "<TX_ER_…>", "code": "E1|E2|E3|?"}` — the string id of HOME's error sub-line (`err_id()`, language-neutral) and the dimmed code. v6.24 adds `TX_ER_E3_TANK` (word 36 & `0x8000`), `TX_ER_E3_LOW` (word 36 & `0x0001`), `TX_ER_E2_NOFLOW` (word 35 & `0x8000`) after the existing ids; every other unmapped bit stays `TX_ER_UNKNOWN` / `?`.
 * **`fault_water_tank`** (`ui_only`, 22 s, 35 checks): `fault` events `e3 = 32768` (3–7 s), `e3 = 1` (10–13 s), `e2 = 32768` (16–19 s) via the existing `mcu_sim.py` fault injection; asserts `err.id` / `err.code`, `shown.sub` contains `TANK` (true in EN and DA) and never `UNKNOWN` / `UKENDT` while the tank is missing, `toast.id = TX_G_ERROR` for a brew start with no frame sent, READY + `err = null` after each fault. Fails against the v6.23 SIM build (22/35).

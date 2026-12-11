@@ -1,7 +1,6 @@
 # Changelog
 
-All notable changes to Meraki+. Details (with evidence, frames and test figures) are in
-[docs/dev/UI_v6.md](docs/dev/UI_v6.md) under *CHANGES-v6.x*. All dates are 2026.
+All notable changes to Meraki+. All dates are 2026.
 
 ## Unreleased — shot time while brewing
 **While brewing, the big number is the shot time.** Display only: no new frame, no new string. Built on v6.27. Not yet verified on a machine. Details: [docs/ui-guide.md](docs/ui-guide.md) (HOME per phase).
@@ -429,7 +428,7 @@ nothing changes. Details: [docs/time-scheduling.md §5.1](docs/time-scheduling.m
   The 588 / 0 also holds as a 32-bit ARMv7 binary (EN + DA). `schedule_prewarm` asserts `sched.auto_off = 30` before
   and after the first save (41/41; 39/41 against the v6.22 SIM). Full E2E **51/51 EN** and **51/51 DA**, quick E2E 5/5,
   `sim/selftest.py` 204/0, installer suite 140/140, launcher tests (96 power-cut states), switcher 55/0, hygiene +
-  bin/ drift OK (official zig 0.17.1). Details: [docs/dev/UI_v6.md CHANGES-v6.23](docs/dev/UI_v6.md#changes-v623).
+  bin/ drift OK (official zig 0.17.1).
 - **Not yet on a machine.**
 
 ## [6.22] — 2026-11-22
@@ -655,7 +654,7 @@ Audio feedback: a start jingle and **one ready tone per boiler**. The stock audi
   ([docs/audio.md](docs/audio.md#3-hardware-check-and-the-v6181-fix)).
 
 ## [6.17] — 2026-11-20
-A UX audit of v6.16 and the redesign it led to: [docs/ux-audit-v617.md](docs/ux-audit-v617.md).
+A UX audit of v6.16 and the redesign it led to (the resulting page map: [docs/ui-guide.md §3](docs/ui-guide.md)).
 **Display and navigation only** — no UART frame, guard, limit or timing changed.
 ### Changed
 - **One page per function instead of settings lists.** Tap the grind / brew / water / steam icon on HOME
