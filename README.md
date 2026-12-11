@@ -7,7 +7,7 @@
 
 <p align="center">
   <img src="screenshots/home-ready-en.png" width="220" alt="HOME screen, ready">
-  <img src="screenshots/brew-extraction.png" width="220" alt="Brewing: extraction with weight, time, pressure estimate and flow">
+  <img src="screenshots/brew-extraction.png" width="220" alt="Brewing: extraction with shot time, weight, pressure estimate and flow">
   <img src="screenshots/hotwater-stopped.png" width="220" alt="Hot water stopped manually">
 </p>
 
@@ -130,7 +130,7 @@ available to go back to.
   reports the stop.
 - **One page per function** — tap the grind / brew / water / steam icon to see that function's live values
   and settings and a labelled **HOLD TO START**; the icons on HOME show what they will do (*18.5 G*, *36 G*, …).
-- **Live brew view** — weight in the cup, time, flow and a **pressure estimate** (≈bar); a
+- **Live brew view** — the shot time as the big number, weight in the cup, flow and a **pressure estimate** (≈bar); a
   calm graph (median + EMA) and a weight dead band, so the numbers do not flicker.
 - **Steam while you brew** (v6.20) — during a shot, hold **HOLD·STEAM** next to STOP BREW to start the
   milk steam at the same time. The controller runs both, keeps its own heater limits (only one heater at a

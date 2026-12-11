@@ -6094,7 +6094,7 @@ static int gauge_kind(int ph){ switch(ph){ case PH_GRIND: case PH_WATER: return 
 typedef struct { int ph,eff; uint32_t hi,lo; char hero[16]; const char*unit; char label[64],sub[80]; const char*sl[3]; char svv[3][16]; float gf,gmark,pf; int pvis;
                  int sk,conc; const char*chip,*badge;
                  char hint1[72]; const char*hint2,*hint3; uint32_t hc1; char hint2b[72]; char alab[4][16]; int clk, brand, scale;
-                 int res, chx; char chipb[48]; uint32_t lcol; } HomeM;   /* issue #15: res = the persistent result is shown (chip text in chipb, chip x, the added line's colour or 0) */
+                 int res, chx; char chipb[48]; uint32_t lcol; int tw; } HomeM;   /* issue #37: tw = the shot time is the hero, the weight is stat 0. issue #15: res = the persistent result is shown (chip text in chipb, chip x, the added line's colour or 0) */
                  /* v6.17: alab = each icon's target, drawn under it */   /* v6.11: empty-state hint in the chart area (only when the chart is inactive) */   /* v6.6: steam class, concurrent steam, chip text, steam marker (NULL = none) */
 /* the three stat labels per HOME state (the selftest measures each trio against the columns, in both languages) */
 enum { SS_IDLE=0, SS_BREW, SS_GRIND, SS_WATER, SS_STEAM, SS_BREW_M, SS_GRIND_M, SS_WATER_M, NSS };   /* _M: concurrent steam — the 3rd field is the milk temperature */
@@ -6250,6 +6250,13 @@ static void home_model(ms_t now){
             if(cd.raw) snprintf(m->svv[1],16,"%d",(int)lroundf(pd));   /* v6.10: the RAW view = word 51 as a raw number (label PRESSURE RAW) */
             else { float pb=p_bar(pd); if(pb<0) snprintf(m->svv[1],16,"%s",TR(TX_ST_PULSE)); else snprintf(m->svv[1],16,"%.1f",pb); }   /* v6.10: ≈bar, pulse > 20 bar = no number */
             snprintf(m->svv[2],16,"%u",reg[52]);
+            if(ph!=PH_DONE){                                        /* issue #37: while brewing the SHOT TIME is the hero — the weight stops itself
+                                                                     * (STOPS AT …), the time is what says grind finer / coarser. The weight moves
+                                                                     * to the first stat field; the ring keeps weight/target. DONE keeps the yield. */
+                snprintf(m->svv[0],16,"%s %s",m->hero,TR(TX_U_G));
+                snprintf(m->hero,sizeof m->hero,"%ld.%ld",(long)(el/1000),(long)((el%1000)/100)); m->unit=TR(TX_U_S);
+                snprintf(m->label,sizeof m->label,"%s",TR(TX_ST_TIME)); m->tw=1;
+            }
         } else {
             m->gf=clampf(fr/1.15f,0,1); m->gmark=1/1.15f;
             if(wm){ m->gf=clampf((float)w/WMAN_GAUGE,0,1); m->gmark=-1; }   /* v6.22: no target mark; the ring fills over WMAN_GAUGE */
@@ -6333,6 +6340,7 @@ static void home_model(ms_t now){
       int wml=water_manual(); if(wml) snprintf(m->alab[ACT_WATER],16,"%s",TR(TX_A_WATER_MAN));   /* v6.22 */
       fmt_t10(u,sizeof u,sv(S_STEAMT),0); snprintf(m->alab[ACT_STEAM],16,"%s\xC2\xB0",u);
       for(int k=0;k<4;k++){ static const int si[4]={S_GRINDW,S_BREWW,S_HOTW,S_STEAMT}; if(!SET[si[k]].loaded&&!(k==ACT_WATER&&wml)) snprintf(m->alab[k],16,"--"); } }
+    if(m->tw) m->sl[0]=TR(TX_ST_WEIGHT);                              /* issue #37 */
     if(cd.raw&&(ss==SS_BREW||ss==SS_BREW_M)) m->sl[1]=TR(TX_ST_PRAW);   /* v6.10: the RAW view shows raw numbers — so ≈BAR is not shown above them */
     m->chip=(ph==PH_STEAM)?steam_label(stm.kind):ph_name(ph);
     m->badge=m->conc?steam_label(m->sk):NULL;
@@ -9908,8 +9916,9 @@ static void st_phases(void){
     reg[39]=223; st_s0(0x5327,0,0x000D,1,523,t+=391); ui_frame(t);                 /* 240.193: wand ON */
     for(int q=0;q<14;q++){ st_s0(0x5327,0,0x000D,1,523,t+=100); ui_frame(t); }     /* v6.9: the hero is conditioned — let it settle at 22.3 (1.4 s is taken from the next gap) */
     { char h[16],m1[16]; fmt_fix(h,sizeof h,223,1); fmt_t10(a,sizeof a,523,1); snprintf(m1,sizeof m1,"%s\xC2\xB0",a); fmt_fix(a,sizeof a,sv(S_BREWW),1); snprintf(b,sizeof b,TR(TX_H_AUTOSTOP_G),a);
-      st_check("CONCURRENT: the brew's gauge/weight stays (hero 22.3 G, progress ring, AUTO-STOP AT 36.0 G), and the milk temperature is in the stat row (TIME · ≈BAR* · MILK 52.3°)",
-               stm.wand&&!strcmp(hm.hero,h)&&hm.unit==TR(TX_U_G)&&hm.pvis&&!strcmp(hm.sub,b)&&hm.sl[0]==TR(TX_ST_TIME)&&hm.sl[1]==TR(TX_ST_BAR)&&hm.sl[2]==TR(TX_ST_MILK)&&!strcmp(hm.svv[2],m1)); }
+      char hw[24]; snprintf(hw,sizeof hw,"%s %s",h,TR(TX_U_G));   /* issue #37: the hero is the shot time, the weight is the first stat field */
+      st_check("CONCURRENT: the brew's gauge/weight stays (hero = shot time, WEIGHT 22.3 G, progress ring, STOPS AT 36.0 G), and the milk temperature is in the stat row (WEIGHT · ≈BAR* · MILK 52.3°)",
+               stm.wand&&!strcmp(hm.svv[0],hw)&&hm.unit==TR(TX_U_S)&&hm.tw&&hm.pvis&&!strcmp(hm.sub,b)&&hm.sl[0]==TR(TX_ST_WEIGHT)&&hm.sl[1]==TR(TX_ST_BAR)&&hm.sl[2]==TR(TX_ST_MILK)&&!strcmp(hm.svv[2],m1)); }
     reg[39]=262; st_s0(0x5327,0,0x000D,1,669,t+=1473-1400); ui_frame(t); reg[39]=272; st_s0(0x5327,0,0x000D,1,695,t+=480); ui_frame(t);   /* 241.666 / 242.146: probe above 650 */
     { fmt_t10(a,sizeof a,695,1); char m1[16]; snprintf(m1,sizeof m1,"%s\xC2\xB0",a);
       int sk[2], sn=stop_btns(t,sk);   /* v6.13: the brew has its own STOP button — the wand still has none */
@@ -10445,18 +10454,19 @@ static void st_cond(void){
     { int ok=1; static const int V[]={2,-2,1,3,24}; static const char*const S[]={"0.0","0.0","0.0","0.3","2.4"};
       for(int q=0;q<5;q++){ reg[33]=0x1307; reg[51]=1300; reg[39]=(uint16_t)V[q]; sim_run(2500); st_chart_now();
           float cw=wdb(g_lastf(g_wd));
-          if(strcmp(hm.hero,S[q])||(abs(V[q])<3&&cw!=0.f)){ ok=0; printf("       brew, word39=%d: hero '%s' (expected '%s'), chart weight %.2f\n",V[q],hm.hero,S[q],(double)cw); } }
-      st_check("DEADBAND (brew: hero + chart weight): 0.2 / -0.2 / 0.1 g -> 0.0 and the chart line at 0; 0.3 g and 2.4 g are shown",ok); }
+          snprintf(b,sizeof b,"%s %s",S[q],TR(TX_U_G));
+          if(strcmp(hm.svv[0],b)||(abs(V[q])<3&&cw!=0.f)){ ok=0; printf("       brew, word39=%d: weight '%s' (expected '%s'), chart weight %.2f\n",V[q],hm.svv[0],b,(double)cw); } }
+      st_check("DEADBAND (brew: WEIGHT stat + chart weight): 0.2 / -0.2 / 0.1 g -> 0.0 and the chart line at 0; 0.3 g and 2.4 g are shown",ok); }
     { reg[39]=2; sim_run(1000); int raw=g_last(g_w)==2&&s16(39)==2&&reg[39]==2;
-      cd.raw=1; st_chart_now(); int rv=!strcmp(hm.hero,"0.2"); cd.raw=0; st_chart_now();
-      st_check("… display only: the ring buffer, reg[] and the state JSON's regs are raw (0.2 g); DIAGNOSE → GRAPH = RAW shows 0.2",raw&&rv&&!strcmp(hm.hero,"0.0")); }
+      cd.raw=1; st_chart_now(); int rv=!strncmp(hm.svv[0],"0.2 ",4); cd.raw=0; st_chart_now();
+      st_check("… display only: the ring buffer, reg[] and the state JSON's regs are raw (0.2 g); DIAGNOSE → GRAPH = RAW shows 0.2",raw&&rv&&!strncmp(hm.svv[0],"0.0 ",4)); }
     /* ---- (6) signed tare: 0xFFFD (-0.3 g) mixed with 0 / 2 / 0xFFFF — no smearing towards 6553.3 g ---- */
     sim_reset(); sim_tick=NULL; reg[33]=0x1107; reg[51]=358;
     { static const uint16_t T[]={0xFFFD,0x0000,0xFFFD,0x0002,0xFFFF,0xFFFD,0xFFFD,0x0000}; float lo=1e9f,hi=-1e9f; int ok=1;
       for(int q=0;q<80;q++){ reg[39]=T[q%8]; sim_run(100); float v=g_lastf(g_wd); if(v<lo) lo=v; if(v>hi) hi=v; if(g_last(g_w)<-3||g_last(g_w)>2) ok=0; }
       st_chart_now(); int cw=(int)lroundf(wdb(g_lastf(g_wd)));
       Cond u; cond_snap(&u,0); float um=0; for(int q=0;q<80;q++){ float v=cond_step(&u,(int)T[q%8],cd.a_chart); if(v>um) um=v; }   /* same filter on UNSIGNED words: that is what the sim bug looked like */
-      st_check("SIGNED TARE: word 39 = 0xFFFD/0/2/0xFFFF is filtered as -3..2 (shown -0.3..0.2 g) — never towards 65533; hero 0.0, chart weight 0",ok&&lo>=-3.01f&&hi<=2.01f&&!strcmp(hm.hero,"0.0")&&cw==0);
+      st_check("SIGNED TARE: word 39 = 0xFFFD/0/2/0xFFFF is filtered as -3..2 (shown -0.3..0.2 g) — never towards 65533; WEIGHT 0.0, chart weight 0",ok&&lo>=-3.01f&&hi<=2.01f&&!strncmp(hm.svv[0],"0.0 ",4)&&cw==0);
       printf("       signed: displayed %.2f..%.2f · same filter on unsigned words: up to %.0f (= %.1f g)\n",(double)lo,(double)hi,(double)um,(double)um/10);
       st_check("… control: the same filter on UNSIGNED words smears the tare out to > 1000 g — the test has teeth",um>10000); }
     sim_reset(); sim_tick=NULL;
@@ -11400,17 +11410,27 @@ static void st_stop(void){
              rej(6,W1(1),1,0,WJ_TRIG)&&rej(22,W1(1),1,0,WJ_TRIG)&&rej(16,W1(1),1,0,WJ_TRIG)&&rej(19,W1(1),1,0,WJ_TRIG));
     /* ---- (3) visible per phase + touch area >= 48 px + subline "· OR STOP" ---- */
     { static const struct { uint16_t ws; int kind; const char*nm; } P[]={{0x0141,ACT_GRIND,"grind 0141"},{0x1107,ACT_BREW,"pre-inf. 1107"},{0x1307,ACT_BREW,"extraction 1307"},{0x030B,ACT_WATER,"water 030B"}};
-      int ok=1, okw=1, oks=1;
+      int ok=1, okw=1, oks=1, okh=1;
       for(unsigned q=0;q<sizeof P/sizeof P[0];q++){
           t=st_home(); st_s0(P[q].ws,0,0x000C,0,300,t+=100); ui_frame(t); sn=stop_btns(t,sk);
           int br=P[q].kind==ACT_BREW, sx=br?160:240, w,h; st_hit_size(T_STOP,sx,372,t,&w,&h);   /* v6.20: during a brew STOP BREW is the left slot, HOLD · STEAM the right */
           printf("       %-17s STOP button: %s · touch area %d x %d px\n",P[q].nm,sn?TR(STOP_BTN[sk[0]]):"(none)",w,h);
           if(!(sn==1&&sk[0]==P[q].kind&&hit_test(sx,372,t)==T_STOP&&(hit_test(320,372,t)==T_STEAMH)==br&&hit_test(ACT_X[0],ACT_Y,t)!=T_ACT0&&hit_test(ACT_X[2],ACT_Y,t)!=T_ACT2)) ok=0;
           if(w<48||h<48) okw=0;
-          if(strncmp(hm.sub,stops,strlen(stops))||st_has(hm.sub,"\xC2\xB7")||sub_font(&hm)!=F_S) oks=0; }
+          if(strncmp(hm.sub,stops,strlen(stops))||st_has(hm.sub,"\xC2\xB7")||sub_font(&hm)!=F_S) oks=0;
+          { int n0=(int)strlen(hm.svv[0]), gw=n0>2&&!strcmp(hm.svv[0]+n0-2," G");   /* issue #37: brew = TIME hero + WEIGHT stat; grind / water keep the weight as the hero */
+            if(br?!(hm.tw&&hm.unit==TR(TX_U_S)&&!strcmp(hm.label,TR(TX_ST_TIME))&&hm.sl[0]==TR(TX_ST_WEIGHT)&&gw):(hm.tw||hm.unit!=TR(TX_U_G))) okh=0; } }
       st_check("STOP is shown during GRIND, PRE-INF., EXTRACTION and WATER (one STOP button; no start icons; v6.20: during a brew STOP BREW on the left, HOLD · STEAM on the right)",ok);
       st_check("touch: the STOP button's touch area is >= 48 x 48 px (232 x 60; brew 160 x 60)",okw);
-      st_check("the subline is the auto-stop expectation and nothing else ('STOPS AT 36.0 G' / 'STOPPER VED 36.0 G' in F_S — v6.13-v6.16: 'AUTO-STOP AT 36.0 G · OR STOP' in F_XS; the STOP button is right below)",oks); }
+      st_check("the subline is the auto-stop expectation and nothing else ('STOPS AT 36.0 G' / 'STOPPER VED 36.0 G' in F_S — v6.13-v6.16: 'AUTO-STOP AT 36.0 G · OR STOP' in F_XS; the STOP button is right below)",oks);
+      st_check("issue #37: during PRE-INF. and EXTRACTION the hero is the shot time (label TIME, unit S) and the weight is the first stat field (WEIGHT x G); GRIND and WATER keep the weight as the hero",okh); }
+    { sim_reset(); sim_run(400); sim_tick=tick_brew; sim_t0=sim_now; sim_run(19500); home_model(sim_now);
+      char e[24]; snprintf(e,sizeof e,"%ld.%ld",(long)((sim_now-act.t_act0)/1000),(long)(((sim_now-act.t_act0)%1000)/100)); int live=act.ph==PH_EXT&&hm.tw&&!strcmp(hm.hero,e);
+      int done=1, nd=0; for(int q=0;q<120;q++){ sim_run(100); home_model(sim_now); if(act.ph==PH_DONE){ nd++; if(hm.tw||hm.unit!=TR(TX_U_G)||(!hm.res&&hm.sl[0]!=TR(TX_ST_TIME))) done=0; } }
+      done=done&&!hm.tw&&hm.unit==TR(TX_U_G)&&!strcmp(hm.label,TR(TX_H_CUP));
+      printf("       brew at 19.9 s: hero %s %s · %d DONE frames · then %s %s (%s)\n",e,TR(TX_U_S),nd,hm.hero,hm.unit,hm.label);
+      sim_tick=NULL;
+      st_check("issue #37: the hero counts the brew time from the brew start (pre-infusion included); at DONE and on the result the yield is the hero again (IN THE CUP · G; a bare DONE frame has TIME in the stats, the result DOSE)",live&&done); }
     t=st_home(); st_s0(0x0101,0,0x000C,0,300,t+=100); ui_frame(t); sn=stop_btns(t,sk);
     st_check("idle (0101): no STOP button — the start icons are there",sn==0&&hit_test(ACT_X[0],ACT_Y,t)==T_ACT0&&hit_test(240,372,t)!=T_STOP);
     st_s0(0x4121,1,0x000C,0,300,t+=100); ui_frame(t); sn=stop_btns(t,sk);
