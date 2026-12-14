@@ -1,0 +1,63 @@
+{
+  "schema": "merakiplus.shot/1",
+  "source": "Meraki+",
+  "seq": 2,
+  "client_shot_id": "f0e2f630-967d-4c87-852b-fe80517bcab2",
+  "start_utc": "2026-11-25T07:17:03Z",
+  "clock_ok": true,
+  "uptime_s": 700.4,
+  "kind": "short",
+  "complete": true,
+  "completion_reason": "target_weight",
+  "completion_reason_source": "confirmed",
+  "duration_estimate_s": 14.8,
+  "timing_basis": "brew_start_to_stop",
+  "yield_at_stop_g": 39.1,
+  "settled_yield_g": 40.0,
+  "yield_settled": true,
+  "yield_settle_ms": 5000,
+  "yield_settle_reason": "stable",
+  "dose_g": 20.0,
+  "dose_source": "measured",
+  "dose_target_g": 20.0,
+  "yield_target_g": 40.0,
+  "brew_set_c": 93.0,
+  "pre_infusion": {
+    "enabled": 1,
+    "pressure_choice": 4,
+    "duration_setting_s": 6
+  },
+  "grind_workflow": {
+    "grind_setting": 14,
+    "grind_setting_source": "observed"
+  },
+  "bean": {
+    "coffee_id": "example-coffee",
+    "batch_id": "example-batch",
+    "name": "Example espresso",
+    "roaster": "Example Roaster",
+    "roast_date": "2026-11-16",
+    "opened_date": "2026-11-23"
+  },
+  "context": {
+    "session_id": "example-session",
+    "basket_id": "example-basket",
+    "grinder_id": "example-grinder",
+    "steam_during_brew": false
+  },
+  "goals": {
+    "dose_g": 20.0,
+    "yield_g": 40.0,
+    "time_min_s": 25.0,
+    "time_max_s": 30.0,
+    "dose_fixed": true,
+    "yield_fixed": true
+  },
+  "machine": {
+    "model": "gen1",
+    "controller_fw": "V5.1.4",
+    "ui_version": "6.26"
+  },
+  "grind_setting": 14,
+  "tasting": null
+}

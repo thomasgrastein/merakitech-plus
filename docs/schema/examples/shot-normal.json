@@ -1,0 +1,113 @@
+{
+  "schema": "merakiplus.shot/1",
+  "source": "Meraki+",
+  "seq": 1,
+  "client_shot_id": "225e0167-7c45-4fd0-b802-71f4ba036e21",
+  "start_utc": "2026-11-25T07:14:03Z",
+  "clock_ok": true,
+  "uptime_s": 520.4,
+  "kind": "espresso",
+  "complete": true,
+  "completion_reason": "target_weight",
+  "completion_reason_source": "confirmed",
+  "duration_estimate_s": 28.4,
+  "timing_basis": "brew_start_to_stop",
+  "yield_at_stop_g": 38.8,
+  "settled_yield_g": 40.1,
+  "yield_settled": true,
+  "yield_settle_ms": 5000,
+  "yield_settle_reason": "stable",
+  "dose_g": 20.0,
+  "dose_source": "measured",
+  "dose_target_g": 20.0,
+  "yield_target_g": 40.0,
+  "brew_set_c": 93.0,
+  "pre_infusion": {
+    "enabled": 1,
+    "pressure_choice": 4,
+    "duration_setting_s": 6
+  },
+  "grind_workflow": {
+    "grind_setting": 12,
+    "grind_setting_source": "observed"
+  },
+  "bean": {
+    "coffee_id": "example-coffee",
+    "batch_id": "example-batch",
+    "name": "Example espresso",
+    "roaster": "Example Roaster",
+    "roast_date": "2026-11-16",
+    "opened_date": "2026-11-23"
+  },
+  "context": {
+    "session_id": "example-session",
+    "basket_id": "example-basket",
+    "grinder_id": "example-grinder",
+    "steam_during_brew": false
+  },
+  "goals": {
+    "dose_g": 20.0,
+    "yield_g": 40.0,
+    "time_min_s": 25.0,
+    "time_max_s": 30.0,
+    "dose_fixed": true,
+    "yield_fixed": true
+  },
+  "machine": {
+    "model": "gen1",
+    "controller_fw": "V5.1.4",
+    "ui_version": "6.26"
+  },
+  "preinfusion_s": 6.0,
+  "first_drip_s": 7.5,
+  "grind_setting": 12,
+  "recipe_at_start": {
+    "schema": "merakiplus.recipe/1",
+    "recipe_kind": "effective",
+    "grind": {
+      "mode": "weight",
+      "dose_target_g": 20.0,
+      "grind_setting": 12
+    },
+    "brew": {
+      "yield_target_g": 40.0,
+      "brew_set_c": 93.0,
+      "pre_infusion": {
+        "enabled": 1,
+        "pressure_choice": 4,
+        "duration_setting_s": 6
+      }
+    }
+  },
+  "tasting": {
+    "overall": 8,
+    "sweetness": 4,
+    "bitterness": null
+  },
+  "curve": {
+    "fidelity": "full",
+    "stop_ms": 28400,
+    "t": [
+      0, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250,
+      250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250,
+      250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250,
+      250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250,
+      250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250,
+      250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250,
+      250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250,
+      250, 250, 150, 100, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250,
+      250, 250, 250, 250, 250, 250, 250, 150
+    ],
+    "weight": [
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 5,
+      4, 5, 4, 5, 5, 4, 5, 4, 5, 5, 4, 5, 4, 5, 5, 4,
+      5, 4, 5, 5, 4, 5, 5, 4, 5, 4, 5, 5, 4, 5, 4, 5,
+      5, 4, 5, 4, 5, 5, 4, 5, 4, 5, 5, 4, 5, 4, 5, 5,
+      4, 5, 4, 5, 5, 4, 5, 5, 4, 5, 4, 5, 5, 4, 5, 4,
+      5, 5, 4, 5, 4, 5, 5, 4, 5, 4, 5, 5, 4, 5, 4, 5,
+      5, 4, 3, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1,
+      1, 1, 0, 0, 0, 0, 0, 0
+    ]
+  }
+}

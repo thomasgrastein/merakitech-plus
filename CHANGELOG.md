@@ -275,6 +275,18 @@ Details: [docs/ui-guide.md](docs/ui-guide.md) §25.
   Only on controllers ≤ 5.1.2 (or an unreported version): > 5.1.2 tares the scale itself at every water start, so
   there is no idle offset there — the same version gate as AUTO water.
 
+## [Unreleased]
+
+### On the machine
+
+- Documentation update
+
+### Documentation
+
+- [Integration design](docs/integrations.md#510-records-across-files-mqtt-and-https) proposes a shared JSON
+  format for shot and recipe records, recording quality, tasting and local history. Includes a
+  [shot schema and reference records](docs/schema/README.md).
+
 ## [6.26] — 2026-12-03
 **Results that stay, CoffeeSense tags with the bean on HOME, and updates from the machine's own screen.**
 **Hardware status:** tested on a machine by the maintainer (reported 2026-12-03). Individual results of the hardware plans
