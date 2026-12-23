@@ -663,14 +663,14 @@ unchanged. Background: [docs/presets-spec.md](../docs/presets-spec.md) §4–§7
 * **The one config write outside the settings rows:** CONNECT on SYSTEM › WI-FI writes `ssid`, `password` and
   `wifionoff`=1 to `config.json` in one save (same backups, tmp → verify → rename and log as `cfg_set_int`; the log has
   lengths only). Every other path still leaves these keys alone.
-* **State JSON `shown`** (view `sys`): `x` adds `wifi` (the view) and `wifi_connect` (CONNECT TO). `shown.kbd` gains
-  `caps` (bool) and, for the password, `reveal` (bool: the eye shows the text on screen); `num` is now the layer number
-  (0 letters, 1 `123`, 2 `#+=`) instead of a bool; `field` is `wifi_password` for the password and `text` is one `*`
+* **State JSON `shown`** (view `sys`): `x` adds `wifi` (the view), `wifi_hidden` (OTHER NETWORK's notice) and `wifi_connect` (CONNECT TO). `shown.kbd` gains
+  `caps` (bool: the letters are capitals), `caps_lock` (bool: they stay so) and, for the password, `reveal` (bool: the eye shows the text on screen); `num` is now the layer number
+  (0 letters, 1 `123`, 2 `#+=`) instead of a bool; `field` is `wifi_password` for the password (`wifi_name` for OTHER NETWORK's name, in plain text) and `text` is one `*`
   per character, never the password.
 * **State JSON `wifi`, the `net` ctrl and the model's scan neighbourhood:** documented in `docs/dev/UI_v6.md` (ctrl
   table, `net`). The state never holds the saved name or any password; `wizard.ssid` is the name picked from the list
-  until CONNECT, then empty.
-* **Scenarios:** `wifi_setup`, `wifi_first_setup` and `wifi_wrong_password`.
+  (or typed: `wizard.typed`) until CONNECT, then empty.
+* **Scenarios:** `wifi_setup`, `wifi_hidden`, `wifi_first_setup` and `wifi_wrong_password`.
 
 ## ADDENDUM issue #65 — tare on HOME (state.scale, layout `scale`)
 

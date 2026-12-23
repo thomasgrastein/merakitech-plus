@@ -1,0 +1,391 @@
+{
+  "name": "wifi_hidden",
+  "description": "SYSTEM › WI-FI, a hidden network (it is in range but broadcasts no name): OTHER NETWORK, the last row of the list, first says that the stock UI does not reconnect to a hidden network (CONTINUE), then asks for the name (one tap on ⇧ = one capital, two quick taps keep them on), then the password; BACK on the password keeps the name; CONNECT writes config.json once and a wpa_supplicant.conf with scan_ssid=1, without which the model never finds this network, RECONFIGUREs the running supplicant and the machine is CONNECTED. No frame goes to the controller.",
+  "duration_s": 28,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 1,
+      "target": "ui",
+      "cmd": "page",
+      "name": "wifi"
+    },
+    {
+      "t": 2.5,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "save",
+      "ms": 90
+    },
+    {
+      "t": 3.4,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "net_other",
+      "ms": 90
+    },
+    {
+      "t": 4.2,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "notice"
+    },
+    {
+      "t": 4.4,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "save",
+      "ms": 90
+    },
+    {
+      "t": 5.4,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_shift",
+      "ms": 90
+    },
+    {
+      "t": 6.1,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_B",
+      "ms": 90
+    },
+    {
+      "t": 6.8,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_a",
+      "ms": 90
+    },
+    {
+      "t": 7.3,
+      "target": "ui",
+      "cmd": "kbd",
+      "text": "ck Room"
+    },
+    {
+      "t": 7.6,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "name"
+    },
+    {
+      "t": 8.0,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_done",
+      "ms": 90
+    },
+    {
+      "t": 8.9,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "password"
+    },
+    {
+      "t": 9.3,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "close",
+      "ms": 90
+    },
+    {
+      "t": 10.2,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "name-kept"
+    },
+    {
+      "t": 10.6,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_done",
+      "ms": 90
+    },
+    {
+      "t": 11.5,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_shift",
+      "ms": 90
+    },
+    {
+      "t": 11.8,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_shift",
+      "ms": 90
+    },
+    {
+      "t": 12.5,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_P",
+      "ms": 90
+    },
+    {
+      "t": 13.1,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_W",
+      "ms": 90
+    },
+    {
+      "t": 13.5,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "caps-lock"
+    },
+    {
+      "t": 13.9,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_shift",
+      "ms": 90
+    },
+    {
+      "t": 14.4,
+      "target": "ui",
+      "cmd": "kbd",
+      "text": "-hidden1"
+    },
+    {
+      "t": 14.9,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "key_done",
+      "ms": 90
+    },
+    {
+      "t": 15.9,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "connect-to"
+    },
+    {
+      "t": 16.3,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "save",
+      "ms": 90
+    },
+    {
+      "t": 25.5,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "connected"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "state",
+      "path": "page",
+      "t": 3.2,
+      "window": 0.2,
+      "equals": "wifi_list"
+    },
+    {
+      "kind": "state",
+      "path": "shown.x",
+      "t": 4.2,
+      "window": 0.2,
+      "equals": "wifi_hidden"
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.field",
+      "t": 5.2,
+      "window": 0.2,
+      "equals": "wifi_name"
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.caps",
+      "t": 5.9,
+      "window": 0.15,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.caps_lock",
+      "t": 5.9,
+      "window": 0.15,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.caps",
+      "t": 6.6,
+      "window": 0.15,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.text",
+      "t": 7.1,
+      "window": 0.15,
+      "equals": "Ba"
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.text",
+      "t": 7.7,
+      "window": 0.2,
+      "equals": "Back Room"
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.field",
+      "t": 8.8,
+      "window": 0.4,
+      "equals": "wifi_password"
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.text",
+      "t": 8.8,
+      "window": 0.4,
+      "equals": ""
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.field",
+      "t": 10.1,
+      "window": 0.4,
+      "equals": "wifi_name"
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.text",
+      "t": 10.1,
+      "window": 0.4,
+      "equals": "Back Room"
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.caps_lock",
+      "t": 12.3,
+      "window": 0.15,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.caps_lock",
+      "t": 13.6,
+      "window": 0.2,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.text",
+      "t": 13.6,
+      "window": 0.2,
+      "equals": "**"
+    },
+    {
+      "kind": "state",
+      "path": "shown.kbd.caps",
+      "t": 14.2,
+      "window": 0.15,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "shown.x",
+      "t": 15.8,
+      "window": 0.4,
+      "equals": "wifi_connect"
+    },
+    {
+      "kind": "state",
+      "path": "shown.hero",
+      "t": 15.8,
+      "window": 0.4,
+      "contains": "Back Room"
+    },
+    {
+      "kind": "state",
+      "path": "wifi.wizard.typed",
+      "t": 15.8,
+      "window": 0.4,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "config_writes",
+      "t": 15.8,
+      "window": 0.4,
+      "equals": 0
+    },
+    {
+      "kind": "config",
+      "field": "ssid",
+      "t": 17.5,
+      "value": "Back Room"
+    },
+    {
+      "kind": "config",
+      "field": "password",
+      "t": 17.5,
+      "value": "PW-hidden1"
+    },
+    {
+      "kind": "config",
+      "field": "wifionoff",
+      "t": 17.5,
+      "value": 1
+    },
+    {
+      "kind": "state",
+      "path": "config_writes",
+      "t": 17.5,
+      "window": 0.6,
+      "equals": 1
+    },
+    {
+      "kind": "state",
+      "path": "wifi.reconfigures",
+      "t": 17.5,
+      "window": 0.6,
+      "equals": 1
+    },
+    {
+      "kind": "state",
+      "path": "net.wpa_starts",
+      "t0": 2,
+      "t1": 27,
+      "mode": "all",
+      "equals": 0
+    },
+    {
+      "kind": "state",
+      "path": "wifi.status",
+      "t": 25.5,
+      "window": 0.8,
+      "contains": "CONNECTED"
+    },
+    {
+      "kind": "state",
+      "path": "net.state",
+      "t": 25.5,
+      "window": 0.8,
+      "equals": "up"
+    },
+    {
+      "kind": "sim_log",
+      "t0": 0.5,
+      "t1": 28,
+      "except_subs": [
+        0,
+        1,
+        112
+      ],
+      "assert": "no_writes_between"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_reboot"
+    }
+  ]
+}
