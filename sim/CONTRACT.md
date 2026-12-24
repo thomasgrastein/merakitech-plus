@@ -560,7 +560,18 @@ additive; the contract above, `mcu_sim.py` and the runner are unchanged. Backgro
 * **The bean (nfc-plan §14):** event lines may carry `"ext"` and `"rd"`; `{"ev":"wr","ok":1,"rd":…}` / `{"ev":"wr","ok":0,"err":…}`.
   State `nfc.bean` = `{pill, bg: none|ok|missing|bad, age (-1 = unknown), range [lo, hi], off (> 0 finer, < 0 coarser), roast_day,
   tag_write (a date waits for its tag), edit_day}`; `shown.x` = `"date"` for the roast date wheels. Layout: the card of an active
-  bean has `roast_date` / `clear` / `done` (instead of `cancel` / `save`), the wheels `wheel_day` / `wheel_month` / `wheel_year` /
+  linked bean has `bag` / `history` / `clear` / `done`. The bag page offers `roast_date`, `opened`, `archive` and
+  `new_bag`. The draft has both date rows and `start_bag`. Local wheels offer `cancel` and `save`. History exposes
+  up to six visible `shot_N` targets by absolute shot number, plus `older`, `newer`, `compare`, `recipe`,
+  `restore` and `choose` where available. Archive and `pick_bag` rows use `bag_1` through `bag_3` (newest
+  first). The picker also offers `bag_0` for the active bag. `pick_shot` offers `pair`, then `done` on comparison.
+  State `dial` adds `opened` (local day), `archived` (count), `selected` (shot) and `good` (latest GOOD in the active bag).
+  `lot` is the displayed bag's global ID and `bag_number` its visible number within the preset. The comparison
+  adds `ref_lot`, `ref_bag_number` and `ref_shot` for the other shot. Zero means absent.
+  See `bean_bags_history` and `batch_history`. With a learned recommendation, `nfc.bean.learned` is the proposed grind and
+  `nfc.bean.from_bags` is the number of contributing bags. Both are zero otherwise. The `learned_grind`
+  scenario starts a new bag and checks the recommendation and the manual dial change.
+  Unlinked cards retain `roast_date`. Tag wheels offer `wheel_day` / `wheel_month` / `wheel_year` /
   `only_now` / `save_to_tag`, HOME `bean` / `bean_exit`. The card stays open while the dial (word 37) is outside the bean's range, so scenarios
   that expect it to close set word 37 = 12 first. `coffeesense_bean_grind` (46 s, 44 checks; the real helper) covers the whole path (SAVE TO TAG -> the write view -> DONE ->
   the card).
