@@ -2443,6 +2443,41 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_MO10, K0, "OCT", "OKT") \
  X(TX_MO11, K0, "NOV", "NOV") \
  X(TX_MO12, K0, "DEC", "DEC") \
+ X(TX_BAG_BAG, K0, "BAG", "POSE") \
+ X(TX_BAG_HISTORY, K0, "HISTORY", "HISTORIK") \
+ X(TX_BAG_MY, K0, "MY BAG", "MIN POSE") \
+ X(TX_BAG_NEW, K0, "NEW BAG", "NY POSE") \
+ X(TX_BAG_ARCHIVE, K0, "ARCHIVE", "ARKIV") \
+ X(TX_BAG_ROAST, K0, "ROASTED", "RISTET") \
+ X(TX_BAG_OPEN, K0, "OPENED", "ÅBNET") \
+ X(TX_BAG_START, K0, "START BAG", "START POSE") \
+ X(TX_BAG_KEEP, K0, "KEEP RECIPE · RESTART DIAL-IN", "BEHOLD OPSKRIFT · NY DIAL-IN") \
+ X(TX_BAG_OLD, K0, "ARCHIVE PREVIOUS BAG", "ARKIVER FORRIGE POSE") \
+ X(TX_BAG_GOOD, K0, "LAST GOOD GRIND %d", "SIDSTE GODE GRAD %d") \
+ X(TX_BAG_INVALID, K0, "CHECK THE DATES", "TJEK DATOERNE") \
+ X(TX_BAG_ACTIVE, K0, "BAG STARTED", "POSE STARTET") \
+ X(TX_BAG_EMPTY, K0, "ARCHIVE EMPTY", "TOMT ARKIV") \
+ X(TX_BAG_PICK, K0, "CHOOSE BAG", "VÆLG POSE") \
+ X(TX_BAG_OTHER, K0, "CHOOSE SHOT", "VÆLG SHOT") \
+ X(TX_BAG_CURRENT, K0, "ACTIVE", "AKTIV") \
+ X(TX_BAG_VSGOOD, K0, "COMPARE WITH GOOD", "SAMMENLIGN MED GOD") \
+ X(TX_BAG_COUNT, K0, "%d SHOTS", "%d SHOTS") \
+ X(TX_BAG_SHOT, K0, "SHOT %d OF %d", "SHOT %d AF %d") \
+ X(TX_BAG_UNRATED, K0, "UNRATED", "IKKE BEDØMT") \
+ X(TX_BAG_CMP, K0, "COMPARE", "SAMMENLIGN") \
+ X(TX_BAG_PAIR, K0, "COMPARISON", "SAMMENLIGNING") \
+ X(TX_BAG_ONE, K0, "1 SHOT", "1 SHOT") \
+ X(TX_BAG_VIEW, K0, "VIEW RECIPE", "VIS OPSKRIFT") \
+ X(TX_BAG_RECIPE, K0, "RECIPE · SHOT %d", "OPSKRIFT · SHOT %d") \
+ X(TX_BAG_USE, K0, "APPLY RECIPE", "BRUG OPSKRIFT") \
+ X(TX_BAG_APPLIED, K0, "RECIPE APPLIED", "OPSKRIFT VALGT") \
+ X(TX_BAG_GRIND, K0, "GRIND SIZE", "MALEGRAD") \
+ X(TX_BAG_HAND, K0, "SET BY HAND", "INDSTIL MANUELT") \
+ X(TX_BAG_CUP, K0, "CUP", "KOP") \
+ X(TX_BAG_GOAL, K0, "TARGET", "MÅL") \
+ X(TX_BAG_MISSING, K0, "NO SAVED RECIPE", "INGEN GEMT OPSKRIFT") \
+ X(TX_BAG_NOGOOD, K0, "NO SHOT RATED GOOD", "INGEN GODE SHOTS") \
+ X(TX_BAG_OFF, K0, "DIAL-IN OFF", "DIAL-IN FRA") \
  X(TX_DT_TITLE, K0, "ROAST DATE", "RISTEDATO") \
  X(TX_DT_SET, K0, "SET ROAST DATE", "SÆT RISTEDATO") \
  X(TX_DT_ROASTED, K0, "ROASTED %d %s", "RISTET %d. %s") \
@@ -3745,7 +3780,8 @@ typedef struct { int valid, gs, pw, bt, bw, rd; char pid[12], uid[24], lib[12], 
 static const int TAG_SI[NTF]={S_GRINDW,S_BREWT,S_BREWW};
 static const int TAG_W[NTF]={4,11,23};
 static const char*const TAG_FK[NTF]={"d","bt","bw"};
-static struct { int on, has[NTF], val[NTF], base[NTF]; char src[12]; NfcCard card; } tagl;   /* base = the config.json value under the overlay */
+typedef struct { int on, has[NTF], val[NTF], base[NTF]; char src[12]; NfcCard card; } TagLayer;
+static TagLayer tagl;   /* base = the config.json value under the overlay */
 static char pre_path[256]="/new_customer/merakiplus/presets";
 static struct { int mode, src; } nfcc={NFM_TAP,SCS_DEFAULT};
 static void card_clear(NfcCard*c){ memset(c,0,sizeof *c); c->gs=c->pw=c->bt=c->bw=-1; }
@@ -4015,8 +4051,12 @@ static int lib_ontags(void){ int n=0; for(int i=0;i<lib.n;i++) n+=lib.b[i].nt>0;
  * The state is per bean — the active preset (its library id), "-" without one — in merakiplus's OWN file (di_path), never in
  * config.json. The trims are a layer over SET[] like the tag recipe (tag_overlay): SET[].val = the value under the layer + the
  * trim, so the rows, HOME and every start frame carry it; di_step() also tells the controller when the machine is idle. */
-#define DI_NB 16                      /* beans with dial-in state; the least recently used one makes room */
-#define DI_NS 6                       /* shots kept per bean (the time ruler's history, the grinder's learned step) */
+#define DI_NB (LIB_MAX+1)             /* one history per preset, plus the unlinked dial */
+#define BAG_SHOTS 25
+#define BEAN_SHOTS 75
+#define DI_SHOTS 750
+#define DI_NS 6                       /* visible points, also the unlinked history limit */
+_Static_assert(BEAN_SHOTS>=BAG_SHOTS&&DI_SHOTS>=DI_NB*DI_NS,"keep one graph per active bean");
 #define DI_BAND 25                    /* 0.1 s: within +/- 2.5 s of the target = on target (shot to shot scatter at home is a couple of seconds) */
 #define DI_WIN 40                     /* beyond +/- 4.0 s the grinder has to move, at once; in between the dose trims — after TWO misses the same way */
 #define DI_FIRST 15                   /* the first shot after a grinder change: that much more slack (old grounds in the chute) */
@@ -4039,15 +4079,81 @@ __attribute__((unused)) static const char*const DI_MODE_KEY[3]={"off","ask","aut
 __attribute__((unused)) static const char*const DI_TASTE_KEY[4]={"none","sour","good","bitter"};
 __attribute__((unused)) static const char*const DI_V_KEY[6]={"none","on","fast","slow","settle","skip"};
 __attribute__((unused)) static const char*const DI_M_KEY[7]={"none","dial","dose","yield","temp","hold","limit"};
-typedef struct { int t10, y10, d10, g, taste; } DiShot;          /* shot time, yield, dose (0.1 units), the dial (0 = not read), DT_* */
+typedef struct { int t10, y10, d10, g, taste, dose, temp, target, day; } DiShot;          /* shot time, yield, dose (0.1 units), the dial (0 = not read), DT_* */
 typedef struct { int ref10, lock, rec, gps10, tk, trim[NTF]; } DiP;   /* a bean's dial-in: target (0 = the TARGET TIME row), GOOD given, dial hint (0 = none), learned 0.1 s per dial step, next taste lever, trims in SET units (TAG_SI order) */
-typedef struct { char id[12]; DiP p; int n; DiShot s[DI_NS]; unsigned seq; } DiBean;
+#define BAG_ARCHIVE 3
+/* One GOOD per local day per bag. Keep absolute days so a corrected roast date also
+ * corrects the age. Undated legacy shots can still supply the last good grind. */
+#define BAG_DAYS 16
+/* Allow room for all bag summaries but only the global maximum of individual shots. */
+#define DI_FILE_CAP (128+DI_NB*(128+(1+BAG_ARCHIVE)*(64+BAG_DAYS*16))+DI_SHOTS*48)
+typedef struct { int day, grind; } GrindDay;
+typedef struct {
+    int roast, opened, grind;
+    int count; GrindDay good[BAG_DAYS];   /* active bag: only evicted shots */
+    unsigned lot; int offset, n; DiShot s[BAG_SHOTS];
+} Bag;
+static void bag_record(Bag*v,int day,int grind){
+    if(day<=0||day>100000||grind<1||grind>40) return;
+    for(int k=0;k<v->count;k++) if(v->good[k].day==day){ v->good[k].grind=grind; return; }
+    if(v->count==BAG_DAYS){ memmove(v->good,v->good+1,(BAG_DAYS-1)*sizeof *v->good); v->count--; }
+    v->good[v->count++]=(GrindDay){day,grind};
+}
+static void bag_fold(Bag*v,const DiShot*s){
+    if(s->taste!=DT_GOOD||s->g<=0||s->g>40) return;
+    v->grind=s->g; bag_record(v,s->day,s->g);
+}
+typedef struct {
+    char id[12]; DiP p; unsigned seq;
+    Bag bag, past[BAG_ARCHIVE]; int archived;
+    uint32_t restore_key; int restored[NTF];  /* optional explicit recipe: pw, bt, bw */
+    unsigned older_bags;  /* bags of this preset that have rolled out of the archive */
+} DiBean;
+static int bag_good_index(const Bag*v){
+    if(v) for(int i=v->n-1;i>=0;i--) if(v->s[i].taste==DT_GOOD) return i;
+    return -1;
+}
+static int bag_good(const DiBean*b){ return bag_good_index(b?&b->bag:NULL); }
+static void bag_evict(Bag*v,int active){
+    /* Archive summaries already include all rated shots. Replaying a displaced
+     * archive shot could overwrite a later GOOD on the same day. */
+    if(active) bag_fold(v,v->s);
+    v->n--;
+    memmove(v->s,v->s+1,(size_t)v->n*sizeof *v->s);
+    v->s[v->n]=(DiShot){0};
+    if(v->offset<9999999) v->offset++;
+}
+static void bag_append(Bag*v,DiShot shot,int limit){
+    if(v->n>=limit) bag_evict(v,1);
+    v->s[v->n++]=shot;
+}
+static int bag_grind(const DiBean*b){
+    if(!b) return 0;
+    for(int i=b->bag.n-1;i>=0;i--) if(b->bag.s[i].taste==DT_GOOD&&b->bag.s[i].g) return b->bag.s[i].g;
+    return b->bag.grind;
+}
+/* Fold the rolling shots only on eviction or at bag change. A changed or
+ * withdrawn rating must not leave an observation behind. */
+static Bag bag_snapshot(const DiBean*b,int roast){
+    Bag v=b->bag; v.roast=roast;
+    for(int i=0;i<b->bag.n;i++) bag_fold(&v,&b->bag.s[i]);
+    return v;
+}
+/* Dates alone are editable metadata. Evicted shots still count as use. */
+static int bag_used(const DiBean*b){ return b&&(b->bag.n||b->bag.offset||b->bag.count||b->bag.grind); }
+static int bag_recipe(const DiShot*s,NfcCard*c){
+    if(!s||s->temp<800||s->temp>910||s->temp%10||s->target%10) return 0;
+    c->pw=s->dose; c->bt=(s->temp+50)/10; c->bw=s->target/10;
+    return tag_ok(c,0)&&tag_ok(c,1)&&tag_ok(c,2);
+}
 typedef struct { int target10, glo, ghi, dose_ok, under[NTF], lo[NTF], hi[NTF]; } DiCfg;   /* what the advice may use: the dial's range, the three rows under the layer and their intervals */
 typedef struct { int v, why, e10, ref10, fin, mv, first; DiP np; } DiAdv;   /* fin: dial steps finer (< 0 coarser); np: the bean's state once all of it is applied */
+/* Separate zero-initialized storage keeps the empty histories out of the flash image. */
+static DiBean di_beans[DI_NB];
 static char di_path[256]="/new_customer/merakiplus/dialin";
 static struct {
     int mode, target, src;                 /* DIAL-IN MODE, TARGET TIME (s) */
-    int n; DiBean b[DI_NB]; unsigned seq;
+    int n; unsigned seq,lots;
     char cur[12];                          /* the active bean's key */
     int app[NTF], dirty[NTF];              /* the layer: the trim inside SET[].val / the controller has not been told yet */
     int wait, wk, tries; long wseq; ms_t t_try;
@@ -4103,30 +4209,153 @@ static DiAdv di_eval(const DiP*p,const DiShot*s,const DiShot*prev,int taste,int 
     if(!done){ a.mv=DM_LIMIT; a.why=DW_LIMIT; }
     return a;
 }
-static DiBean* di_find(const char*id){ for(int i=0;i<di.n;i++) if(!strcmp(di.b[i].id,id)) return &di.b[i]; return NULL; }
+static DiBean* di_find(const char*id){ for(int i=0;i<di.n;i++) if(!strcmp(di_beans[i].id,id)) return &di_beans[i]; return NULL; }
+static DiBean* di_slot(const char*id){
+    DiBean*b=di_find(id); if(b) return b;
+    if(di.n<DI_NB) return &di_beans[di.n];
+    /* Prefer a deleted preset's slot to evicting any history still in the library. */
+    b=NULL;
+    for(int i=0;i<di.n;i++){
+        DiBean*c=&di_beans[i];
+        if(strcmp(c->id,"-")&&lib_find_id(c->id)<0&&(!b||c->seq<b->seq)) b=c;
+    }
+    if(b) return b;
+    b=&di_beans[0]; for(int i=1;i<di.n;i++) if(di_beans[i].seq<b->seq) b=&di_beans[i];
+    return b;
+}
+static unsigned bag_new_id(void){
+    /* Do not reuse a retained ID even if the counter wraps or is missing. */
+    for(;;){
+        di.lots=di.lots>=999999?1:di.lots+1;
+        int taken=0;
+        for(int i=0;i<di.n;i++){
+            const DiBean*b=&di_beans[i];
+            if(b->bag.lot==di.lots) taken=1;
+            for(int j=0;j<b->archived;j++) if(b->past[j].lot==di.lots) taken=1;
+        }
+        if(!taken) return di.lots;
+    }
+}
 static DiBean* di_get(const char*id){
-    DiBean*b=di_find(id);
-    if(!b){ if(di.n<DI_NB) b=&di.b[di.n++]; else { b=&di.b[0]; for(int i=1;i<di.n;i++) if(di.b[i].seq<b->seq) b=&di.b[i]; }
-            memset(b,0,sizeof *b); snprintf(b->id,sizeof b->id,"%s",id); }
+    DiBean*b=di_slot(id);
+    if(b==di_beans+di.n||strcmp(b->id,id)){
+        if(di.n<DI_NB) di.n++;
+        memset(b,0,sizeof *b); snprintf(b->id,sizeof b->id,"%s",id); }
+    if(!b->bag.lot&&strcmp(id,"-")) b->bag.lot=bag_new_id();
     b->seq=++di.seq; return b;
 }
-static void di_drop(DiBean*b){ int i=(int)(b-di.b); memmove(b,b+1,(size_t)(di.n-1-i)*sizeof *b); di.n--; }
+static void di_drop(DiBean*b){ int i=(int)(b-di_beans); memmove(b,b+1,(size_t)(di.n-1-i)*sizeof *b); di.n--; }
 /* the active bean's key: the preset the tag layer came from, "-" without one */
 static void di_key(char*o,size_t n){ snprintf(o,n,"%s",tagl.on&&tagl.card.lib[0]?tagl.card.lib:"-"); }
 /* ---- the dial-in file. Text: mode=off|ask|auto, target=<s>, then per bean "[bean]", id=<key>,
- * p=<target 0.1 s>,<lock>,<dial hint>,<0.1 s per step>,<lever>,<dose trim>,<temp trim>,<weight trim>,<use counter> and up to DI_NS
- * s=<time 0.1 s>,<yield 0.1 g>,<dose 0.1 g>,<dial>,<taste>. A value outside its range is dropped (0 / the default). Atomic like tmd_save. */
+ * p=<target 0.1 s>,<lock>,<dial hint>,<0.1 s per step>,<lever>,<dose trim>,<temp trim>,<weight trim>,<use counter> and up to BAG_SHOTS
+ * s=<time 0.1 s>,<yield 0.1 g>,<dose 0.1 g>,<dial>,<taste>[,<dose setting>,<temperature word>,<target weight>[,<shot day>]].
+ * bag= and past= store roast day, opening day, last good grind, global lot ID and shot offset. g= stores a GOOD day and dial.
+ * older_bags= counts bags preceding the oldest retained bag of this preset. Legacy files start at zero.
+ * s= always belongs to the active bag (including legacy files with s= after past=), a= to the preceding past=.
+ * A value outside its range is dropped (0 / the default). Atomic like tmd_save. */
 static int di_trim_ok(int k,int t){ return k==0?abs(t)<=DI_DOSE_MAX&&t%DI_DOSE_STEP==0:(abs(t)<=(k==1?DI_TEMP_MAX:DI_YIELD_MAX)&&t%10==0); }
-static void di_load(void){
-    di.mode=DIM_ASK; di.target=28; di.src=SCS_DEFAULT; di.n=0; di.seq=0; di.last.on=0; di.arm=0; di.pend=0; di.wait=0; di.tries=0;
-    static char b[8192]; int fd=open(di_path,O_RDONLY); if(fd<0) return;
-    int n=(int)read(fd,b,sizeof b-1); close(fd); if(n<=0) return; b[n]=0; di.src=SCS_FILE;
-    DiBean*cb=NULL; int in=0;
-    for(char*l=strtok(b,"\r\n");l;l=strtok(NULL,"\r\n")){
-        if(!strcmp(l,"[bean]")){ in=1; cb=di.n<DI_NB?&di.b[di.n++]:NULL; if(cb) memset(cb,0,sizeof *cb); continue; }
+static int di_count_shots(const DiBean*b){
+    int n=b->bag.n;
+    for(int j=0;j<b->archived;j++) n+=b->past[j].n;
+    return n;
+}
+/* Oldest archive first. Break same-day ties by least recently used coffee,
+ * then archive order. Protect the latest graph of each active coffee. */
+static void di_limit_shots(void){
+    int total=0;
+    for(int i=0;i<di.n;i++){
+        DiBean*b=&di_beans[i]; int n=di_count_shots(b);
+        for(int j=b->archived-1;j>=0&&n>BEAN_SHOTS;j--){
+            while(b->past[j].n&&n>BEAN_SHOTS){ bag_evict(&b->past[j],0); n--; }
+        }
+        total+=n;
+    }
+    while(total>DI_SHOTS){
+        Bag*victim=NULL; int day=0,active=0; unsigned seq=0;
+        for(int i=0;i<di.n;i++){
+            DiBean*b=&di_beans[i];
+            for(int j=b->archived-1;j>=-1;j--){
+                int current=j<0;
+                Bag*v=current?&b->bag:&b->past[j];
+                if(v->n<=(current?DI_NS:0)) continue;
+                if(victim&&current>active) continue;
+                int d=v->s[0].day?v->s[0].day:v->opened;
+                if(!victim||current<active||d<day||(d==day&&b->seq<seq)){
+                    victim=v; day=d; seq=b->seq; active=current;
+                }
+            }
+        }
+        if(!victim) break;
+        bag_evict(victim,active); total--;
+    }
+}
+static char di_file[DI_FILE_CAP];
+/* v6.30 reads at most 8191 bytes, 16 beans and the FIRST six rows per bean.
+ * Its next save drops unknown keys. Keep its file small and the complete state
+ * alongside it. A v6.30 write removes the snapshot line, signalling an import. */
+#define DI_OLD_BEANS 16
+#define DI_OLD_SIZE 8192
+static unsigned di_snapshot;
+static void di_paths(char*full,char*next){
+    snprintf(full,280,"%s.bags",di_path);
+    snprintf(next,280,"%s.bags.next",di_path);
+}
+static unsigned di_header(FILE*fp){
+    char line[64]; unsigned n=0;
+    if(fp){ if(fgets(line,sizeof line,fp)) sscanf(line,"snapshot=%8x",&n); rewind(fp); }
+    return n;
+}
+static int di_finish_snapshot(unsigned id){
+    char full[280],next[280]; di_paths(full,next);
+    FILE*f=fopen(next,"r"); if(!f) return errno==ENOENT;
+    unsigned pending=di_header(f); fclose(f);
+    if(!id||pending!=id) return 1;   /* never committed */
+    if(rename(next,full)!=0) return 0;
+    fsync_dir(full); return 1;
+}
+/* Old releases only know the measured values and taste. Find the longest
+ * shared run so a rating change preserves recipe and day, and a new shot is
+ * appended once. Missing profiles may just have fallen out of the old LRU. */
+static void di_import(const DiBean*old){
+    if(!old||!old->id[0]) return;
+    DiBean*b=di_find(old->id);
+    if(!b) b=di_get(old->id);
+    b->p=old->p; b->seq=old->seq;
+    Bag*v=&b->bag; const Bag*in=&old->bag;
+    int overlap=in->n<v->n?in->n:v->n;
+    for(;overlap;overlap--){
+        int j=0;
+        for(;j<overlap;j++){
+            const DiShot*x=&v->s[v->n-overlap+j],*y=&in->s[j];
+            if(x->t10!=y->t10||x->y10!=y->y10||x->d10!=y->d10||x->g!=y->g) break;
+        }
+        if(j==overlap) break;
+    }
+    for(int j=0;j<overlap;j++) v->s[v->n-overlap+j].taste=in->s[j].taste;
+    for(int j=overlap;j<in->n;j++) bag_append(v,in->s[j],b->bag.lot?BAG_SHOTS:DI_NS);
+}
+static void di_read(FILE*fp,int importing){
+    DiBean incoming;
+    DiBean*cb=NULL; Bag*series=NULL; int in=0; char line[256];
+    while(fgets(line,sizeof line,fp)){
+        di.src=SCS_FILE;
+        if(!strchr(line,'\n')&&!feof(fp)){
+            int c; do{ c=fgetc(fp); }while(c!='\n'&&c!=EOF);
+            continue;
+        }
+        char*l=line; l[strcspn(l,"\r\n")]=0;
+        if(!strcmp(l,"[bean]")){
+            if(importing) di_import(cb);
+            series=NULL; in=1;
+            cb=importing?&incoming:(di.n<DI_NB?&di_beans[di.n++]:NULL);
+            if(cb) memset(cb,0,sizeof *cb);
+            continue;
+        }
         char*e=strchr(l,'='); if(!e) continue; *e++=0;
         if(!in){ char*q; long v=strtol(e,&q,10);
             if(!strcmp(l,"mode")){ for(int k=0;k<3;k++) if(!strcmp(e,DI_MODE_KEY[k])) di.mode=k; }
+            else if(!strcmp(l,"lots")&&q!=e&&!*q&&v>=0&&v<=999999) di.lots=(unsigned)v;
             else if(!strcmp(l,"target")&&q!=e&&!*q&&v>=20&&v<=40) di.target=(int)v;
         } else if(!cb) continue;
         else if(!strcmp(l,"id")){ size_t m=0; for(const char*q=e;*q&&m<sizeof cb->id-1;q++) if(isalnum((unsigned char)*q)||*q=='-') cb->id[m++]=*q; cb->id[m]=0; }
@@ -4136,21 +4365,167 @@ static void di_load(void){
                 p->gps10=v[3]>=15&&v[3]<=60?v[3]:0; p->tk=v[4]>=0&&v[4]<3?v[4]:0;
                 for(int k=0;k<NTF;k++) p->trim[k]=di_trim_ok(k,v[5+k])?v[5+k]:0;
                 cb->seq=u; if(u>di.seq) di.seq=u; } }
-        else if(!strcmp(l,"s")&&cb->n<DI_NS){ DiShot s;
-            if(sscanf(e,"%d,%d,%d,%d,%d",&s.t10,&s.y10,&s.d10,&s.g,&s.taste)==5&&s.t10>=50&&s.t10<=1200&&s.y10>=0&&s.y10<=9999&&s.d10>=0&&s.d10<=400&&s.g>=0&&s.g<=40&&s.taste>=0&&s.taste<=3) cb->s[cb->n++]=s; }
+        else if(!strcmp(l,"restored")&&!importing){
+            unsigned key; NfcCard r={0};
+            if(sscanf(e,"%x,%d,%d,%d",&key,&r.pw,&r.bt,&r.bw)==4&&tag_ok(&r,0)&&tag_ok(&r,1)&&tag_ok(&r,2)){
+                cb->restore_key=key; cb->restored[0]=r.pw; cb->restored[1]=r.bt; cb->restored[2]=r.bw;
+            }
+        }
+        else if(!strcmp(l,"older_bags")){
+            char*end; long n=strtol(e,&end,10);
+            if(end!=e&&!*end&&n>0&&n<INT32_MAX) cb->older_bags=(unsigned)n;
+        }
+        else if(!strcmp(l,"bag")||!strcmp(l,"past")){
+            Bag v={0}; series=NULL;
+            if(sscanf(e,"%d,%d,%d,%u,%d",&v.roast,&v.opened,&v.grind,&v.lot,&v.offset)<3||v.roast<0||v.opened<0||v.roast>100000||v.opened>100000||
+               (v.opened&&v.roast>v.opened)||v.grind<0||v.grind>40) continue;
+            if(!strcmp(l,"bag")) series=&cb->bag;
+            else if(cb->archived<BAG_ARCHIVE) series=&cb->past[cb->archived++];
+            if(v.offset<0||v.offset>9999999) v.offset=0;
+            if(v.lot>999999) v.lot=0;
+            if(series) *series=v; }
+        else if(!strcmp(l,"g")&&series){ int day,g;
+            if(sscanf(e,"%d,%d",&day,&g)==2) bag_record(series,day,g); }
+        else if(!strcmp(l,"s")||(!strcmp(l,"a")&&series&&series!=&cb->bag)){ DiShot s={0};
+            Bag*v=*l=='s'?&cb->bag:series;
+            int fields=sscanf(e,"%d,%d,%d,%d,%d,%d,%d,%d,%d",&s.t10,&s.y10,&s.d10,&s.g,&s.taste,&s.dose,&s.temp,&s.target,&s.day);
+            if(s.day<0||s.day>100000) s.day=0;
+            if(fields>=5&&s.t10>=50&&s.t10<=1200&&s.y10>=0&&s.y10<=9999&&s.d10>=0&&s.d10<=400&&s.g>=0&&s.g<=40&&s.taste>=0&&s.taste<=3){
+                NfcCard tmp={0};
+                if(fields<8||!bag_recipe(&s,&tmp)) s.dose=s.temp=s.target=0;
+                int limit=!strcmp(cb->id,"-")?DI_NS:BAG_SHOTS;
+                if(v->n>=limit) bag_evict(v,v==&cb->bag);
+                v->s[v->n++]=s; } }
     }
-    for(int i=di.n-1;i>=0;i--){ int dup=!di.b[i].id[0]; for(int j=0;j<i&&!dup;j++) dup=!strcmp(di.b[j].id,di.b[i].id); if(dup) di_drop(&di.b[i]); }   /* no key / the same key twice */
+    int failed=ferror(fp); fclose(fp);
+    if(importing){ if(!failed) di_import(cb); di_limit_shots(); return; }
+    if(failed){ di.n=0; di.src=SCS_DEFAULT; return; }
+    for(int i=di.n-1;i>=0;i--){ int dup=!di_beans[i].id[0]; for(int j=0;j<i&&!dup;j++) dup=!strcmp(di_beans[j].id,di_beans[i].id); if(dup) di_drop(&di_beans[i]); }   /* no key / the same key twice */
+    unsigned seen[DI_NB*(1+BAG_ARCHIVE)]; int ns=0;
+    for(int i=0;i<di.n;i++){
+        DiBean*bean=&di_beans[i]; if(!strcmp(bean->id,"-")) continue;
+        for(int k=bean->archived-1;k>=-1;k--){
+            Bag*v=k<0?&bean->bag:&bean->past[k];
+            for(int j=0;j<ns;j++) if(seen[j]==v->lot) v->lot=0;
+            if(!v->lot) v->lot=bag_new_id();
+            seen[ns++]=v->lot;
+        }
+    }
+    di_limit_shots();
+}
+static void di_load(void){
+    di.lots=di_snapshot=0;
+    di.mode=DIM_ASK; di.target=28; di.src=SCS_DEFAULT; di.n=0; di.seq=0; di.last.on=0; di.arm=0; di.pend=0; di.wait=0; di.tries=0;
+    FILE*fp=fopen(di_path,"r"); if(!fp) return;
+    unsigned id=di_header(fp);
+    char full[280],next[280]; di_paths(full,next);
+    /* A complete pending file belongs to this save only after the compact
+     * file was renamed. An interrupted earlier write leaves the old pair. */
+    FILE*history=id?fopen(next,"r"):NULL;
+    if(history&&di_header(history)!=id){ fclose(history); history=NULL; }
+    if(!history) history=fopen(full,"r");
+    if(history&&!id){
+        /* Single-file development builds already carry their own history. */
+        char line[256];
+        while(fgets(line,sizeof line,fp)){
+            if(!strncmp(line,"lots=",5)||!strncmp(line,"bag=",4)||!strncmp(line,"past=",5)){
+                fclose(history); history=NULL; break;
+            }
+        }
+        rewind(fp);
+    }
+    if(history&&(!id||di_header(history)==id)){
+        di_snapshot=di_header(history);
+        di_read(history,0);
+        if(id){ fclose(fp); return; }
+        /* The fallback loader has rewritten dialin, including mode and target. */
+        di_read(fp,1);
+    } else {
+        if(history) fclose(history);
+        di_read(fp,0);
+    }
+}
+static int di_write_file(const char*path,const char*d,int n){
+    char tmp[300],chk[1024]; snprintf(tmp,sizeof tmp,"%s.tmp",path);
+    if(!write_all(tmp,d,n,0)){ unlink(tmp); return 0; }
+    int fd=open(tmp,O_RDONLY),cn=0,r=0;
+    if(fd>=0){
+        while((r=(int)read(fd,chk,sizeof chk))>0){
+            if(r>n-cn||memcmp(chk,d+cn,(size_t)r)) break;
+            cn+=r;
+        }
+        close(fd);
+    }
+    if(cn!=n||r!=0||rename(tmp,path)!=0){ unlink(tmp); return 0; }
+    fsync_dir(path); return 1;
+}
+/* Stable priority for the active preset, then most recently used. */
+static int di_projection(int*order){
+    char active[12]; di_key(active,sizeof active);
+    int n=0;
+    for(int i=0;i<di.n;i++){
+        int j=n;
+        while(j>0){
+            const DiBean*prev=&di_beans[order[j-1]];
+            if(!strcmp(prev->id,active)||(strcmp(di_beans[i].id,active)&&prev->seq>=di_beans[i].seq)) break;
+            order[j]=order[j-1]; --j;
+        }
+        order[j]=i; n++;
+    }
+    return n<DI_OLD_BEANS?n:DI_OLD_BEANS;
+}
+static int di_serialize(unsigned id,int compact){
+    char*d=di_file; int n=0,order[DI_NB],count=compact?di_projection(order):di.n;
+    int cap=compact?DI_OLD_SIZE:DI_FILE_CAP;
+#define DI_ADD(...) do{ int len_=snprintf(d+n,(size_t)(cap-n),__VA_ARGS__); \
+    if(len_<0||len_>=cap-n) return 0; n+=len_; }while(0)
+    DI_ADD("snapshot=%08x\nmode=%s\ntarget=%d\n",id,DI_MODE_KEY[di.mode],di.target);
+    if(!compact) DI_ADD("lots=%u\n",di.lots);
+    for(int i=0;i<count;i++){ const DiBean*b=&di_beans[compact?order[i]:i]; const DiP*p=&b->p;
+        DI_ADD("[bean]\nid=%s\np=%d,%d,%d,%d,%d,%d,%d,%d,%u\n",b->id,p->ref10,p->lock,p->rec,p->gps10,p->tk,p->trim[0],p->trim[1],p->trim[2],b->seq);
+        if(compact){
+            const Bag*v=&b->bag;
+            for(int j=v->n>DI_NS?v->n-DI_NS:0;j<v->n;j++){
+                const DiShot*s=&v->s[j];
+                DI_ADD("s=%d,%d,%d,%d,%d\n",s->t10,s->y10,s->d10,s->g,s->taste);
+            }
+            continue;
+        }
+        if(b->restored[0]) DI_ADD("restored=%08x,%d,%d,%d\n",b->restore_key,b->restored[0],b->restored[1],b->restored[2]);
+        if(b->older_bags) DI_ADD("older_bags=%u\n",b->older_bags);
+        for(int k=-1;k<b->archived;k++){
+            const Bag*v=k<0?&b->bag:&b->past[k];
+            if(v->lot||v->roast||v->opened||v->grind||v->count||k>=0)
+                DI_ADD("%s=%d,%d,%d,%u,%d\n",k<0?"bag":"past",v->roast,v->opened,v->grind,v->lot,v->offset);
+            for(int j=0;j<v->count;j++)
+                DI_ADD("g=%d,%d\n",v->good[j].day,v->good[j].grind);
+            for(int j=0;j<v->n;j++){
+                const DiShot*s=&v->s[j];
+                DI_ADD("%c=%d,%d,%d,%d,%d",k<0?'s':'a',s->t10,s->y10,s->d10,s->g,s->taste);
+                if(s->target||s->day) DI_ADD(",%d,%d,%d",s->dose,s->temp,s->target);
+                if(s->day) DI_ADD(",%d",s->day);
+                DI_ADD("\n");
+            }
+        }
+    }
+#undef DI_ADD
+    return n;
 }
 static int di_save(void){
-    static char d[8192],chk[8192]; char tmp[280]; int n=snprintf(d,sizeof d,"mode=%s\ntarget=%d\n",DI_MODE_KEY[di.mode],di.target);
-    for(int i=0;i<di.n;i++){ const DiBean*b=&di.b[i]; const DiP*p=&b->p;
-        n+=snprintf(d+n,sizeof d-(size_t)n,"[bean]\nid=%s\np=%d,%d,%d,%d,%d,%d,%d,%d,%u\n",b->id,p->ref10,p->lock,p->rec,p->gps10,p->tk,p->trim[0],p->trim[1],p->trim[2],b->seq);
-        for(int k=0;k<b->n;k++) n+=snprintf(d+n,sizeof d-(size_t)n,"s=%d,%d,%d,%d,%d\n",b->s[k].t10,b->s[k].y10,b->s[k].d10,b->s[k].g,b->s[k].taste); }
-    snprintf(tmp,sizeof tmp,"%s.tmp",di_path);
-    if(!write_all(tmp,d,n,0)){ unlink(tmp); di.src=SCS_SESSION; return 0; }
-    int fd=open(tmp,O_RDONLY); int cn=fd>=0?(int)read(fd,chk,sizeof chk):-1; if(fd>=0) close(fd);
-    if(cn!=n||memcmp(chk,d,(size_t)n)||rename(tmp,di_path)!=0){ unlink(tmp); di.src=SCS_SESSION; return 0; }
-    fsync_dir(di_path); di.src=SCS_FILE; return 1;
+    char full[280],next[280]; di_paths(full,next);
+    di_limit_shots();
+    if(!di_finish_snapshot(di_snapshot)) goto fail;
+    unsigned id=di_snapshot+1; if(!id) id=1;
+    int n=di_serialize(id,0);
+    if(!n||!di_write_file(next,di_file,n)) goto fail;
+    n=di_serialize(id,1);
+    if(!n||!di_write_file(di_path,di_file,n)){ unlink(next); goto fail; }
+    /* The compact rename commits both files. A failed final rename is
+     * recoverable on read and must complete before we reuse the staging name. */
+    di_snapshot=id; di_finish_snapshot(id);
+    di.src=SCS_FILE; return 1;
+fail:
+    di.src=SCS_SESSION; return 0;
 }
 /* ---- the layer ---- */
 /* the trim field k should carry now: the active bean's, as far as the row's interval allows; none while dial-in is OFF */
@@ -5969,7 +6344,8 @@ enum { V_SPLASH=0, V_MAIN, V_DETAIL, V_SYS, V_BYE, V_OFF };   /* V_OFF: the powe
 enum { PG_HOME=0, PG_GRIND, PG_BREW, PG_WATER, PG_STEAM, PG_SYS, PG_DIAG, PG_LOG, PG_PRESETS, PG_PCARD, PG_PDET, PG_PICK, PG_WLIST, NPAGE };   /* PG_WLIST: SYSTEM › WI-FI's network list (issue #52) */   /* PG_PCARD = a preset's card (the editor), PG_PDET = its details, PG_PICK = a pick list for one detail (presets-spec §7.3) */   /* PG_PRESETS = the bean library (presets-spec §7.2) */   /* PG_LOG = SYSTEM › UPDATES › CHANGELOG */
 #define PG_T0 PG_GRIND     /* first list page (page = PG_T0 + SET[].tier) */
 enum { T_NONE=0, T_ACT0, T_ACT1, T_ACT2, T_ACT3, T_STOP, T_MINUS, T_PLUS, T_SAVE, T_CANCEL, T_START, T_DIAG, T_GRAPH, T_PULL, T_BACK, T_STOPS, T_STEAMH, T_ALT, T_SRX, T_BEAN, T_BEANX, T_DATE, T_WH0, T_WH1, T_WH2, T_CLEANH, T_LOG, T_PRESETS, T_OTAI, T_DIAL, T_DIALH, T_DRESET, T_ROW0=32,
-       T_DT0=96, T_DT1, T_DT2, T_TARE, T_PNAME=100, T_PROAST, T_PDET, T_PT0, T_PT1, T_PT2, T_PT3, T_PWRITE, T_PAPPLY, T_PMORE, T_PM0, T_PM1, T_PM2, T_KREV, T_PIEND, T_KEY0=120, T_KEYN=T_KEY0+40 };   /* rows: T_ROW0 .. T_ROW0+ROW_MAX-1 (< 100). T_P*: the preset card, T_PM*: its MORE menu, T_KEY0..: the on-screen keyboard's keys */   /* T_OTAI: SWITCH's "UPDATING STOCK?" pill */   /* v6.11: T_PULL (HOME -> SYSTEM), T_BACK (close chevron); v6.17: T_START (a feature page's START), T_DIAG (HOME's error/offline hint -> DIAGNOSTICS); v6.20: T_STEAMH (HOME's HOLD · STEAM during a brew); OTA phase 3: T_ALT (UPDATES' AT NEXT START); issue #15: T_SRX (the result's ✕) */
+       T_DT0=96, T_DT1, T_DT2, T_TARE, T_PNAME=100, T_PROAST, T_PDET, T_PT0, T_PT1, T_PT2, T_PT3, T_PWRITE, T_PAPPLY, T_PMORE, T_PM0, T_PM1, T_PM2, T_KREV, T_PIEND, T_KEY0=120, T_KEYN=T_KEY0+40,
+       T_BAG, T_HISTORY, T_OPENED, T_NEWBAG, T_ARCHIVE, T_BEGINBAG, T_COMPARE, T_RECIPE, T_RESTORE, T_PICK, T_PAIR, T_DONEPAIR, T_OLDER, T_NEWER, T_SHOT0, T_LOT0=T_SHOT0+DI_NS };   /* rows: T_ROW0 .. T_ROW0+ROW_MAX-1 (< 100). T_P*: the preset card, T_PM*: its MORE menu, T_KEY0..: the on-screen keyboard's keys */   /* T_OTAI: SWITCH's "UPDATING STOCK?" pill */   /* v6.11: T_PULL (HOME -> SYSTEM), T_BACK (close chevron); v6.17: T_START (a feature page's START), T_DIAG (HOME's error/offline hint -> DIAGNOSTICS); v6.20: T_STEAMH (HOME's HOLD · STEAM during a brew); OTA phase 3: T_ALT (UPDATES' AT NEXT START); issue #15: T_SRX (the result's ✕) */
 /* issue #65: tap the weight on the rest face = tare (tare_tap). The target is the label, the number and the sub-line. */
 #define TARE_X0 92
 #define TARE_Y0 106
@@ -6081,7 +6457,7 @@ static int wsrc_tick(ms_t now){
 }
 static struct { int active,stage,idx,val,rollback; long seq; } sav;
 /* system actions. X_BOOTUI + X_SWITCH are rows at the bottom of SYSTEM; X_EXIT is the exit reminder */
-enum { X_BOOTUI=0, X_SWITCH, X_EXIT, X_UPD, X_UPDI, X_TAG, X_DATE, X_CLEAN, X_REMOTE, X_PRESET, X_KBD, X_PNUM, X_PMORE, X_PWRITE, X_OTA, X_NFCB, X_WIFI, X_WIFIC, X_DIAL, X_REMOVE, X_REMOVEC };   /* X_REMOVE: SYSTEM › STOCK UI › REMOVE MERAKI+, X_REMOVEC: its second question (issue #52) */   /* X_DIAL: the dial-in card (docs/dial-in.md) */   /* X_WIFI: SYSTEM › WI-FI, X_WIFIC: its CONNECT TO confirmation (issue #52) */   /* X_NFCB: NFC TAGS · BETA, once before the first write to a tag */   /* X_OTA: "UPDATING STOCK?" — opened from SWITCH TO ORIGINAL NOW (issue #43) */   /* the preset editor's views: X_KBD the keyboard, X_PNUM a number, X_PMORE the card's MORE menu, X_PWRITE writing a tag */   /* X_PRESET: only a SYSTEM row (SYSTEM › COFFEESENSE › PRESETS opens PG_PRESETS), never a view */   /* X_REMOTE: SYSTEM › REMOTE ACCESS (telnet) */   /* X_CLEAN (issue #25): the back-flush cleaning cycle */   /* X_DATE: the roast date wheels (opened from the bean card) */   /* X_TAG (CoffeeSense NFC): the bean card */   /* X_UPD = the UPDATES view (CHECK NOW), X_UPDI = the install view (notes, AT NEXT START / INSTALL NOW) */
+enum { X_BOOTUI=0, X_SWITCH, X_EXIT, X_UPD, X_UPDI, X_TAG, X_DATE, X_CLEAN, X_REMOTE, X_PRESET, X_KBD, X_PNUM, X_PMORE, X_PWRITE, X_OTA, X_NFCB, X_WIFI, X_WIFIC, X_DIAL, X_REMOVE, X_REMOVEC, X_BAG, X_NEWBAG, X_ARCHIVE, X_HISTORY, X_COMPARE, X_RECIPE, X_PICKLOT, X_PICKSHOT };   /* X_REMOVE: SYSTEM › STOCK UI › REMOVE MERAKI+, X_REMOVEC: its second question (issue #52) */   /* X_DIAL: the dial-in card (docs/dial-in.md) */   /* X_WIFI: SYSTEM › WI-FI, X_WIFIC: its CONNECT TO confirmation (issue #52) */   /* X_NFCB: NFC TAGS · BETA, once before the first write to a tag */   /* X_OTA: "UPDATING STOCK?" — opened from SWITCH TO ORIGINAL NOW (issue #43) */   /* the preset editor's views: X_KBD the keyboard, X_PNUM a number, X_PMORE the card's MORE menu, X_PWRITE writing a tag */   /* X_PRESET: only a SYSTEM row (SYSTEM › COFFEESENSE › PRESETS opens PG_PRESETS), never a view */   /* X_REMOTE: SYSTEM › REMOTE ACCESS (telnet) */   /* X_CLEAN (issue #25): the back-flush cleaning cycle */   /* X_DATE: the roast date wheels (opened from the bean card) */   /* X_TAG (CoffeeSense NFC): the bean card */   /* X_UPD = the UPDATES view (CHECK NOW), X_UPDI = the install view (notes, AT NEXT START / INSTALL NOW) */
 static int xsel=-1, x_back=-1, x_edit=0, x_orig=0, x_from_switch=0,   /* x_back: the sheet CANCEL / BACK returns to (X_OTA and the BOOT UI it opens go back to SWITCH) */
             x_pending=0, bye_mode=0;
 static int sw_sim=0;       /* preview only: SWITCH NOW starts no process */
@@ -6450,6 +6826,11 @@ static int di_pending(void); static void di_apply(int on); static int di_preset_
 static int card_grind(void); static void dte_open(ms_t now); static void dte_save(int tag,ms_t now); static void dte_close(ms_t now); static void dte_tap(int c,int y); static void bean_exit(ms_t now); static int bean_pill(Rect*r); static int presets_pill(Rect*r); static int presets_btn(Rect*r);
 static struct { char ssid[40], psk[68]; int list; } wz;   /* issue #52: SYSTEM › WI-FI's wizard (list = it started on the network list) */
 static void wf_scrub(void);
+static struct { int slot,sel,other,ref,manual,via,date_parent,opened,local; Bag draft; } bagui={.date_parent=X_TAG};
+static int bag_page(void){ return xsel>=X_BAG&&xsel<=X_PICKSHOT; }
+static int bag_hit(int x,int y);
+static void bag_action(int t,ms_t now);
+static void bag_date_save(ms_t now);
 static int sys_locked(void){ return xsel==X_BOOTUI? bs.lock!=BL_OK : (xsel==X_SWITCH? switch_locked() : (xsel==X_UPD||xsel==X_UPDI? upd_lock_tx(xsel==X_UPDI)!=0 : (xsel==X_TAG? tag_locked() : (xsel==X_REMOTE? ra_state()==RA_OFF : (xsel==X_WIFI||xsel==X_WIFIC? ro_mode : (xsel==X_REMOVE||xsel==X_REMOVEC? rmv.why!=RW_OK : 0)))))); }
 static int sys_one(void){ return sys_locked()||(xsel==X_CLEAN&&clean_live()); }   /* ONE centred button: a locked view (BACK), the cleaning view while armed / running (CANCEL / STOP) */
 static void boot_poll(ms_t now){ boot_refresh(); bs.t=now; x_pending=restart_pending(); }
@@ -7009,6 +7390,7 @@ static int hit_test(int x,int y,ms_t now){
         if(xsel==X_UPDI&&upd_nnotes()>4&&in_r(x,y,60,124,360,100)) return T_LOG;       /* v6.27: "+N MORE · CHANGELOG" */
         if(xsel==X_CLEAN){ int one=sys_one(); Rect r=stop_hit(one?1:2,0); if(in_r(x,y,r.x0,r.y0,r.x1-r.x0,r.y1-r.y0)) return T_CANCEL;   /* the action dock, as on HOME */
             if(!one){ r=stop_hit(2,1); if(in_r(x,y,r.x0,r.y0,r.x1-r.x0,r.y1-r.y0)) return T_SAVE; } return T_NONE; }
+        if(bag_page()) return bag_hit(x,y);
         if(xsel==X_KBD) return kb_hit(x,y);
         if(xsel==X_DIAL) return dial_hit(x,y);
         if(xsel==X_PMORE){ for(int k=0;k<3;k++) if(in_r(x,y,PM_X0,PM_Y0+k*PM_P,PM_W,PM_H)) return T_PM0+k; return T_NONE; }
@@ -7020,7 +7402,11 @@ static int hit_test(int x,int y,ms_t now){
         if(xsel==X_BOOTUI){ if(in_c(x,y,84,184,42)) return T_MINUS; if(in_c(x,y,396,184,42)) return T_PLUS; }
         if(sw_ota_pill()&&in_r(x,y,60,244,360,38)) return T_OTAI;                    /* SWITCH: "UPDATING STOCK? TAP HERE FIRST" */
         if(xsel==X_DATE){ for(int k=0;k<3;k++) if(in_r(x,y,WH_X[k]-WH_HW,WH_Y-104,2*WH_HW,208)) return T_WH0+k; if(in_r(x,y,CX-132,346,130,54)) return T_ALT; if(in_r(x,y,CX+2,346,130,54)) return T_SAVE; return T_NONE; }
-        if(xsel==X_TAG&&card_grind()){ if(in_r(x,y,CX-132,BC_DY-5,264,44)) return T_DATE; if(in_r(x,y,CX-132,BC_BY-3,130,52)) return T_ALT; if(in_r(x,y,CX+2,BC_BY-3,130,52)) return T_SAVE; return T_NONE; }   /* ROAST DATE · CLEAR | DONE */
+        if(xsel==X_TAG&&card_grind()){ if(in_r(x,y,76,BC_DY-3,328,43)){
+                if(!tagl.card.lib[0]) return T_DATE;
+                return x<CX?T_BAG:T_HISTORY;
+            }
+             if(in_r(x,y,CX-132,BC_BY-3,130,52)) return T_ALT; if(in_r(x,y,CX+2,BC_BY-3,130,52)) return T_SAVE; return T_NONE; }   /* ROAST DATE · CLEAR | DONE */
         if(xsel==X_UPDI){ if(in_r(x,y,CX-4-UPD_BTN_W,284,UPD_BTN_W,64)) return T_ALT; if(in_r(x,y,CX+4,284,UPD_BTN_W,64)) return T_SAVE; return T_NONE; }   /* AT NEXT START | INSTALL NOW; back = chevron / swipe */
         if(in_r(x,y,100,284,136,64)) return T_CANCEL;
         if(in_r(x,y,244,284,136,64)) return T_SAVE;
@@ -7165,6 +7551,11 @@ static void activate(int t,ms_t now){
         return; }
     if(view==V_SYS&&xsel==X_PNUM&&t==T_SAVE){ pn_save(now); return; }
     if(view==V_SYS&&xsel==X_CLEAN&&(t==T_BACK||t==T_CANCEL)){ if(t==T_BACK) clean_close(now); else clean_cancel(now); return; }   /* issue #25: the chevron always leaves (and disarms); the button is BACK / CANCEL / STOP / CLOSE */
+    if(view==V_SYS&&(bag_page()||t==T_BAG||t==T_HISTORY)){ bag_action(t,now); return; }
+    if(view==V_SYS&&xsel==X_DATE&&bagui.local&&(t==T_ALT||t==T_SAVE)){
+        if(t==T_SAVE) bag_date_save(now); else dte_close(now);
+        return;
+    }
     if(t==T_BACK) t=T_CANCEL;                                                        /* chevron = CANCEL/BACK */
     if(t==T_GRAPH){ cd.raw=!cd.raw; hf.ok=0; return; }          /* display only — no config, no frames, forgotten on restart */
     if(t==T_OTAI){ x_back=X_SWITCH; sys_open(X_OTA,now); return; }                 /* issue #43: why to set BOOT UI before a stock update */
@@ -7644,7 +8035,7 @@ enum { CV_NONE=0, CV_ASK, CV_APPLIED, CV_STORED, CV_INFO };   /* CV_INFO: a card
 __attribute__((unused)) static const char*const CV_KEY[]={"none","ask","applied","stored","info"};
 static struct { int mode; NfcCard c; ms_t t0; } tcv;
 typedef struct { int ok, g, lo, hi; float t; } GSize;       /* the grinder's measured grind size (gsize, below) */
-static struct { int active, clear, n, i, stage, j; long seq; int k[NTF], nv[NTF], ov[NTF], pushed[NTF]; NfcCard card; } tagap;
+static struct { int active, clear, restore, n, i, stage, j; long seq; int k[NTF], nv[NTF], ov[NTF], pushed[NTF]; NfcCard card; } tagap;
 static int tag_applying(void){ return tagap.active; }
 static const char* nfc_helper(void){
     static char b[360]; b[0]=0;
@@ -7707,18 +8098,21 @@ static void di_shot_done(ms_t now){
     if(!tagap.active&&!sav.active&&view!=V_DETAIL) di_layer();        /* not while SET[] is being replaced / saved / edited: the shot is the bean's it was pulled with */
     DiBean*b=di_get(di.cur); memset(&di.last,0,sizeof di.last);
     di.last.on=1; snprintf(di.last.id,sizeof di.last.id,"%s",di.cur); di.last.s=di.ps; di.last.pre=b->p; di_cfg(&di.last.c,now);
-    if(b->n){ di.last.has_prev=1; di.last.prev=b->s[b->n-1]; }
+    if(b->bag.n){ di.last.has_prev=1; di.last.prev=b->bag.s[b->bag.n-1]; }
     di.last.a=di_eval(&di.last.pre,&di.last.s,di.last.has_prev?&di.last.prev:NULL,DT_NONE,di.pwhy,&di.last.c);
-    if(di.last.a.v!=DV_SKIP){ if(b->n==DI_NS){ memmove(b->s,b->s+1,(DI_NS-1)*sizeof b->s[0]); b->n--; } b->s[b->n++]=di.last.s; }
+    if(di.last.a.v!=DV_SKIP) bag_append(&b->bag,di.last.s,b->bag.lot?BAG_SHOTS:DI_NS);
     di_commit(b,di.mode==DIM_AUTO); di.n_eval++; di_save();
 }
 /* follow the result (sr_track): a shot is judged once, when its yield has stopped rising (or the result is replaced before that) */
+static int today_day(void);
 static void di_track(ms_t now){
     if(srt.gr_end!=di.gr_end){ di.gr_end=srt.gr_end; di.gg=link_up(now)&&reg_seen[37]?s16(37):0; di.gg_shot=srt.gr_shot; }   /* the dial the dose was ground at */
     int cur=sres.on&&sres.kind==SRK_SHOT&&(sres.n_shot!=di.n_seen||sres.t_end!=di.t_seen);
     if(cur){
         if(di.pend&&(di.pn!=sres.n_shot||di.pt!=sres.t_end)) di_shot_done(now);
         if(!di.pend){ di.pend=1; di.pn=sres.n_shot; di.pt=sres.t_end; memset(&di.ps,0,sizeof di.ps);
+            if(tagl.on&&tagl.card.lib[0]) di.ps.day=today_day();
+            if(!grind_by_time()){ di.ps.dose=sv(S_GRINDW); di.ps.temp=sres.brewt10; di.ps.target=sres.tgt10; }
             di.ps.g=sres.dose_meas&&di.gg_shot==sres.n_shot-1&&di.gg>0?di.gg:(link_up(now)&&reg_seen[37]&&s16(37)>0?s16(37):0); }
         di.ps.t10=sres.dur_ms/100; di.ps.y10=sres.yield10; di.ps.d10=sres.dose10;
         di.pwhy=sres.tm10>0||pi_manual()?DW_TIME:(sres.dur_ms<10000?DW_SHORT:(sres.tgt10>0&&sres.yield10*100<sres.tgt10*85?DW_EARLY:DW_NONE));
@@ -7762,7 +8156,7 @@ static void di_taste(int t){
     if(t==di.last.taste) t=DT_NONE;                                  /* the same answer again takes it back */
     int was=di.last.applied; int old[NTF]; memcpy(old,di.last.a.np.trim,sizeof old);
     di.last.taste=t; di.last.a=di_eval(&di.last.pre,&di.last.s,di.last.has_prev?&di.last.prev:NULL,t,DW_NONE,&di.last.c);
-    if(b->n) b->s[b->n-1].taste=t;
+    if(b->bag.n) b->bag.s[b->bag.n-1].taste=t;
     /* ASK FIRST: a change already APPLIED stays applied when the answer leaves it as it was (GET THE TIME RIGHT FIRST) */
     di_commit(b,di.mode==DIM_AUTO||(was&&!memcmp(old,di.last.a.np.trim,sizeof old))); di_save();
 }
@@ -7772,7 +8166,9 @@ static void di_apply(int on){                                        /* APPLY / 
 }
 static void di_reset(ms_t now){                                      /* a new bag: the bean starts over (two taps) */
     if(!di.arm){ di.arm=1; di.t_arm=now; static_dirty=1; return; }
-    DiBean*b=di_find(di.cur); if(b) di_drop(b);
+    DiBean*b=di_find(di.cur);
+    if(b&&b->bag.lot){ b->p=(DiP){0}; b->restore_key=0; memset(b->restored,0,sizeof b->restored); b->bag.n=0; b->bag.offset=b->bag.grind=b->bag.count=0; }
+    else if(b) di_drop(b);
     di.last.on=0; di.arm=0; static_dirty=1;
     int ok=di_save(); toast_show(TR(ok?TX_DI_T_RESET:TX_T_OWN_NOFILE),ok?C_OK:C_WARN,now);
 }
@@ -7794,7 +8190,7 @@ static void di_preset_save(ms_t now){
         if(!tagl.has[k]) tagl.base[k]=SET[si].val-di.app[k];
         tagl.has[k]=1; tagl.val[k]=SET[si].val; di.app[k]=0; }
     tagl.card.pw=c.pw; tagl.card.bt=c.bt; tagl.card.bw=c.bw; tagl.card.gs=c.gs; ok&=pre_save();
-    DiBean*b=di_find(di.cur); if(b){ for(int k=0;k<NTF;k++) if(tag_ok(&c,k)) b->p.trim[k]=0; b->p.rec=0; }
+    DiBean*b=di_find(di.cur); if(b){ for(int k=0;k<NTF;k++) if(tag_ok(&c,k)) b->p.trim[k]=0; b->p.rec=0; b->restore_key=0; memset(b->restored,0,sizeof b->restored); }
     if(di.last.on) for(int k=0;k<NTF;k++) if(tag_ok(&c,k)) di.last.pre.trim[k]=di.last.a.np.trim[k]=0;
     ok&=di_save(); static_dirty=1;
     toast_show(TR(ok?TX_DI_T_PRESET:TX_T_OWN_NOFILE),ok?C_OK:C_WARN,now);
@@ -7860,14 +8256,14 @@ static uint32_t di_status(char*o,size_t n,ms_t now){
     if(di.mode==DIM_OFF){ snprintf(o,n,"%s",TR(TX_DI_OFF)); return C_TXT3; }
     if(h){ snprintf(o,n,TR(TX_DI_H_SET),h); return C_ACC; }
     if(b&&b->p.lock){ snprintf(o,n,"%s",TR(TX_DI_LOCKED)); return C_OK; }
-    if(b&&b->n){ char t[16]; fmt_fix(t,sizeof t,b->s[b->n-1].t10,1); snprintf(o,n,TR(TX_DI_S_LAST),t); return C_TXT2; }
+    if(b&&b->bag.n){ char t[16]; fmt_fix(t,sizeof t,b->bag.s[b->bag.n-1].t10,1); snprintf(o,n,TR(TX_DI_S_LAST),t); return C_TXT2; }
     snprintf(o,n,"%s",TR(TX_DI_S_NONE)); return C_TXT3;
 }
 static uint32_t di_sig(uint32_t h,ms_t now){                           /* everything the card / the row / HOME's lines draw from */
     const DiBean*b=di_find(di.cur);
     h=hi(hi(hi(hi(hs(h,di.cur),di.mode),di.target),di.arm),di_hint(now));
     for(int k=0;k<NTF;k++) h=hi(h,di.app[k]);
-    if(b){ h=hi(hi(hi(hi(h,b->p.ref10),b->p.lock),b->p.rec),b->n); for(int k=0;k<b->n;k++) h=hi(hi(h,b->s[k].t10),b->s[k].taste); }
+    if(b){ h=hi(hi(hi(hi(h,b->p.ref10),b->p.lock),b->p.rec),b->bag.n); for(int k=b->bag.n>DI_NS?b->bag.n-DI_NS:0;k<b->bag.n;k++) h=hi(hi(h,b->bag.s[k].t10),b->bag.s[k].taste); }
     if(di.last.on){ const DiAdv*a=&di.last.a; h=hi(hi(hi(hi(hi(hi(hi(h,a->v),a->mv),a->fin),a->why),di.last.taste),di.last.applied),di.last.s.t10); for(int k=0;k<NTF;k++) h=hi(h,a->np.trim[k]); }
     return h;
 }
@@ -7887,6 +8283,16 @@ static void bean_range(int gs,int age,int*lo,int*hi){
     float c=age<0?0:pw_lin(CT_,5,(float)age), h=age<0?2:pw_lin(HW_,5,(float)age);
     *lo=(int)lroundf(gs+c-h); *hi=(int)lroundf(gs+c+h); if(*lo<1) *lo=1; if(*hi<*lo) *hi=*lo;
 }
+/* All grinder displays and the direction arrow use the same source. */
+typedef struct { int g,lo,hi,label; } GrindTip;
+static GrindTip grind_tip(ms_t now){
+    int aim=di_aim(now);
+    if(aim) return (GrindTip){aim,aim,aim,TX_DI_REC};
+    if(!tagl.on||!bean_gs_ok(&tagl.card)) return (GrindTip){0};
+    GrindTip t={.g=tagl.card.gs,.label=TX_GR_REC};
+    bean_range(t.g,bean_age(tagl.card.rd),&t.lo,&t.hi);
+    return t;
+}
 static int grind_off(int g,int lo,int hi){ return g>hi?g-hi:(g<lo?g-lo:0); }   /* > 0: that many steps finer, < 0: coarser */
 /* the roast date wheels: day / month / year. p = shown position, t = the value it settles on (always a date that is not in the future) */
 static struct { float p[3], s0, v, lp; ms_t lt; int t[3], drag, ymin; } dte={.drag=-1};
@@ -7905,11 +8311,15 @@ static void dte_settle(int c){
 #undef DTE_Z
     dte_ymd(z>n?n:z,&y,&m,&d); dte.t[0]=d; dte.t[1]=m; dte.t[2]=y;
 }
-static void dte_open(ms_t now){
+static void dte_open_day(int date,ms_t now){
     int n=today_day(), y,m,d; if(!n){ toast_show(TR(TX_GR_NOCLK),C_WARN,now); return; }
-    dte_ymd(n,&y,&m,&d); dte.ymin=y-1; dte_ymd(tagl.card.rd>0&&tagl.card.rd<=n?tagl.card.rd:n,&y,&m,&d); if(y<dte.ymin) dte.ymin=y;   /* no date yet: starts on today */
+    dte_ymd(n,&y,&m,&d); dte.ymin=y-1; dte_ymd(date>0&&date<=n?date:n,&y,&m,&d); if(y<dte.ymin) dte.ymin=y;   /* no date yet: starts on today */
     dte.t[0]=d; dte.t[1]=m; dte.t[2]=y; for(int k=0;k<3;k++) dte.p[k]=(float)dte.t[k];
     dte.drag=-1; sys_open(X_DATE,now);
+}
+static void dte_open(ms_t now){
+    bagui.date_parent=X_TAG; bagui.opened=bagui.local=0;
+    dte_open_day(tagl.card.rd,now);
 }
 static void dte_tap(int c,int y){ dte.t[c]=clampi(dte.t[c]+(int)lroundf((y-WH_Y)/(float)WH_P),dte_min(c),dte_max(c)); dte_settle(c); }
 static void dte_drag(int c,int dy,ms_t now){
@@ -7932,30 +8342,70 @@ static void rdw_drop(void){ if(rdw.on){ rdw.on=0; nfc_send("roast off\n"); } }  
 /* SAVE TO TAG (tag=1): the machine's own file at once, then the tag (when there is a reader and we know which tag). ONLY NOW (tag=0): the machine's own
  * file only, where it lives as long as the bean is active; the tag and any date on it stay as they are */
 static void sys_open(int x,ms_t now);
+static int bag_save(Bag v,int start,ms_t now);
 static void dte_save(int tag,ms_t now){
     if(!today_day()||!tagl.on) return;
+    DiBean*b=di_find(tagl.card.lib);
+    if(b&&b->bag.opened&&b->bag.opened<dte_day()){ toast_show(TR(TX_BAG_INVALID),C_WARN,now); return; }
     int can=tag&&nfc.fd>=0&&nfc.st==NST_READY&&nfcc.mode!=NFM_OFF&&tag_uid_ok(tagl.card.uid)&&tag_hex8(tagl.src);
     if(can&&!nb_seen()){ nb.next=2; x_back=X_DATE; sys_open(X_NFCB,now); return; }   /* the first write to a tag: NFC TAGS · BETA first (the wheels keep the date) */
+    if(b&&(b->bag.opened||b->bag.roast)){ Bag v=b->bag; v.roast=dte_day(); if(!bag_save(v,0,now)) return; }
     tagl.card.rd=dte_day(); tcv.c.rd=tagl.card.rd; int ok=pre_save(); rdw_drop();
     if(!tag){ dte_close(now); toast_show(TR(ok?TX_DT_TSET:TX_T_OWN_NOFILE),ok?C_OK:C_WARN,now); return; }
     if(!can){ dte_close(now); toast_show(TR(ok?TX_GR_LOCAL:TX_T_OWN_NOFILE),C_WARN,now); return; }
-    char b[80]; snprintf(b,sizeof b,"roast %s %s %d\n",tagl.card.uid,tagl.src,tagl.card.rd); nfc_send(b); rdw.on=1; rdw.t0=now;
+    char msg[80]; snprintf(msg,sizeof msg,"roast %s %s %d\n",tagl.card.uid,tagl.src,tagl.card.rd); nfc_send(msg); rdw.on=1; rdw.t0=now;
     memset(&wv,0,sizeof wv); wv.rd=1; wv.st=WV_WAIT; wv.t0=now; tcv.t0=now; x_back=X_TAG;   /* the same write view as a preset: place the tag, ✓ or why not */
     sys_open(X_PWRITE,now);
 }
 /* the card of an active bean with a usable grind recommendation: it has the grinder ruler with the bean's range, the roast date and CLEAR | DONE */
 static int card_grind(void){ return tagl.on&&(tcv.mode==CV_APPLIED||tcv.mode==CV_STORED)&&bean_gs_ok(&tcv.c); }
-static int card_off(ms_t now){ GSize g=gsize(now); int lo,hi,da=di_aim(now); bean_range(tagl.card.gs,bean_age(tagl.card.rd),&lo,&hi); if(da) lo=hi=da; return g.ok?grind_off(g.g,lo,hi):0; }   /* dial-in's number goes before the tag's range */
+static int card_off(ms_t now){
+    GSize g=gsize(now); GrindTip t=grind_tip(now);
+    return g.ok&&t.g?grind_off(g.g,t.lo,t.hi):0;
+}
 static void tag_view(int mode,const NfcCard*c,ms_t now){
     tcv.mode=mode; if(c) tcv.c=*c; else card_clear(&tcv.c); tcv.t0=now;
     if(view==V_SYS&&xsel==X_TAG){ static_dirty=1; return; }
     sys_open(X_TAG,now);
 }
-static void dte_close(ms_t now){ tcv.t0=now; dte.drag=-1; sys_open(X_TAG,now); }
+static void dte_close(ms_t now){ tcv.t0=now; dte.drag=-1; sys_open(bagui.date_parent,now); }
 static void tag_view_stored(ms_t now){ tag_view(tagl.on?CV_STORED:CV_NONE,tagl.on?&tagl.card:NULL,now); }   /* SYSTEM › NFC › BEAN CARD */
 static int tag_locked(void){ return tcv.mode==CV_NONE||tcv.mode==CV_INFO; }
 /* push the next differing word (or finish); stage 1 = waiting for item i's ACK, stage 2 = rolling back item j */
 static void tag_next(ms_t now);
+/* The controller has acknowledged the restored targets. Keep small offsets on
+ * the bean, with the original values under the layer, so a restart or another
+ * APPLY never adds the correction twice. A past recipe can be further away
+ * than the dial-in safety limits. Keep that explicit choice as a separate base
+ * for this exact preset instead of widening the automatic trim range. */
+static void bag_keep_recipe(DiBean*b,const NfcCard*recipe){
+    int i=lib_find_id(b->id);
+    b->restore_key=0; memset(b->restored,0,sizeof b->restored);
+    memset(b->p.trim,0,sizeof b->p.trim);
+    if(i<0) return;
+    const NfcCard*base=&lib.b[i].c;
+    int delta[NTF],fits=di.mode!=DIM_OFF;
+    for(int k=0;k<NTF;k++){
+        delta[k]=tag_cfgval(recipe,k)-tag_cfgval(base,k);
+        if(!tag_ok(base,k)||!di_trim_ok(k,delta[k])) fits=0;
+    }
+    if(fits){
+        for(int k=0;k<NTF;k++){
+            b->p.trim[k]=di.app[k]=delta[k];
+            tagl.val[k]=tag_cfgval(base,k);
+        }
+        tagl.card.pw=base->pw; tagl.card.bt=base->bt; tagl.card.bw=base->bw;
+    } else {
+        b->restore_key=lib_key(base);
+        b->restored[0]=recipe->pw; b->restored[1]=recipe->bt; b->restored[2]=recipe->bw;
+    }
+}
+static void bag_apply_base(NfcCard*c){
+    const DiBean*b=di_find(c->lib);
+    if(!b||!b->restored[0]||lib_key(c)!=b->restore_key) return;
+    NfcCard r=*c; r.pw=b->restored[0]; r.bt=b->restored[1]; r.bw=b->restored[2];
+    if(tag_ok(&r,0)&&tag_ok(&r,1)&&tag_ok(&r,2)) *c=r;
+}
 static void tag_commit(ms_t now){
     tagap.active=0; idle_kick(now);
     if(tagap.clear){
@@ -7965,7 +8415,9 @@ static void tag_commit(ms_t now){
         if(view==V_SYS&&xsel==X_TAG){ tcv.mode=CV_NONE; card_clear(&tcv.c); static_dirty=1; }
         return;
     }
-    if(!tagap.card.rd&&tagl.on&&!strcmp(tagl.src,tagap.card.pid)&&!strcmp(tagl.card.uid,tagap.card.uid)) tagap.card.rd=tagl.card.rd;   /* the same tag again, without a date of its own */
+    const DiBean*batch=di_find(tagap.card.lib);
+    if(batch&&(batch->bag.opened||batch->bag.roast)) tagap.card.rd=batch->bag.roast;
+    else if(!tagap.card.rd&&tagl.on&&tagl.card.uid[0]&&!strcmp(tagl.src,tagap.card.pid)&&!strcmp(tagl.card.uid,tagap.card.uid)) tagap.card.rd=tagl.card.rd;   /* the same tag again, without a date of its own */
     rdw_drop();
     int any=0;
     for(int k=0;k<NTF;k++){ if(!tag_ok(&tagap.card,k)) continue; int si=TAG_SI[k], v=tag_cfgval(&tagap.card,k);
@@ -7973,8 +8425,18 @@ static void tag_commit(ms_t now){
         tagl.has[k]=1; tagl.val[k]=v; SET[si].val=v; any=1; }
     if(any){ tagl.on=1; tagl.card=tagap.card; snprintf(tagl.src,sizeof tagl.src,"%s",tagap.card.pid); }
     nfc.n_apply+=any;
+    if(any&&tagap.restore){
+        DiBean*b=di_find(tagl.card.lib);
+        if(b){
+            int good=bag_good(b);
+            bag_keep_recipe(b,&tagap.card); b->p.rec=good<0?0:b->bag.s[good].g;
+        }
+        di.last.on=0; di.arm=0;
+    }
     int ok=any?pre_save():1;
+    if(any&&tagap.restore) ok&=di_save();
     tag_view(any?CV_APPLIED:CV_INFO,&tagap.card,now);
+    if(ok&&tagap.restore) toast_show(TR(TX_BAG_APPLIED),C_OK,now);
     if(!ok) toast_show(TR(TX_T_OWN_NOFILE),C_WARN,now);        /* the card itself confirms a tap — a toast would cover its name */
 }
 static void tag_fail(ms_t now){ tagap.active=0; nfc.n_fail++; toast_show(TR(TX_TAG_FAIL),C_ERR,now); }
@@ -8003,9 +8465,11 @@ static void tag_step(ms_t now){
     } else if(tagap.stage==2) tag_rollback(now);
 }
 /* clear=0: apply card c; clear=1: push the values under the layer (config.json's) and drop the layer */
-static void tag_apply_begin(const NfcCard*c,int clear,ms_t now){
+static void tag_apply_start(const NfcCard*c,int clear,int restore,ms_t now){
+    NfcCard adjusted;
+    if(c&&!clear&&!restore){ adjusted=*c; bag_apply_base(&adjusted); c=&adjusted; }
     di_strip();                                    /* dial-in: the tag layer reads and replaces the values UNDER the trims; di_step puts the new bean's back */
-    memset(&tagap,0,sizeof tagap); tagap.clear=clear; if(c) tagap.card=*c; else card_clear(&tagap.card);
+    memset(&tagap,0,sizeof tagap); tagap.restore=restore; tagap.clear=clear; if(c) tagap.card=*c; else card_clear(&tagap.card);
     for(int k=0;k<NTF;k++){
         int v;
         if(clear){ if(!(tagl.on&&tagl.has[k])) continue; v=tagl.base[k]; }
@@ -8015,6 +8479,201 @@ static void tag_apply_begin(const NfcCard*c,int clear,ms_t now){
     }
     tagap.active=1; tagap.i=-1; tag_next(now);
 }
+static void tag_apply_begin(const NfcCard*c,int clear,ms_t now){ tag_apply_start(c,clear,0,now); }
+/* Bean card subpages. Edits on NEW BAG are a draft until START, including both wheels. */
+static DiBean* bag_bean(void){ return tagl.on&&tagl.card.lib[0]?di_find(tagl.card.lib):NULL; }
+/* Slot 0 is the active bag. Both selections are scoped to this preset. */
+static const Bag* bag_at(const DiBean*b,int slot){
+    if(!b||slot<0||slot>b->archived) return NULL;
+    return slot?&b->past[slot-1]:&b->bag;
+}
+/* The archive is newest first. Moving to the next slot preserves the displayed
+ * number, even when the oldest bag drops out. Global lot IDs stay independent. */
+static unsigned bag_number(const DiBean*b,int slot){
+    return bag_at(b,slot)?b->older_bags+(unsigned)(b->archived+1-slot):0;
+}
+static int bag_selectable(const DiBean*b,int slot){
+    const Bag*v=bag_at(b,slot);
+    return v&&v->n>(xsel!=X_ARCHIVE&&slot==bagui.slot);
+}
+static int bag_can_pair(const DiBean*b){
+    if(b) for(int i=0;i<=b->archived;i++) if(bag_selectable(b,i)) return 1;
+    return 0;
+}
+static int bag_graph(void){ return view==V_SYS&&(xsel==X_HISTORY||xsel==X_PICKSHOT); }
+static int bag_selection(void){ return xsel==X_PICKSHOT?bagui.ref:bagui.sel; }
+static int bag_view_slot(void){ return xsel==X_PICKSHOT?bagui.other:bagui.slot; }
+static const Bag* bag_view(const DiBean*b){ return bag_at(b,bag_view_slot()); }
+/* Anchor pages at the latest shot. Only the oldest page can have fewer than six points. */
+typedef struct { int first,n; } BagPage;
+static BagPage bag_window(const Bag*v,int sel){
+    if(!v||sel<0||sel>=v->n) return (BagPage){0,0};
+    int end=v->n-(v->n-1-sel)/DI_NS*DI_NS,n=end<DI_NS?end:DI_NS;
+    return (BagPage){end-n,n};
+}
+static int bag_parent(void){
+    switch(xsel){
+    case X_DATE: return bagui.date_parent;
+    case X_NEWBAG: case X_ARCHIVE: return X_BAG;
+    case X_HISTORY: return bagui.slot?X_ARCHIVE:X_TAG;
+    case X_PICKLOT: return X_HISTORY;
+    case X_PICKSHOT: return X_PICKLOT;
+    case X_COMPARE: return bagui.manual?X_PICKSHOT:X_HISTORY;
+    case X_RECIPE: return bagui.via;
+    default: return X_TAG;
+    }
+}
+static void bag_back(ms_t now){
+    tcv.t0=now; dte.drag=-1; sys_open(bag_parent(),now);
+}
+static int bag_point(int n,int i){ return n<=1?254:114+(280*i)/(n-1); }
+static int bag_can_restore(const DiBean*b){
+    int good=bag_good(b); NfcCard tmp={0};
+    return good>=0&&bag_recipe(&b->bag.s[good],&tmp);
+}
+static int bag_hit(int x,int y){
+    const DiBean*b=bag_bean();
+    if(xsel==X_BAG||xsel==X_NEWBAG){
+        if(in_r(x,y,63,148,354,65)) return T_DATE;
+        if(in_r(x,y,63,220,354,65)) return T_OPENED;
+        if(xsel==X_BAG&&in_r(x,y,100,306,280,45)) return T_ARCHIVE;
+        if(in_r(x,y,115,356,250,55)) return xsel==X_BAG?T_NEWBAG:T_BEGINBAG;
+    } else if((xsel==X_ARCHIVE||xsel==X_PICKLOT)&&b){
+        int start=xsel==X_ARCHIVE;
+        for(int i=start;i<=b->archived;i++)
+            if(bag_selectable(b,i)&&in_r(x,y,74,144+(i-start)*68,332,63)) return T_LOT0+i;
+    } else if(bag_graph()){
+        const Bag*v=bag_view(b); int sel=bag_selection(); BagPage pg=bag_window(v,sel);
+        if(!pg.n) return T_NONE;
+        if(pg.first&&in_r(x,y,54,91,68,54)) return T_OLDER;
+        if(pg.first+pg.n<v->n&&in_r(x,y,358,91,68,54)) return T_NEWER;
+        if(in_r(x,y,86,150,336,123)){
+            for(int i=0;i<pg.n;i++) if(i+1==pg.n||x<=(bag_point(pg.n,i)+bag_point(pg.n,i+1))/2) return T_SHOT0+i;
+        }
+        if(xsel==X_PICKSHOT){
+            if(in_r(x,y,112,357,256,47)&&(bagui.slot!=bagui.other||sel!=bagui.sel)) return T_PAIR;
+        } else {
+            if(bag_can_pair(b)&&in_r(x,y,126,397,228,39)) return T_PICK;
+            int good=bag_good_index(v);
+            if(in_r(x,y,112,348,256,47)&&good>=0){
+                if(sel!=good) return T_COMPARE;
+                if(!bagui.slot&&bag_can_restore(b)) return T_RECIPE;
+            }
+        }
+    } else if(xsel==X_COMPARE&&in_r(x,y,104,357,272,48)){
+        if(bagui.manual||bagui.slot) return T_DONEPAIR;
+        if(bag_can_restore(b)) return T_RECIPE;
+    }
+    else if(xsel==X_RECIPE&&bag_can_restore(b)&&in_r(x,y,102,357,276,48)) return T_RESTORE;
+    return T_NONE;
+}
+/* Commit the bag and reset advice together. Restore the displaced LRU entry on write failure. */
+static int bag_save(Bag v,int start,ms_t now){
+    if(!tagl.on||!tagl.card.lib[0]||di.pend||tagap.active||ro_mode){
+        toast_show(TR(ro_mode?TX_G_RO:TX_TAG_BUSY),C_WARN,now); return 0;
+    }
+    int oldn=di.n; unsigned seq=di.seq,lots=di.lots;
+    DiBean*b=di_slot(tagl.card.lib), before=*b;
+    b=di_get(tagl.card.lib);
+    if(start){
+        unsigned id=b->bag.lot;
+        if(bag_used(b)){
+            memmove(b->past+1,b->past,(BAG_ARCHIVE-1)*sizeof(Bag));
+            b->past[0]=bag_snapshot(b,tagl.card.rd);
+            if(b->archived<BAG_ARCHIVE) b->archived++;
+            else b->older_bags++;
+            id=bag_new_id();
+        }
+        /* Reset learning only. The applied recipe belongs to this preset. */
+        DiP fresh={0}; memcpy(fresh.trim,b->p.trim,sizeof fresh.trim);
+        b->p=fresh; b->bag=(Bag){.lot=id};
+    }
+    b->bag.roast=v.roast; b->bag.opened=v.opened;
+    if(!di_save()){
+        *b=before; di.n=oldn; di.seq=seq; di.lots=lots; toast_show(TR(TX_T_OWN_NOFILE),C_WARN,now); return 0;
+    }
+    if(start){
+        TagLayer previous=tagl;
+        tagl.card.rd=v.roast;
+        if(!pre_save()){
+            tagl=previous;
+            *b=before; di.n=oldn; di.seq=seq; di.lots=lots; di_save();
+            toast_show(TR(TX_T_OWN_NOFILE),C_WARN,now); return 0;
+        }
+        di.last.on=0; di.arm=0; rdw_drop(); tcv.c=tagl.card;
+        sys_open(X_BAG,now); toast_show(TR(TX_BAG_ACTIVE),C_OK,now);
+    }
+    return 1;
+}
+static void bag_date_save(ms_t now){
+    DiBean*b=bag_bean(); int draft=bagui.date_parent==X_NEWBAG;
+    Bag v=draft?bagui.draft:(b?b->bag:(Bag){0});
+    if(!draft) v.roast=tagl.card.rd;
+    if(bagui.opened) v.opened=dte_day(); else v.roast=dte_day();
+    if(!today_day()||(v.opened&&v.roast>v.opened)){ toast_show(TR(TX_BAG_INVALID),C_WARN,now); return; }
+    if(draft) bagui.draft=v;
+    else if(!bag_save(v,0,now)) return;
+    if(!draft&&!bagui.opened){ tagl.card.rd=tcv.c.rd=v.roast; rdw_drop(); if(!pre_save()) toast_show(TR(TX_T_OWN_NOFILE),C_WARN,now); }
+    bag_back(now);
+}
+static void bag_action(int t,ms_t now){
+    DiBean*b=bag_bean();
+    if(tagap.active) return;
+    if(t==T_CANCEL||t==T_BACK){ bag_back(now); return; }
+    if(t==T_BAG){ sys_open(X_BAG,now); return; }
+    if(t==T_HISTORY){ bagui.slot=bagui.manual=0; bagui.sel=b&&b->bag.n?b->bag.n-1:0; sys_open(X_HISTORY,now); return; }
+    if(t>=T_LOT0&&t<=T_LOT0+BAG_ARCHIVE){
+        int slot=t-T_LOT0;
+        if(!bag_selectable(b,slot)||(xsel==X_ARCHIVE&&!slot)) return;
+        int n=bag_at(b,slot)->n;
+        if(xsel==X_ARCHIVE){
+            bagui.slot=slot; bagui.sel=n-1; bagui.manual=0; sys_open(X_HISTORY,now);
+        } else if(xsel==X_PICKLOT){
+            bagui.other=slot; bagui.ref=n-1-(slot==bagui.slot&&n-1==bagui.sel); sys_open(X_PICKSHOT,now);
+        }
+        return;
+    }
+    if(t==T_OLDER||t==T_NEWER||(t>=T_SHOT0&&t<T_LOT0)){
+        const Bag*v=bag_view(b); BagPage pg=bag_window(v,bag_selection());
+        if(!pg.n) return;
+        int i=t==T_OLDER?pg.first-1:t==T_NEWER?pg.first+pg.n+DI_NS-1:pg.first+t-T_SHOT0;
+        if(i>=0&&i<v->n){ if(xsel==X_PICKSHOT) bagui.ref=i; else bagui.sel=i; }
+        return;
+    }
+    if(t==T_PICK){ sys_open(X_PICKLOT,now); return; }
+    if(t==T_DONEPAIR){ bagui.manual=0; sys_open(X_HISTORY,now); return; }
+    if(t==T_COMPARE||t==T_PAIR){
+        bagui.manual=t==T_PAIR;
+        if(!bagui.manual){ bagui.other=bagui.slot; bagui.ref=bag_good_index(bag_view(b)); }
+        sys_open(X_COMPARE,now); return;
+    }
+    if(t==T_RECIPE&&!bagui.slot){ bagui.via=xsel; sys_open(X_RECIPE,now); return; }
+    if(t==T_RESTORE&&!bagui.slot&&bag_can_restore(b)){
+        const char*why=tag_guard(now);
+        if(why||di.pend||strcmp(tagl.card.lib,di.cur)){ toast_show(why?why:TR(TX_TAG_BUSY),C_WARN,now); return; }
+        NfcCard c=tagl.card; const DiShot*s=&b->bag.s[bag_good(b)];
+        if(!bag_recipe(s,&c)) return;
+        if(s->g) c.gs=s->g;
+        tag_apply_start(&c,0,1,now); return;
+    }
+    if(t==T_ARCHIVE){ sys_open(X_ARCHIVE,now); return; }
+    if(!today_day()){ toast_show(TR(TX_GR_NOCLK),C_WARN,now); return; }
+    if(t==T_NEWBAG){ bagui.draft=(Bag){.opened=today_day()}; sys_open(X_NEWBAG,now); return; }
+    if(t==T_BEGINBAG){
+        if(!bagui.draft.opened||bagui.draft.opened>today_day()||bagui.draft.roast>bagui.draft.opened){
+            toast_show(TR(TX_BAG_INVALID),C_WARN,now); return;
+        }
+        bag_save(bagui.draft,1,now); return;
+    }
+    if(t==T_DATE||t==T_OPENED){
+        bagui.opened=t==T_OPENED; bagui.date_parent=xsel;
+        bagui.local=xsel==X_NEWBAG||bagui.opened||!tag_uid_ok(tagl.card.uid);
+        int day=xsel==X_NEWBAG?(bagui.opened?bagui.draft.opened:bagui.draft.roast):
+                              (bagui.opened?(b?b->bag.opened:0):tagl.card.rd);
+        dte_open_day(day,now);
+    }
+}
+
 static void bean_exit(ms_t now){                   /* HOME's x: leave the bean = the card's CLEAR */
     const char*g=tag_guard(now); if(g){ toast_show(g,C_WARN,now); return; }
     if(tagl.on) tag_apply_begin(NULL,1,now);
@@ -8115,7 +8774,7 @@ static void nfc_line(const char*l,ms_t now){
     else nfc.n_bad++;
 }
 static int nfc_want_poll(ms_t now){
-    return nfcc.mode!=NFM_OFF&&pw.state==PW_ON&&(view==V_MAIN||view==V_SYS)&&!busy_raw(now)&&act.pending==ACT_NONE&&!tagap.active&&!(view==V_SYS&&(xsel==X_CLEAN||xsel==X_KBD||xsel==X_PNUM||xsel==X_PMORE||xsel==X_WIFIC||xsel==X_REMOVE||xsel==X_REMOVEC));   /* a tag must not replace the cleaning view (nor a Wi-Fi name / password being typed) */
+    return nfcc.mode!=NFM_OFF&&pw.state==PW_ON&&(view==V_MAIN||view==V_SYS)&&!busy_raw(now)&&act.pending==ACT_NONE&&!tagap.active&&!(view==V_SYS&&(bag_page()||(xsel==X_DATE&&bagui.local)||xsel==X_CLEAN||xsel==X_KBD||xsel==X_PNUM||xsel==X_PMORE||xsel==X_WIFIC||xsel==X_REMOVE||xsel==X_REMOVEC));   /* a tag must not replace the cleaning view (nor a Wi-Fi name / password being typed) */
 }
 static void nfc_step(ms_t now){
     if(nfc.pid>0){                                                 /* reap (the helper ends itself) */
@@ -8144,7 +8803,7 @@ static void nfc_step(ms_t now){
     { int sh=nfc_shown(); if(sh!=nfc.shown){ nfc.shown=sh; if(!sh&&sec_open==SEC_NFC) sec_open=-1; static_dirty=1; } }   /* the SYSTEM section appears / disappears */
     if(rdw.on&&!tagl.on) rdw_drop();                                 /* the bean ended (its last value was saved by hand) */
     if(rdw.on&&(now-rdw.t0>=RDW_MS||nfc.fd<0)) rdw_end(0,nfc.fd<0?"reader":"timeout",now);
-    if(view==V_SYS&&((xsel==X_DATE&&!tagl.on)||((xsel==X_DATE||(xsel==X_TAG&&card_grind()))&&phase_active(phase_raw(now))))) sys_close(now);   /* an activity takes HOME; a cleared bean has no date */
+    if(view==V_SYS&&(((xsel==X_DATE||bag_page())&&!tagl.on)||((bag_page()||xsel==X_DATE||(xsel==X_TAG&&card_grind()))&&phase_active(phase_raw(now))))) sys_close(now);   /* an activity takes HOME; a cleared bean has no date */
     if(view==V_SYS&&xsel==X_TAG&&card_grind()&&(card_off(now)||rdw.on||tch.down)) tcv.t0=now;   /* the 8 s run only while there is nothing left to do: the dial in range, no date waiting for the tag */
     if(view==V_SYS&&xsel==X_TAG&&(tcv.mode==CV_APPLIED||tcv.mode==CV_INFO)&&!tagap.active&&now-tcv.t0>=NFC_CARD_MS) sys_close(now);
     pe_step(now);
@@ -8806,7 +9465,7 @@ static void dl_peek(int what,uint32_t*dst,ms_t now){     /* draw the screen a dr
     if(what==PK_SYS){ page=PG_SYS; sec_open=-1; scroll[PG_SYS]=0; }
     else if(view==V_MAIN){ page=page_parent(page); if(page==PG_HOME) act.gkind=-1; }
     else if(view==V_DETAIL){ if(SET[sel].flags&SF_LOCAL) lang_set(SET[sel].val); view=V_MAIN; sel=-1; act.gkind=-1; }   /* a language preview goes back to the saved one */
-    else if(view==V_SYS){ if(xsel==X_DATE) xsel=X_TAG; else if(x_back>=0&&(xsel==X_OTA||xsel==X_BOOTUI||xsel==X_NFCB)){ xsel=x_back; x_edit=x_orig=bs.flag; } else { view=V_MAIN; xsel=-1; x_from_switch=0; act.gkind=-1; } }
+    else if(view==V_SYS){ if(xsel==X_DATE||bag_page()) xsel=bag_parent(); else if(x_back>=0&&(xsel==X_OTA||xsel==X_BOOTUI||xsel==X_NFCB)){ xsel=x_back; x_edit=x_orig=bs.flag; } else { view=V_MAIN; xsel=-1; x_from_switch=0; act.gkind=-1; } }
     static_dirty=1; arc_targets(now); compose(now);
     memcpy(dst,canvas,(size_t)W*H*4);
     view=v0; page=p0; sel=s0; xsel=x0; x_edit=xe0; x_orig=xo0; sec_open=so0; act.gkind=gk0; x_from_switch=xf0; scroll[PG_SYS]=sc0; garc=ga; parc=pa; lang_set(l0);
@@ -8815,6 +9474,7 @@ static void dl_peek(int what,uint32_t*dst,ms_t now){     /* draw the screen a dr
 static int dl_grab(int dx,int dy,ms_t now){
     if(ui_moving()||sav.active) return DLK_NONE;
     int ax=tch.axis, sk[2];
+    if(ax==1&&bag_graph()&&tch.y0>=150&&tch.y0<=273) return DLK_NONE;
     if(view==V_MAIN&&page==PG_HOME) return ax==2&&dy>0&&tch.y0<PULL_ZONE&&!stop_btns(now,sk)?DLK_SHEET:DLK_NONE;
     if(view==V_MAIN&&page==PG_SYS&&ax==2) return dy<0&&(tch.y0<LIST_VY0||tch.y0>=LIST_VY1)?DLK_SHEET:DLK_NONE;
     int back= view==V_MAIN? page!=PG_LOG&&page!=PG_WLIST : view==V_DETAIL? 1 : view==V_SYS? !(xsel==X_CLEAN&&clean_live())&&!(xsel==X_PWRITE&&wv.st==WV_WRITING&&wv.n>0) : 0;   /* blocks being written: the write view stays */
@@ -8970,6 +9630,9 @@ static void ui_touch(int ev,int x,int y,ms_t now){
         if(tch.scrolling){ fl_release(now); return; }
         if(dte.drag>=0){ dte_release(now); return; }                           /* a wheel was dragged: never a swipe */
         int stepper=tch.target==T_MINUS||tch.target==T_PLUS;
+        if(!tr.type&&bag_graph()&&tch.y0>=150&&tch.y0<=273&&swipe_h(tch.axis,dx,dy)){
+            bag_action(dx>0?T_OLDER:T_NEWER,now); return;
+        }
         if(!tr.type&&dx>0&&swipe_h(tch.axis,dx,dy)&&!stepper){                 /* swipe right = back (the chevron's shortcut) */
             if(view==V_MAIN&&page!=PG_HOME){ nav_back(now); return; }
             if(view==V_DETAIL||view==V_SYS){ activate(T_CANCEL,now); return; }
@@ -10108,16 +10771,20 @@ static void gs_tab(const GSize*s,const char*num,int oy,int*bx,int*bt,int*bw){
 static uint32_t gs_sig(uint32_t h,ms_t now){ GSize s=gsize(now); return hi(hi(hi(hi(h,s.ok),s.g),s.lo),s.hi); }
 /* rec = the size the tag recommends: a green tab UNDER the scale (the dial's own tab is above it); rlo..rhi = the range around it as a window (rec 0 = no bean); step: drawn on the bean card (no title, the marker in colour sc) */
 static float gs_vx(const GSize*s,int v){ return GS_X1-(GS_X1-GS_X0)*(clampi(v,s->lo,s->hi)-s->lo)/(float)(s->hi-s->lo); }
-static int gs_dial;                                        /* the recommendation is dial-in's number ("DIAL-IN 13"), not the tag's ("TAG 12" + its range) */
-static void gs_draw(int oy,ms_t now,int rec,int rlo,int rhi,int step,uint32_t sc){
+static void gs_draw(int oy,ms_t now,GrindTip tip,int step,uint32_t sc){
+    int rec=tip.g,rlo=tip.lo,rhi=tip.hi;
     GSize s=gsize(now); uint32_t ac=step?sc:ph_hi(PH_GRIND), al=step?mix(C_SURF3,sc,120):ph_lo(PH_GRIND);
     const int x0=GS_X0, x1=GS_X1, by=GS_BY+oy, n=s.hi-s.lo; float px=gs_px(&s); char num[8]; gs_text(&s,num,sizeof num);
     if(!step) text_at(x0-4,GS_Y0+oy+8,TR(TX_GS_TITLE),F_XS,C_TXT3,255);
-    float rx=-1000; int rbx=0,rbw=0; char rl[24]=""; if(rec>0){ rx=gs_vx(&s,rec); snprintf(rl,sizeof rl,TR(gs_dial?TX_DI_REC:TX_GR_REC),rec); rbw=text_w(rl,F_S)+22; rbx=(int)lroundf(rx)-rbw/2; if(rbx<GS_X0-8) rbx=GS_X0-8; if(rbx+rbw>GS_X1+8) rbx=GS_X1+8-rbw; }
+    float rx=-1000; int rbx=0,rbw=0; char rl[24]=""; if(rec>0){ rx=gs_vx(&s,rec); snprintf(rl,sizeof rl,TR(tip.label),rec); rbw=text_w(rl,F_S)+22; rbx=(int)lroundf(rx)-rbw/2; if(rbx<GS_X0-8) rbx=GS_X0-8; if(rbx+rbw>GS_X1+8) rbx=GS_X1+8-rbw; }
     if(rec>0){                                                                                     /* the range: rlo..rhi with half a step on each side, kept on the scale */
         float u=(x1-x0)/(float)n; int a=clampi(rlo,s.lo,s.hi), b=clampi(rhi,s.lo,s.hi); float xa=x1-(b-s.lo)*u-u*0.5f, xb=x1-(a-s.lo)*u+u*0.5f;
         rrect((int)lroundf(xa),by-22,(int)lroundf(xb-xa),30,8,C_OK,70);
-        char l[40]; snprintf(l,sizeof l,TR(TX_GR_TRY),rlo,rhi); if(gs_dial){} else if(step) text_c(CX,by+35,l,F_XS,C_OK,255); else text_r(x1+4,GS_Y0+oy+8,l,F_XS,C_OK,255); }
+        if(tip.label==TX_GR_REC){
+            char l[40]; snprintf(l,sizeof l,TR(TX_GR_TRY),rlo,rhi);
+            if(step) text_c(CX,by+35,l,F_XS,C_OK,255); else text_r(x1+4,GS_Y0+oy+8,l,F_XS,C_OK,255);
+        }
+    }
     capsule(x0,by,x1,by,2.0f,tx_halo?rgb(120,127,141):rgb(34,38,47),255);                                                  /* the track */
     for(int k=0;k<=n;k++){ int v=k+s.lo, maj=(v%5==0)||k==0||k==n; float x=x1-(x1-x0)*(float)k/n;   /* one tick per step, every 5th long; mirrored */
         capsule(x,by-(maj?14:8),x,by-5,maj?1.1f:0.7f,tx_halo?(maj?rgb(216,221,230):rgb(160,167,180)):(maj?rgb(98,106,122):rgb(62,68,82)),255);
@@ -10190,8 +10857,8 @@ static void draw_dial(ms_t now){
             capsule(x,by-(maj?15:10),x,by-5,maj?1.2f:0.9f,tx_halo?(maj?rgb(216,221,230):rgb(160,167,180)):(maj?rgb(98,106,122):rgb(62,68,82)),255);
             if(maj){ char l[8]; snprintf(l,sizeof l,"%d",s); text_c((int)lroundf(x),by+9,l,F_XS,C_TXT2,255); } }
         capsule(xr,by-21,xr,by+5,1.4f,C_OK,255);                                                     /* the target */
-        int nh=b?b->n:0, cur=di.last.on&&di.last.a.v!=DV_SKIP; if(cur&&nh) nh--;                       /* the judged shot is the marker, not a dot */
-        for(int k=0;k<nh;k++){ float x=dc_x(ref,b->s[k].t10); disc(x,by,4.5f,C_SURF,255); disc(x,by,3.0f,b->s[k].taste==DT_GOOD?C_OK:C_TXT2,255); }
+        int nh=b?b->bag.n:0, cur=di.last.on&&di.last.a.v!=DV_SKIP; if(cur&&nh) nh--;                       /* the judged shot is the marker, not a dot */
+        for(int k=b&&b->bag.n>DI_NS?b->bag.n-DI_NS:0;k<nh;k++){ float x=dc_x(ref,b->bag.s[k].t10); disc(x,by,4.5f,C_SURF,255); disc(x,by,3.0f,b->bag.s[k].taste==DT_GOOD?C_OK:C_TXT2,255); }
         if(cur){ int t=di.last.s.t10; float px=dc_x(ref,t); uint32_t c=abs(ref-t)<=DI_BAND?C_OK:C_ACC; char num[16]; fmt_fix(num,sizeof num,t,1);
             int bw=text_w(num,F_S)+20, bx=(int)lroundf(px)-bw/2, bt=by-50; if(bx<DC_X0-14) bx=DC_X0-14; if(bx+bw>DC_X1+14) bx=DC_X1+14-bw;
             capsule(px,bt+24,px,by,1.6f,c,255); disc(px,by,6.5f,C_SURF,255); disc(px,by,5.2f,c,255); disc(px,by,2.5f,C_TXT,255);
@@ -10715,7 +11382,7 @@ static void draw_list(ms_t now){
         if(rw[k].kind==RK_BEAN){ const Bean*b=&lib.b[(int)rw[k].a]; h=hi(hi(hi(h,(int)b->k),lib_is_active(rw[k].a)),b->nt*4+b->src); for(int t=0;t<b->nt;t++) h=hi(h,(int)b->tg[t].k^b->tg[t].f); } }
     if(page==PG_PRESETS) h=hi(h,lib.n);
     if(page==PG_BREW) h=di_sig(h,now);                                               /* the DIAL-IN row's status */
-    if(page==PG_GRIND) h=hi(h,di_aim(now));
+    if(page==PG_GRIND){ GrindTip tip=grind_tip(now); h=hi(hi(h,tip.g),tip.label); }
     if(pe_page(page)){ Bean*b=pe_b(); h=hi(hi(h,b?(int)b->k:0),pk.f); }
     h=hi(h,th_gen);                                                                  /* a thumbnail came in */
     h=hi(h,sv(S_TUNIT));
@@ -10809,8 +11476,7 @@ static void draw_list(ms_t now){
             }
         }
         if(page==PG_PRESETS&&!lib.n) presets_empty(row_y0(page,1)-sc);   /* an empty library: + NEW, then what to do */
-        if(page==PG_GRIND){ int lo=0,hi_=0,da=di_aim(now); if(tagl.on&&bean_gs_ok(&tagl.card)) bean_range(tagl.card.gs,bean_age(tagl.card.rd),&lo,&hi_);
-            if(da){ gs_dial=1; gs_draw(-sc,now,da,da,da,0,0); gs_dial=0; } else gs_draw(-sc,now,lo?tagl.card.gs:0,lo,hi_,0,0); }   /* dial-in's number goes before the tag's rule of thumb */
+        if(page==PG_GRIND) gs_draw(-sc,now,grind_tip(now),0,0);
         if(c0>=0){ int ya=c0<LIST_VY0?LIST_VY0:c0, yb=c1>vy1?vy1:c1; if(yb>ya) fill_rect(64,ya,2,yb-ya,C_ACC,150); }   /* the open section's rows are tied together by a thin accent rail */
         if(wman){   /* v6.22: no dosing — what START does here, and why there is no weight target (docs/water-dosing-compat.md §5.2) */
             static const short WHY[3]={TX_W_WHY_OLD,TX_W_WHY_UNK,TX_W_WHY_FAULT}; int why=wd_why();
@@ -11035,8 +11701,9 @@ static void sys_text(SysT*t){
             if(!g.ok) snprintf(gh,sizeof gh,"%s",TR(TX_GR_NODIAL)); else if(!off) snprintf(gh,sizeof gh,"%s",TR(TX_GR_OK)); else snprintf(gh,sizeof gh,TR(off>0?TX_GR_FINER:TX_GR_COARSER),abs(off));
             t->hero=gh; t->l1=TR(rdw.on?TX_GR_HOLD:TX_GR_FOOT); t->c_l1=rdw.on?C_ACC:C_TXT3; t->l2=""; }
     } else if(xsel==X_DATE){                        /* the roast date wheels: status = the age */
-        static char dn[NFC_TXT*2+8], da[48]; t->title=TR(TX_DT_TITLE); tag_display(tagl.card.t[CT_N1],dn,sizeof dn-4); fit_text(dn,F_XS,300); t->sub=dn; t->hero=NULL;
+        static char dn[NFC_TXT*2+8], da[48]; t->title=TR(bagui.opened?TX_BAG_OPEN:TX_DT_TITLE); tag_display(tagl.card.t[CT_N1],dn,sizeof dn-4); fit_text(dn,F_XS,300); t->sub=dn; t->hero=NULL;
         t->c_status=date_age(da,sizeof da,dte_day()); t->status=da; t->note=""; t->ok=TR(TX_DT_TAG); t->cancel=TR(TX_DT_TEMP); t->l1=TR(TX_DT_TFOOT); t->l2="";
+        if(bagui.local){ t->ok=TR(TX_B_SAVE); t->cancel=TR(TX_B_CANCEL); t->l1=""; t->status=""; }
     } else if(xsel==X_CLEAN){                       /* issue #25: the back-flush cleaning cycle (the state machine is clean_step) */
         /* status = the instruction under the picture (F_S), note = the line under it; PREP and DONE step through a sequence
          * (cl_seq) in time with the pictures (draw_clean). hero stays for the SIM's text dump only. */
@@ -11105,7 +11772,7 @@ static void sys_text(SysT*t){
 static int sw_ota_pill(void){ if(view!=V_SYS||xsel!=X_SWITCH) return 0; SysT t; sys_text(&t); return t.note==TR(TX_Y_UPD_FIRST); }   /* the warning shows -> it is the way to X_OTA */
 static int sys_hero_font(const char*hero){ if(xsel==X_BOOTUI) return F_H; int f=F_XL, mw=xsel==X_PNUM?228:296; while(f>F_M&&text_wf(hero,f)>mw) f=(f==F_XL)?F_L:F_M; return f; }   /* BOOT UI: both choices in the SAME font */
 static void static_sys(void){
-    if((xsel==X_TAG&&card_grind())||xsel==X_KBD||xsel==X_DIAL) return;     /* the bean card / the keyboard / the dial-in card draw their own head */
+    if(bag_page()||(xsel==X_TAG&&card_grind())||xsel==X_KBD||xsel==X_DIAL) return;     /* the bean card / the keyboard / the dial-in card draw their own head */
     SysT t; sys_text(&t);
     if(xsel==X_EXIT){
         float iw=text_wf(IC_WARN,F_IC), tw=text_wf(t.title,F_S); float x=CX-(iw+9+tw)/2;
@@ -11118,8 +11785,226 @@ static void static_sys(void){
     text_c(CX,106,t.sub,F_XS,C_TXT3,255);
 }
 /* the bean card of an active bean: the coffee · the recipe · what to do with the dial + the ruler with the bean's range · the roast date · CLEAR | DONE */
+/* Bean card: bag dates, archive, rolling time graph and the last GOOD recipe. */
+static void bag_title(const char*title){
+    char name[NFC_TXT*2+8]; tag_display(tagl.card.t[CT_N1],name,sizeof name-4); fit_text(name,F_XS,294);
+    text_c(CX,78,name,F_XS,C_ACC,255);
+    text_c(CX,101,title,text_w(title,F_L)>350?F_M:F_L,C_TXT,255);
+}
+static void bag_button(int t,int y,int w,const char*label,int primary){
+    draw_pill_btn(R(CX-w/2,y,w,48),label,text_w(label,F_S)>w-18?F_XS:F_S,primary?rgb(250,204,140):C_SURF3,
+                  primary?rgb(232,174,100):C_SURF2,primary?C_ACCD:C_TXT,pressed(t));
+}
+static void bag_calendar(int x,int y){
+    rrect(x-11,y-10,23,22,4,C_ACC,255); rrect(x-9,y-8,19,18,2,C_SURF2,255);
+    capsule(x-10,y-4,x+10,y-4,1,C_ACC,255);
+    for(int k=-6;k<7;k+=12) capsule(x+k,y-12,x+k,y-8,1.2f,C_ACC,255);
+    for(int j=0;j<2;j++) for(int i=-1;i<=1;i++) disc(x+i*5,y+1+j*5,1.25f,C_ACC,255);
+}
+static void bag_links(void){
+    if(!W_begin(W_XNOTE,R(74,BC_DY-2,332,40),hi(H0,pressed(T_BAG)+pressed(T_HISTORY)*2))) return;
+    for(int k=0;k<2;k++){
+        int x=76+k*168, y=BC_DY;
+        rrect_g(x,y,160,36,16,pressed(k?T_HISTORY:T_BAG)?C_SURF3:C_SURF2,C_SURF,255);
+        if(k){ int h[]={23,15,20,9}; for(int i=0;i<3;i++) capsule(x+15+i*7,y+h[i],x+22+i*7,y+h[i+1],1.6f,C_ACC,255); }
+        else bag_calendar(x+25,y+18);
+        const char*l=TR(k?TX_BAG_HISTORY:TX_BAG_BAG);
+        text_c(x+96,y+11,l,F_S,C_TXT,255);
+    }
+    W_end();
+}
+static void bag_date(char*buf,size_t len,int day){
+    if(!day){ snprintf(buf,len,"--"); return; }
+    int y,m,d; dte_ymd(day,&y,&m,&d);
+    snprintf(buf,len,ui_lang==LANG_EN?"%d %s %d":"%d. %s %d",d,TR(TX_MO1+m-1),y);
+}
+static void bag_row(int y,int opened,int date){
+    char day[48],age[48]=""; bag_date(day,sizeof day,date);
+    int now=today_day(),a=now-date;
+    if(date&&now&&a>=0){
+        if(a<=1) snprintf(age,sizeof age,"%s",TR(a?TX_CL_V_YDAY:TX_CL_V_TODAY));
+        else snprintf(age,sizeof age,TR(TX_CL_V_DAYS),a);
+    }
+    rrect_g(63,y,354,65,18,pressed(opened?T_OPENED:T_DATE)?C_SURF3:C_SURF2,C_SURF,255);
+    bag_calendar(94,y+32);
+    text_at(123,y+12,TR(opened?TX_BAG_OPEN:TX_BAG_ROAST),F_XS,C_TXT2,255);
+    text_at(123,y+34,day,F_M,C_TXT,255);
+    text_r(368,y+12,age,F_XS,C_ACC,255);
+    capsule(391,y+26,397,y+32,1.55f,C_TXT2,255); capsule(397,y+32,391,y+38,1.55f,C_TXT2,255);
+}
+/* Bag, Packung, pose. The number follows the bag when its archive position changes. */
+static char bag_prefix(void){ return ui_lang==LANG_EN?'B':'P'; }
+static void bag_draw_dates(const DiBean*b){
+    int draft=xsel==X_NEWBAG;
+    char title[64];
+    if(!draft&&b&&b->bag.lot) snprintf(title,sizeof title,"%s · %c%u",TR(TX_BAG_MY),bag_prefix(),bag_number(b,0));
+    else snprintf(title,sizeof title,"%s",TR(draft?TX_BAG_NEW:TX_BAG_MY));
+    bag_title(title);
+    bag_row(148,0,draft?bagui.draft.roast:tagl.card.rd);
+    bag_row(220,1,draft?bagui.draft.opened:(b?b->bag.opened:0));
+    if(!draft){
+        bag_button(T_ARCHIVE,306,280,TR(TX_BAG_ARCHIVE),0);
+        bag_button(T_NEWBAG,363,250,TR(TX_BAG_NEW),1); return;
+    }
+    int grind=bag_grind(b);
+    text_c(CX,grind?302:316,TR(TX_BAG_KEEP),F_XS,C_TXT2,255);
+    if(grind){ char msg[72];
+        snprintf(msg,sizeof msg,TR(TX_BAG_GOOD),grind);
+        text_c(CX,326,msg,text_w(msg,F_S)>340?F_XS:F_S,C_OK,255); }
+    bag_button(T_BEGINBAG,356,250,TR(TX_BAG_START),1);
+    if(bag_used(b)) text_c(CX,416,TR(TX_BAG_OLD),F_XS,C_TXT2,255);
+}
+static void bag_arrow(int x,int y,int dir){
+    capsule(x-3*dir,y-6,x+3*dir,y,1.7f,C_ACC,255);
+    capsule(x+3*dir,y,x-3*dir,y+6,1.7f,C_ACC,255);
+}
+static void bag_draw_archive(const DiBean*b){
+    int start=xsel==X_ARCHIVE;
+    bag_title(TR(start?TX_BAG_ARCHIVE:TX_BAG_PICK));
+    if(!b||b->archived<start){ text_c(CX,230,TR(TX_BAG_EMPTY),F_S,C_TXT2,255); return; }
+    for(int i=start;i<=b->archived;i++){
+        const Bag*v=bag_at(b,i); int y=144+(i-start)*68,can=bag_selectable(b,i);
+        char day[48],buf[64]; bag_date(day,sizeof day,v->opened?v->opened:v->roast);
+        rrect_g(76,y,328,63,16,pressed(T_LOT0+i)?C_SURF3:C_SURF2,C_SURF,255);
+        snprintf(buf,sizeof buf,"%c%u · %s",bag_prefix(),bag_number(b,i),TR(!i?TX_BAG_CURRENT:v->opened?TX_BAG_OPEN:TX_BAG_ROAST));
+        text_at(99,y+10,buf,F_XS,can?C_ACC:C_TXT2,255);
+        text_at(99,y+33,day,F_S,C_TXT,255);
+        if(v->n==1) snprintf(buf,sizeof buf,"%s",TR(TX_BAG_ONE));
+        else snprintf(buf,sizeof buf,TR(TX_BAG_COUNT),v->n);
+        text_r(367,y+10,buf,F_XS,C_TXT2,255);
+        int g=i?v->grind:bag_grind(b);
+        if(g){ snprintf(buf,sizeof buf,"%s %d",TR(TX_BAG_GRIND),g); text_r(367,y+35,buf,F_XS,C_OK,255); }
+        if(can) bag_arrow(384,y+32,1);
+    }
+}
+static void bag_metrics(int y,const char*const l[],char v[][24]){
+    for(int i=0;i<3;i++){
+        int x=125+i*115;
+        text_c(x,y,l[i],F_XS,C_TXT2,255); text_c(x,y+24,v[i],text_w(v[i],F_M)>106?F_S:F_M,C_TXT,255);
+        if(i<2) capsule(x+57,y+2,x+57,y+40,.7f,C_SURF3,255);
+    }
+}
+static void bag_metric(char*v,int field,const DiShot*s){
+    int value=field==0?s->t10:field==1?s->d10:field==2?s->y10:s->g;
+    if(!value) snprintf(v,24,"--");
+    else if(field==3) snprintf(v,24,"%d",value);
+    else snprintf(v,24,"%d.%d %s",value/10,value%10,field?"G":"S");
+}
+static void bag_chart(const DiShot*shots,int n,int first,int sel,int good){
+    int lo=shots[0].t10, top=lo;
+    for(int i=1;i<n;i++){ int t=shots[i].t10; if(t<lo) lo=t; if(t>top) top=t; }
+    /* Whole-second ticks and at least six seconds of range, even for near-identical shots. */
+    int base=lo/10, step=clampi(((top+9)/10-base+1)/2,3,60);
+    base=clampi((lo+top)/20-step,0,base);
+    if((base+2*step)*10<top) base++;
+    rrect_g(50,150,380,123,18,C_SURF2,C_SURF,255);
+    for(int i=0;i<3;i++){
+        int y=166+i*32; char v[12]; snprintf(v,sizeof v,"%d",base+(2-i)*step);
+        capsule(102,y,401,y,.6f,C_SURF3,255); text_r(90,y-5,v,F_XS,C_TXT3,255);
+    }
+    int x[DI_NS],y[DI_NS];
+    for(int i=0;i<n;i++){
+        x[i]=bag_point(n,i); y[i]=230-(shots[i].t10-10*base)*64/(step*20);
+        if(i) capsule(x[i-1],y[i-1],x[i],y[i],1.65f,C_TXT2,255);
+    }
+    for(int i=0;i<n;i++){
+        uint32_t c=i==good?C_OK:i==sel?C_ACC:C_TXT2;
+        if(i==sel){ disc(x[i],y[i],13,c,50); disc(x[i],y[i],9,c,255); }
+        disc(x[i],y[i],7,C_SURF,255); disc(x[i],y[i],4.7f,c,255);
+        char v[12]; snprintf(v,sizeof v,"%d",first+i+1); text_c(x[i],245,v,F_XS,c,255);
+    }
+}
+static void bag_draw_history(const DiBean*b,const Bag*vbag,int sel,int good){
+    const DiShot*s=&vbag->s[sel]; char buf[64],v[3][24],number[48];
+    BagPage pg=bag_window(vbag,sel);
+    snprintf(number,sizeof number,TR(TX_BAG_SHOT),vbag->offset+sel+1,vbag->offset+vbag->n);
+    snprintf(buf,sizeof buf,"%c%u · %s",bag_prefix(),bag_number(b,bag_view_slot()),number);
+    text_c(CX,78,buf,text_w(buf,F_S)>306?F_XS:F_S,C_TXT2,255);
+    if(pg.first) bag_arrow(95,119,-1);
+    if(pg.first+pg.n<vbag->n) bag_arrow(385,119,1);
+    const char*note=TR(s->taste?TX_DI_SOUR+s->taste-1:TX_BAG_UNRATED);
+    bag_metric(v[0],0,s);
+    int w=text_w(v[0],F_L),nw=text_w(note,F_XS)+24,x=CX-(w+nw+14)/2;
+    text_at(x,106,v[0],F_L,C_TXT,255);
+    uint32_t c=s->taste==DT_GOOD?C_OK:s->taste==DT_NONE?C_TXT2:C_ACC;
+    rrect(x+w+14,106,nw,26,13,c,38); text_c(x+w+14+nw/2,114,note,F_XS,c,255);
+    bag_chart(vbag->s+pg.first,pg.n,vbag->offset+pg.first,sel-pg.first,good-pg.first);
+    const char*l[]={TR(TX_PR_T_DOSE),TR(TX_BAG_CUP),TR(TX_BAG_GRIND)};
+    for(int i=0;i<3;i++) bag_metric(v[i],i+1,s);
+    bag_metrics(293,l,v);
+    if(xsel==X_PICKSHOT){
+        if(bagui.slot!=bagui.other||sel!=bagui.sel) bag_button(T_PAIR,357,256,TR(TX_BAG_CMP),1);
+        else text_c(CX,375,TR(TX_BAG_OTHER),F_XS,C_TXT2,255);
+        return;
+    }
+    if(good>=0&&sel!=good) bag_button(T_COMPARE,348,256,TR(TX_BAG_VSGOOD),1);
+    else if(!bagui.slot&&bag_can_restore(b)) bag_button(T_RECIPE,348,256,TR(TX_BAG_VIEW),1);
+    else if(!bagui.slot) text_c(CX,366,TR(good<0?TX_BAG_NOGOOD:TX_BAG_MISSING),F_XS,C_TXT2,255);
+    if(bag_can_pair(b)) text_c(CX,405,TR(TX_BAG_OTHER),F_S,pressed(T_PICK)?C_TXT:C_ACC,255);
+}
+static void bag_draw_compare(const DiBean*b,const Bag*left,const Bag*right){
+    char buf[48]; bag_title(TR(TX_BAG_PAIR));
+    const DiShot*pair[]={left->s+bagui.sel,right->s+bagui.ref};
+    for(int i=0;i<2;i++){
+        const Bag*v=i?right:left; int x=i?355:244;
+        snprintf(buf,sizeof buf,"%c%u · %d",bag_prefix(),bag_number(b,i?bagui.other:bagui.slot),v->offset+(i?bagui.ref:bagui.sel)+1);
+        text_c(x,143,buf,F_XS,C_TXT,255);
+        int taste=pair[i]->taste;
+        text_c(x,160,taste?TR(TX_DI_SOUR+taste-1):"--",F_XS,taste==DT_GOOD?C_OK:taste?C_ACC:C_TXT2,255);
+    }
+    rrect(302,177,106,159,16,C_ACC,23);
+    const int labels[]={TX_ST_TIME,TX_PR_T_DOSE,TX_BAG_CUP,TX_BAG_GRIND};
+    for(int j=0;j<4;j++){
+        int y=189+j*40;
+        text_at(77,y+2,TR(labels[j]),F_S,C_TXT2,255);
+        if(j<3) capsule(76,y+29,402,y+29,.5f,C_SURF3,255);
+        for(int i=0;i<2;i++){
+            bag_metric(buf,j,pair[i]);
+            text_c(i?355:244,y,buf,text_w(buf,F_M)>100?F_S:F_M,i?C_ACC:C_TXT,255);
+        }
+    }
+    if(bagui.manual||bagui.slot) bag_button(T_DONEPAIR,357,272,TR(TX_KB_DONE),1);
+    else if(bag_can_restore(b)) bag_button(T_RECIPE,357,272,TR(TX_BAG_VIEW),1);
+    else text_c(CX,375,TR(TX_BAG_MISSING),F_XS,C_TXT2,255);
+}
+static void bag_draw_recipe(const DiShot*s,int good){
+    char buf[96],v[3][24],temp[16];
+    snprintf(buf,sizeof buf,TR(TX_BAG_RECIPE),good+1); bag_title(buf);
+    bag_metric(v[0],0,s); bag_metric(v[1],2,s);
+    snprintf(buf,sizeof buf,"%s · %s · %s",TR(TX_DI_GOOD),v[0],v[1]);
+    text_c(CX,154,buf,F_XS,C_OK,255);
+    rrect_g(59,184,362,82,18,C_SURF2,C_SURF,255);
+    const char*l[]={TR(TX_PR_T_DOSE),TR(TX_BAG_GOAL),TR(TX_PR_T_TEMP)};
+    snprintf(v[0],24,"%d.%d G",s->dose/10,s->dose%10);
+    snprintf(v[1],24,"%d G",s->target/10);
+    fmt_t10(temp,sizeof temp,s->temp+BREW_SHOW_OFS10,0); snprintf(v[2],24,"%s°",temp);
+    bag_metrics(201,l,v);
+    if(s->g){
+        snprintf(buf,sizeof buf,"%s %d",TR(TX_BAG_GRIND),s->g); text_c(CX,291,buf,F_M,C_ACC,255);
+        text_c(CX,321,TR(TX_BAG_HAND),F_XS,C_TXT2,255);
+    }
+    bag_button(T_RESTORE,357,276,TR(TX_BAG_USE),1);
+}
+static void draw_bag(void){
+    const DiBean*b=bag_bean(); const Bag*v=bag_view(b),*right=bag_at(b,bagui.other);
+    int n=v?v->n:0,sel=bag_selection(),good=bag_good_index(v);
+    uint32_t sig=hi(hi(hi(hi(hi(hi(H0,xsel),n),sel),good),today_day()),tch.down&&!tch.moved?tch.target:0);
+    sig=hi(hi(hi(hi(sig,bagui.slot),bagui.other),bagui.ref),bagui.manual);
+    if(b) sig=hi(hi(sig,b->bag.lot),bag_number(b,0));
+    if(!W_begin(W_DHERO,R(40,74,400,358),sig)) return;
+    if(xsel==X_BAG||xsel==X_NEWBAG) bag_draw_dates(b);
+    else if(xsel==X_ARCHIVE||xsel==X_PICKLOT) bag_draw_archive(b);
+    else if(!n||sel<0||sel>=n){
+        bag_title(TR(TX_BAG_HISTORY)); text_c(CX,230,TR(di.mode==DIM_OFF?TX_BAG_OFF:TX_DI_S_NONE),F_S,C_TXT2,255);
+    } else if(xsel==X_COMPARE&&right&&bagui.ref>=0&&bagui.ref<right->n) bag_draw_compare(b,v,right);
+    else if(xsel==X_RECIPE&&!bagui.slot&&good>=0&&bag_can_restore(b)) bag_draw_recipe(&b->bag.s[good],good+b->bag.offset);
+    else bag_draw_history(b,v,sel,good);
+    W_end();
+}
+
 static void draw_bean(ms_t now){
-    SysT t; sys_text(&t); GSize g=gsize(now); int lo,hi_,off=card_off(now),da=di_aim(now); bean_range(tagl.card.gs,bean_age(tagl.card.rd),&lo,&hi_); if(da) lo=hi_=da;
+    SysT t; sys_text(&t); GSize g=gsize(now); GrindTip tip=grind_tip(now);
+    int off=g.ok&&tip.g?grind_off(g.g,tip.lo,tip.hi):0;
     uint32_t c=!g.ok?C_TXT3:(off?C_ACC:C_OK); char ln[3][NFC_TXT*4]; tag_display(tcv.c.t[CT_N1],ln[0],sizeof ln[0]-4);
     { char o[NFC_TXT*3]; tag_join(o,sizeof o-4,&tcv.c,CT_O1,CT_O3); snprintf(ln[1],sizeof ln[1]-4,"%s%s%s",t.sub,t.sub[0]&&o[0]?" \xC2\xB7 ":"",o); } tag_join(ln[2],sizeof ln[2]-4,&tcv.c,CT_F1,CT_F3);
     uint32_t h=hs(hs(hs(H0,ln[0]),ln[1]),ln[2]); h=hi(hs(hs(h,t.note),t.status),(int)t.c_note);
@@ -11130,19 +12015,22 @@ static void draw_bean(ms_t now){
         text_c(CX,139,t.status,F_XS,C_ACC,255);
         W_end();
     }
-    if(W_begin(W_DCHG,R(80,158,320,143),hi(hi(hi(hi(hs(gs_sig(H0,now),t.hero),off),lo),hi_),tagl.card.gs))){
-        gs_dial=da!=0; gs_draw(BC_RY,now,da?da:tagl.card.gs,lo,hi_,1,c); gs_dial=0;
+    if(W_begin(W_DCHG,R(80,158,320,143),hi(hi(hi(hi(hi(hs(gs_sig(H0,now),t.hero),off),tip.lo),tip.hi),tip.g),tip.label))){
+        gs_draw(BC_RY,now,tip,1,c);
         float w=text_wf(t.hero,F_M), ic=g.ok?32:0, x=CX-(w+ic)/2; int cy=163+(int)FS[F_M].cap/2;
         if(g.ok&&off<0){ capsule(x,cy,x+22,cy,1.7f,c,255); capsule(x,cy,x+6,cy-6,1.7f,c,255); capsule(x,cy,x+6,cy+6,1.7f,c,255); text_at(x+ic,163,t.hero,F_M,c,255); }   /* the arrow = the way the marker has to move (COARSE left, FINE right) */
         else { text_at(x,163,t.hero,F_M,c,255); float e=x+w+ic; if(g.ok&&off>0){ capsule(e-22,cy,e,cy,1.7f,c,255); capsule(e,cy,e-6,cy-6,1.7f,c,255); capsule(e,cy,e-6,cy+6,1.7f,c,255); }
                else if(g.ok) text_at(x+w+10,162,IC_CHECK,F_IC,c,255); }
         W_end();
     }
-    int pd=pressed(T_DATE), rd=tagl.card.rd; char d1[40]="",d2[48]=""; uint32_t dc=C_TXT3; if(rd>0&&today_day()){ date_roasted(d1,sizeof d1,rd); dc=date_age(d2,sizeof d2,rd); }
-    if(W_begin(W_XNOTE,R(CX-124,BC_DY-2,248,40),hi(hs(hs(H0,d1),d2),pd*2+(today_day()>0)))){
-        rrect_g(CX-120,BC_DY,240,35,17.5f,pd?C_SURF3:C_SURF2,pd?C_SURF2:C_SURF,255);
-        if(d1[0]){ text_c(CX,BC_DY+5,d1,F_XS,C_TXT,255); text_c(CX,BC_DY+20,d2,F_XS,dc,255); } else text_c(CX,BC_DY+12,TR(today_day()?TX_DT_SET:TX_GR_NOCLK),F_XS,today_day()?C_ACC:C_WARN,255);
-        W_end();
+    if(tagl.card.lib[0]) bag_links();
+    else {
+        int pd=pressed(T_DATE), rd=tagl.card.rd; char d1[40]="",d2[48]=""; uint32_t dc=C_TXT3; if(rd>0&&today_day()){ date_roasted(d1,sizeof d1,rd); dc=date_age(d2,sizeof d2,rd); }
+        if(W_begin(W_XNOTE,R(CX-124,BC_DY-2,248,40),hi(hs(hs(H0,d1),d2),pd*2+(today_day()>0)))){
+            rrect_g(CX-120,BC_DY,240,35,17.5f,pd?C_SURF3:C_SURF2,pd?C_SURF2:C_SURF,255);
+            if(d1[0]){ text_c(CX,BC_DY+5,d1,F_XS,C_TXT,255); text_c(CX,BC_DY+20,d2,F_XS,dc,255); } else text_c(CX,BC_DY+12,TR(today_day()?TX_DT_SET:TX_GR_NOCLK),F_XS,today_day()?C_ACC:C_WARN,255);
+            W_end();
+        }
     }
     if(W_begin(W_CANCEL,R(CX-130,BC_BY-2,128,50),hi(hs(H0,t.cancel),pressed(T_ALT)))){ draw_pill_btn(R(CX-126,BC_BY,120,44),t.cancel,F_XS,C_SURF2,C_SURF,C_TXT,pressed(T_ALT)); W_end(); }
     int pri=g.ok&&!off; if(W_begin(W_SAVE,R(CX+2,BC_BY-2,128,50),hi(hi(hs(H0,t.ok),pressed(T_SAVE)),pri))){
@@ -11232,6 +12120,7 @@ static void draw_clean(ms_t now,const SysT*t){
     }
 }
 static void draw_sys(ms_t now){
+    if(bag_page()){ draw_backch(); draw_bag(); return; }
     if(xsel==X_DATE){ draw_backch(); draw_date(); return; }
     if(xsel==X_TAG&&card_grind()){ draw_backch(); draw_bean(now); return; }
     if(xsel==X_DIAL){ draw_backch(); draw_dial(now); return; }
@@ -12599,8 +13488,15 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
     { const DiBean*b=di_find(di.cur); const DiAdv*a=&di.last.a; int lon=di.last.on; char tx[72]="";
       if(lon) di_pill_text(tx,sizeof tx-4);
       jb(&j,",\"dial\":{\"mode\":\"%s\",\"target\":%d,\"bean\":\"%s\",\"beans\":%d,\"shots\":%d,\"ref\":%d,\"lock\":%s,\"rec\":%d,\"hint\":%d,\"step\":%d,\"trim\":[%d,%d,%d],\"layer\":[%d,%d,%d],\"pushes\":%ld,\"evals\":%ld,\"src\":\"%s\"",
-         DI_MODE_KEY[di.mode],di.target,di.cur,di.n,b?b->n:0,b&&b->p.ref10?b->p.ref10:di.target*10,b&&b->p.lock?"true":"false",b?b->p.rec:0,di_hint(now),b&&b->p.gps10?b->p.gps10:DI_GPS,
+         DI_MODE_KEY[di.mode],di.target,di.cur,di.n,b?b->bag.n:0,b&&b->p.ref10?b->p.ref10:di.target*10,b&&b->p.lock?"true":"false",b?b->p.rec:0,di_hint(now),b&&b->p.gps10?b->p.gps10:DI_GPS,
          b?b->p.trim[0]:0,b?b->p.trim[1]:0,b?b->p.trim[2]:0,di.app[0],di.app[1],di.app[2],di.n_push,di.n_eval,di.src==SCS_FILE?"file":(di.src==SCS_SESSION?"session":"default"));
+      const DiBean*source=view==V_SYS&&bag_page()&&xsel>=X_HISTORY?bag_bean():NULL;
+      const Bag*shown=bag_view(source);
+      const Bag*ref=shown&&xsel==X_COMPARE?bag_at(source,bagui.other):NULL;
+      jb(&j,",\"bag_number\":%u,\"ref_bag_number\":%u",bag_number(source,bag_view_slot()),ref?bag_number(source,bagui.other):0);
+      jb(&j,",\"lot\":%u,\"ref_lot\":%u,\"ref_shot\":%d",shown?shown->lot:0,ref?ref->lot:0,ref?ref->offset+bagui.ref+1:0);
+      jb(&j,",\"opened\":%d,\"archived\":%d,\"selected\":%d,\"good\":%d",b?b->bag.opened:0,b?b->archived:0,
+         shown&&shown->n?shown->offset+bag_selection()+1:0,b&&bag_good(b)>=0?b->bag.offset+bag_good(b)+1:0);
       jb(&j,",\"last\":{\"on\":%s,\"shown\":%s,\"verdict\":\"%s\",\"move\":\"%s\",\"error\":%d,\"finer\":%d,\"time\":%d,\"grind\":%d,\"first\":%s,\"taste\":\"%s\",\"changes\":%s,\"applied\":%s,\"why\":%d,\"text\":",
          lon?"true":"false",dial_res_shown()?"true":"false",DI_V_KEY[lon?a->v:0],DI_M_KEY[lon?a->mv:0],lon?a->e10:0,lon?a->fin:0,lon?di.last.s.t10:0,lon?di.last.s.g:0,lon&&a->first?"true":"false",
          DI_TASTE_KEY[lon?di.last.taste:0],di_changes()?"true":"false",lon&&di.last.applied?"true":"false",lon?a->why:0);
@@ -12618,9 +13514,9 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
         jb(&j,",\"unit\":"); jb_s(&j,set_unit(sel)); jb(&j,",\"saved\":"); jb_s(&j,b);
         jb(&j,",\"raw\":%d,\"min\":%d,\"max\":%d,\"step\":%d,\"locked\":%s,\"saving\":%s",edit_val,SET[sel].lo,SET[sel].hi,SET[sel].step,(SET[sel].flags&SF_LOCK)?"true":"false",sav.active?"true":"false");
     } else if(view==V_SYS){
-        static const char*const XK[]={"bootui","switch","exit","updates","install","tag","date","clean","remote","presets","kbd","number","more","write","ota","nfc_beta","wifi","wifi_connect","dial","remove","remove_confirm"};
-        _Static_assert(sizeof XK/sizeof XK[0]==X_REMOVEC+1,"XK: one key per X_*");
-        jb(&j,"\"x\":\"%s\",\"edit\":%d,\"locked\":%s",XK[clampi(xsel,0,X_REMOVEC)],x_edit,sys_locked()?"true":"false");
+        static const char*const XK[]={"bootui","switch","exit","updates","install","tag","date","clean","remote","presets","kbd","number","more","write","ota","nfc_beta","wifi","wifi_connect","dial","remove","remove_confirm","bag","new_bag","archive","history","compare","recipe","pick_bag","pick_shot"};
+        _Static_assert(sizeof XK/sizeof XK[0]==X_PICKSHOT+1,"XK: one key per X_*");
+        jb(&j,"\"x\":\"%s\",\"edit\":%d,\"locked\":%s",XK[clampi(xsel,0,X_PICKSHOT)],x_edit,sys_locked()?"true":"false");
         if(xsel==X_KBD){ jb(&j,",\"kbd\":{\"field\":\"%s\",\"sel\":%s,\"num\":%d,\"caps\":%s,\"text\":",kb.w?"wifi_password":CT_KEY[kb.f],kb.sel?"true":"false",kb.num,kb.caps?"true":"false"); jb_s(&j,kb_shown()); if(kb.w) jb(&j,",\"reveal\":%s",kb.rev?"true":"false"); jb(&j,"}"); }   /* the text stays masked here even when revealed on screen */
         if(xsel==X_PNUM) jb(&j,",\"number\":{\"field\":%d,\"value\":%d,\"was\":%d}",pn.f,pn.v,pn.v0);
         if(xsel==X_PMORE) jb(&j,",\"more\":{\"delete_armed\":%s,\"update_armed\":%s}",pm.del?"true":"false",pm.up?"true":"false");
@@ -12988,7 +13884,28 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
                 if(!one){ r=stop_hit(2,1); LT_R("save",r.x0,r.y0,r.x1-r.x0,r.y1-r.y0); } }
             else if(locked) LT_R("back",170,284,140,64);
             else if(view==V_SYS&&xsel==X_UPDI){ LT_R("next_start",CX-4-UPD_BTN_W,284,UPD_BTN_W,64); LT_R("install_now",CX+4,284,UPD_BTN_W,64); }
-            else if(view==V_SYS&&xsel==X_DATE){ static const char*const WN[3]={"wheel_day","wheel_month","wheel_year"}; for(int k=0;k<3;k++) LT_R(WN[k],WH_X[k]-WH_HW,WH_Y-104,2*WH_HW,208); LT_R("only_now",CX-132,346,130,54); LT_R("save_to_tag",CX+2,346,130,54); }
+            else if(view==V_SYS&&bag_page()){
+                if(xsel==X_BAG||xsel==X_NEWBAG){
+                    LT_R("roast_date",63,148,354,65); LT_R("opened",63,220,354,65);
+                    if(xsel==X_BAG){ LT_R("archive",100,306,280,45); LT_R("new_bag",115,363,250,48); }
+                    else LT_R("start_bag",115,356,250,48);
+                } else if(xsel==X_ARCHIVE||xsel==X_PICKLOT){
+                    for(int i=xsel==X_ARCHIVE;i<=BAG_ARCHIVE;i++) if(bag_selectable(bag_bean(),i)){
+                        char key[16]; snprintf(key,sizeof key,"bag_%d",i);
+                        LT_R(key,74,144+(i-(xsel==X_ARCHIVE))*68,332,63);
+                    }
+                } else if(bag_graph()){
+                    const Bag*v=bag_view(bag_bean()); BagPage pg=bag_window(v,bag_selection());
+                    for(int i=0;i<pg.n;i++){ char key[20]; snprintf(key,sizeof key,"shot_%d",v->offset+pg.first+i+1); LT_R(key,bag_point(pg.n,i)-26,150,52,123); }
+                    if(bag_hit(95,119)==T_OLDER) LT_R("older",64,91,62,54);
+                    if(bag_hit(385,119)==T_NEWER) LT_R("newer",354,91,62,54);
+                    if(bag_hit(CX,415)==T_PICK) LT_R("choose",126,397,228,39);
+                    int t=bag_hit(CX,380);
+                    if(t) LT_R(t==T_COMPARE?"compare":t==T_PAIR?"pair":"recipe",112,357,256,47);
+                } else if(xsel==X_COMPARE&&bag_hit(CX,380)) LT_R(bag_hit(CX,380)==T_DONEPAIR?"done":"recipe",104,357,272,48);
+                else if(xsel==X_RECIPE&&bag_hit(CX,380)) LT_R("restore",102,357,276,48);
+            }
+            else if(view==V_SYS&&xsel==X_DATE){ static const char*const WN[3]={"wheel_day","wheel_month","wheel_year"}; for(int k=0;k<3;k++) LT_R(WN[k],WH_X[k]-WH_HW,WH_Y-104,2*WH_HW,208); LT_R(bagui.local?"cancel":"only_now",CX-132,346,130,54); LT_R(bagui.local?"save":"save_to_tag",CX+2,346,130,54); }
             else if(view==V_SYS&&xsel==X_KBD){ for(int k=0;k<KB_N;k++){ if(!kb_key_ok(k)) continue; Rect r=kb_key_r(k); char nm[16], g[4];          /* the keyboard: key_<glyph>, key_bs, key_mode, key_space, key_done */
                     if(k==KB_BS) snprintf(nm,sizeof nm,"key_bs"); else if(k==KB_MODE) snprintf(nm,sizeof nm,"key_mode"); else if(k==KB_SP) snprintf(nm,sizeof nm,"key_space"); else if(k==KB_DONE) snprintf(nm,sizeof nm,"key_done");
                     else if(k==KB_SHIFT) snprintf(nm,sizeof nm,"key_shift");
@@ -13003,7 +13920,10 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
                 if(dc_undo()) LT_R("undo",CX-132,DC_BY-4,130,52);
                 { Rect r=dc_btn(1); LT_R(di_pending()?"apply":(di_preset_can(now)?"to_preset":"done"),r.x0-4,r.y0-4,r.x1-r.x0+8,52); }
                 if(di_find(di.cur)) LT_R("reset",CX-110,DC_FY-10,220,36); }
-            else if(view==V_SYS&&xsel==X_TAG&&card_grind()){ LT_R("roast_date",CX-132,BC_DY-5,264,44); LT_R("clear",CX-132,BC_BY-3,130,52); LT_R("done",CX+2,BC_BY-3,130,52); }
+            else if(view==V_SYS&&xsel==X_TAG&&card_grind()){
+                if(tagl.card.lib[0]){ LT_R("bag",76,BC_DY,160,36); LT_R("history",244,BC_DY,160,36); }
+                else LT_R("roast_date",CX-120,BC_DY,240,35);
+                LT_R("clear",CX-132,BC_BY-3,130,52); LT_R("done",CX+2,BC_BY-3,130,52); }
             else { if(pair_detail()||pair_boot()){ for(int k=0;k<2;k++){ Rect r=pair_rect(k); LT_R(k?"plus":"minus",r.x0,r.y0,r.x1-r.x0,r.y1-r.y0); } }   /* a two-value choice: the pills keep the −/+ names */
                    else if(view==V_DETAIL||xsel==X_BOOTUI||xsel==X_PNUM){ LT_C("minus",84,184,42); LT_C("plus",396,184,42); } LT_R("cancel",100,284,136,64); LT_R("save",244,284,136,64); }
             if(view==V_SYS) LT_R("close",BACK_X0,BACK_Y0,BACK_W,BACK_H);
@@ -14164,7 +15084,8 @@ static void st_wrap(void){
     /* ---- seconds since boot + /proc start time ---- */
     { char root[300], p[400]; snprintf(root,sizeof root,"/tmp/merakiplus_v6_selftest_%d/wrap",(int)getpid()); snprintf(p,sizeof p,"%s/proc/4711",root); mk_p(root,"/proc/4711");
       char ksr[sizeof sysroot]; strcpy(ksr,sysroot); snprintf(sysroot,sizeof sysroot,"%s",root);
-      mock_put(root,"/proc/4711/stat","4711 (demo_v9) T 1 4711 4711 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 300000000000 1404928 91 4294967295\n",120,0644);
+      const char *stat_line="4711 (demo_v9) T 1 4711 4711 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 300000000000 1404928 91 4294967295\n";
+      mock_put(root,"/proc/4711/stat",stat_line,(int)strlen(stat_line),0644);
       char stt='?'; int64_t s=proc_stat(4711,&stt); strcpy(sysroot,ksr);
       int64_t kf=mono_fake; mono_fake=(int64_t)5000000000LL; int64_t m=mono_s(); mono_fake=kf;
       st_check("/proc start time and seconds since boot are 64 bit: 300 000 000 000 ticks = 3 000 000 000 s (32-bit atol: saturated at 2^31 after 248 days); mono_s 5 000 000 000",
@@ -17248,7 +18169,7 @@ static void st_nfc(const char*dir){
              pf&&tagl.on&&tagl.base[0]==g0&&tagl.base[1]==t0&&tagl.base[2]==y0&&!strcmp(m0,m1)&&cfg_writes==cw0);
     { SysT t; sys_text(&t); char rx[80]; snprintf(rx,sizeof rx,TR(TX_TAG_RECIPE),"18.8 G","36 G","93\xC2\xB0"); char bv[24]; set_fmt(S_BREWT,sv(S_BREWT),bv,sizeof bv);
       st_check("NFC: the bean card opens (EXAMPLE ROASTER · recipe 18.8 G → 36 G · 93°, the number the BREW TEMP row then shows (93.0, word 11 = 880) · IN RANGE with the dial at 12) with CLEAR | DONE and the roast date button, no toast over the card",
-               view==V_SYS&&xsel==X_TAG&&tcv.mode==CV_APPLIED&&!strcmp(t.sub,"EXAMPLE ROASTER")&&!strcmp(t.status,rx)&&(!use_c()||!strcmp(bv,"93.0"))&&sv(S_BREWT)==880&&!strcmp(t.hero,TR(TX_GR_OK))&&!strcmp(t.ok,TR(TX_GR_DONE))&&!strcmp(t.cancel,TR(TX_TAG_B_CLEAR))&&!toast.dur&&!tagl.card.rd&&hit_test(CX,BC_DY+17,sim_now)==T_DATE&&hit_test(CX-66,BC_BY+20,sim_now)==T_ALT&&hit_test(CX+66,BC_BY+20,sim_now)==T_SAVE); }
+               view==V_SYS&&xsel==X_TAG&&tcv.mode==CV_APPLIED&&!strcmp(t.sub,"EXAMPLE ROASTER")&&!strcmp(t.status,rx)&&(!use_c()||!strcmp(bv,"93.0"))&&sv(S_BREWT)==880&&!strcmp(t.hero,TR(TX_GR_OK))&&!strcmp(t.ok,TR(TX_GR_DONE))&&!strcmp(t.cancel,TR(TX_TAG_B_CLEAR))&&!toast.dur&&!tagl.card.rd&&hit_test(152,BC_DY+17,sim_now)==T_BAG&&hit_test(320,BC_DY+17,sim_now)==T_HISTORY&&hit_test(CX-66,BC_BY+20,sim_now)==T_ALT&&hit_test(CX+66,BC_BY+20,sim_now)==T_SAVE); }
     { uint16_t a[30],p[3]; boot_push_words(a,p); memset(&wq,0,sizeof wq); wq.sim_ack=1; act_push(ACT_GRIND); int gd=wq.n==1&&wq.q[0].w[1]==188; wq.n=0; act_push(ACT_BREW);
       int bt=0; for(int i=0;i<wq.n;i++) if(wq.q[i].sub==5&&wq.q[i].w[6]==880) bt=1; wq.n=0;
       st_check("NFC: everything that pushes uses the tag's values — the GRIND start frame (dose 188), the BREW start frame (word 11 = 880) and the boot push",gd&&bt&&a[3]==188&&a[10]==880&&a[22]==360); }
@@ -17761,15 +18682,15 @@ static void st_bean_home(const char*dir){
     /* (3) the roast date wheels + SAVE: own file, then one 'roast' command to the helper */
     { int sp[2]; if(socketpair(AF_UNIX,SOCK_STREAM,0,sp)!=0) return; fcntl(sp[1],F_SETFL,O_NONBLOCK); fcntl(sp[0],F_SETFL,O_NONBLOCK); char rb[600]; int td=today_day(), y,m,d;
       nfc.t_pid=-100000; nfc_line(ln,sim_now); sim_run(400); nfc.fd=sp[0]; nfc.poll=-1; sim_run(100);
-#define ST_DSAVE(day_) do{ if(xsel!=X_DATE){ tap(CX,BC_DY+17); sim_run(400); } int y_,m_,d_; dte_ymd(day_,&y_,&m_,&d_); dte.t[0]=d_; dte.t[1]=m_; dte.t[2]=y_; sim_run(500); tap(CX+66,372); sim_run(300); }while(0)
-      tap(CX,BC_DY+17); sim_run(400); int o0=view==V_SYS&&xsel==X_DATE&&dte_day()==td; tap(WH_X[0],WH_Y-WH_P); sim_run(600); int o1=dte_day()==td-1&&dte.p[0]==(float)dte.t[0];
+#define ST_DSAVE(day_) do{ if(xsel!=X_DATE){ if(xsel==X_TAG){ tap(155,BC_DY+17); sim_run(400); } tap(CX,178); sim_run(400); } int y_,m_,d_; dte_ymd(day_,&y_,&m_,&d_); dte.t[0]=d_; dte.t[1]=m_; dte.t[2]=y_; sim_run(500); tap(CX+66,372); sim_run(300); }while(0)
+      if(xsel==X_TAG){ tap(155,BC_DY+17); sim_run(400); } tap(CX,178); sim_run(400); int o0=view==V_SYS&&xsel==X_DATE&&dte_day()==td; tap(WH_X[0],WH_Y-WH_P); sim_run(600); int o1=dte_day()==td-1&&dte.p[0]==(float)dte.t[0];
       dte_ymd(td,&y,&m,&d); tap(WH_X[0],WH_Y+2*WH_P); sim_run(900); int o2=dte_day()==(int)days_civil(y,m-1,d+1); tap(WH_X[1],WH_Y+WH_P); sim_run(900); int o3=dte_day()==(int)days_civil(y-1,m,d+1);
       tap(WH_X[2],WH_Y+WH_P); sim_run(900); o3=o3&&dte_day()==td&&dte.p[0]==(float)d&&dte.p[1]==(float)m&&dte.p[2]==(float)y;
       st_check("bean: the date wheels open on today when the tag has no date; a tap on a row rolls there; a day in the future = the month before, a month in the future = the year before, the year wheel ends on today",o0&&o1&&o2&&o3);
       dte_ymd(td,&y,&m,&d); ui_touch(TE_DOWN,WH_X[0],WH_Y,sim_now); for(int k=1;k<=10;k++){ ui_touch(TE_MOVE,WH_X[0],WH_Y+k*13,sim_now); sim_run(33); } sim_run(300); ui_touch(TE_UP,WH_X[0],WH_Y+130,sim_now); sim_run(900); int g1=xsel==X_DATE&&dte_day()==td-3;
       ui_touch(TE_DOWN,WH_X[1],WH_Y,sim_now); ui_touch(TE_MOVE,WH_X[1],WH_Y+80,sim_now); sim_run(33); ui_touch(TE_MOVE,WH_X[1],WH_Y+84,sim_now); sim_run(400); ui_touch(TE_UP,WH_X[1],WH_Y+84,sim_now); sim_run(900); int g2=xsel==X_DATE&&dte.t[1]==m-2;
       dte.t[0]=31; dte.t[1]=2; dte.t[2]=y; dte_settle(1); int g3=dte.t[0]==28&&dte.t[1]==2; dte.t[2]=dte.ymin; dte.t[1]=12; dte.t[0]=31; dte_settle(0); int g4=dte_day()==(int)days_civil(dte.ymin,12,31);
-      int nost=tagl.card.rd==0; activate(T_CANCEL,sim_now); sim_run(400); int g5=xsel==X_TAG&&tagl.card.rd==0;
+      int nost=tagl.card.rd==0; activate(T_CANCEL,sim_now); sim_run(400); int g5=xsel==X_BAG&&tagl.card.rd==0;
       st_check("bean: dragging a wheel down goes back (130 px = 3 days), a downward drag on a wheel never closes the view; 31 FEB settles on 28; closing without SAVE stores nothing",g1&&g2&&g3&&g4&&nost&&g5);
       while(read(sp[1],rb,sizeof rb)>0){} unlink(nb_path); ST_DSAVE(td-11); ssize_t n=read(sp[1],rb,sizeof rb-1); rb[n>0?n:0]=0; SysT t; sys_text(&t);
       int nb1=view==V_SYS&&xsel==X_NFCB&&!strstr(rb,"roast")&&tagl.card.rd==0&&!strcmp(t.hero,TR(TX_NB_HERO))&&!strcmp(t.status,TR(TX_NB_ST))&&!strcmp(t.ok,TR(TX_NB_B));
@@ -17793,8 +18714,8 @@ static void st_bean_home(const char*dir){
       ST_DSAVE(td-15); while(read(sp[1],rb,sizeof rb)>0){} toast.dur=0; activate(T_CANCEL,sim_now); sim_run(400); n=read(sp[1],rb,sizeof rb-1); rb[n>0?n:0]=0;
       int c4=view==V_SYS&&xsel==X_TAG&&!rdw.on&&!!strstr(rb,"roast off\n")&&!strcmp(toast.msg,TR(TX_GR_LOCAL))&&tagl.card.rd==td-15;
       st_check("bean: a refused write or no tag within 60 s says NOT WRITTEN and why in the view, and that the date stays on the machine; CANCEL while waiting goes back to the card, says so and tells the helper to forget it ('roast off')",c0&&c1&&c2&&c3&&c4);
-      while(read(sp[1],rb,sizeof rb)>0){} toast.dur=0; tap(CX,BC_DY+17); sim_run(400); { int y_,m_,d_; dte_ymd(td-20,&y_,&m_,&d_); dte.t[0]=d_; dte.t[1]=m_; dte.t[2]=y_; } sim_run(500); tap(CX-66,372); sim_run(300); n=read(sp[1],rb,sizeof rb-1); rb[n>0?n:0]=0; snprintf(fl,sizeof fl,"c.rd=%d\n",td-20);
-      st_check("bean: ONLY NOW keeps the date with the active bean (own file) and sends nothing to the helper; the toast says it is not on the tag",!rdw.on&&!strstr(rb,"roast")&&tagl.card.rd==td-20&&file_has(pre_path,fl)&&!strcmp(toast.msg,TR(TX_DT_TSET))&&xsel==X_TAG);
+      while(read(sp[1],rb,sizeof rb)>0){} toast.dur=0; if(xsel==X_TAG){ tap(155,BC_DY+17); sim_run(400); } tap(CX,178); sim_run(400); { int y_,m_,d_; dte_ymd(td-20,&y_,&m_,&d_); dte.t[0]=d_; dte.t[1]=m_; dte.t[2]=y_; } sim_run(500); tap(CX-66,372); sim_run(300); n=read(sp[1],rb,sizeof rb-1); rb[n>0?n:0]=0; snprintf(fl,sizeof fl,"c.rd=%d\n",td-20);
+      st_check("bean: ONLY NOW keeps the date with the active bean (own file) and sends nothing to the helper; the toast says it is not on the tag",!rdw.on&&!strstr(rb,"roast")&&tagl.card.rd==td-20&&file_has(pre_path,fl)&&!strcmp(toast.msg,TR(TX_DT_TSET))&&xsel==X_BAG);
       ST_DSAVE(td-14); int d2=rdw.on; while(read(sp[1],rb,sizeof rb)>0){}
       sys_close(sim_now); tr.type=0; bean_exit(sim_now); sim_run(600); n=read(sp[1],rb,sizeof rb-1); rb[n>0?n:0]=0; int d3=!tagl.on&&!rdw.on&&!!strstr(rb,"roast off\n");
       st_check("bean: leaving the bean cancels a pending tag write",d2&&d3);
@@ -17849,6 +18770,318 @@ static void st_bean_home(const char*dir){
     memset(&nfc,0,sizeof nfc); nfc.fd=-1; nfc.poll=-1; memset(&tagap,0,sizeof tagap); sim_reset();
 }
 /* ================= selftest: dial-in (docs/dial-in.md) ================= */
+static void st_bag_tap(int x,int y){ tap(x,y); sim_run(450); }
+static void st_bags(void){
+    /* All paths are the isolated dial-in selftest files. Use the actual shot tracker and hit targets. */
+    unlink(di_path); unlink(pre_path); unlink(lib_path); memset(&tagl,0,sizeof tagl); memset(&lib,0,sizeof lib);
+    sim_reset(); pv_mcu_ver("V4.0.6",NULL); sim_run(500);
+    memset(&nfc,0,sizeof nfc); nfc.fd=-1; nfc.poll=-1; memset(&tagap,0,sizeof tagap);
+    NfcCard c; card_clear(&c); c.valid=1; c.pw=185; c.bt=93; c.bw=37; c.gs=13;
+    card_text(c.t[CT_N1],"Finca El Sol"); card_text(c.t[CT_N2],"Colombia"); card_text(c.t[CT_CT],"1");
+    Bean*entry=lib_add_own(&c); if(!entry){ st_check("bag fixture: library entry",0); return; }
+    lib_save(); snprintf(pe.id,sizeof pe.id,"%s",entry->id); pe_apply(sim_now); sim_run(1200);
+    int day=today_day(); long writes=cfg_writes;
+    st_bag_tap(320,322);
+    st_check("bag: no shots yet, the history has no restore action",xsel==X_HISTORY&&bag_hit(CX,380)==T_NONE);
+    st_bag_tap(CX,56); st_bag_tap(155,322); st_bag_tap(CX,250);
+    st_bag_tap(WH_X[0],WH_Y-WH_P); st_bag_tap(CX+66,372);
+    DiBean*b=bag_bean();
+    st_check("bag: the opening wheel saves yesterday for this bean",xsel==X_BAG&&b&&b->bag.opened==day-1);
+    if(!b) return;
+    st_bag_tap(CX,178); st_bag_tap(CX+66,372);
+    st_check("bag: roast after opening rejected",xsel==X_DATE&&b->bag.roast==0);
+    sim_run(2600); st_bag_tap(WH_X[0],WH_Y-2*WH_P); st_bag_tap(CX+66,372);
+    st_check("bag: roast day and opening day saved separately",xsel==X_BAG&&tagl.card.rd==day-2&&b->bag.opened==day-1);
+    st_bag_tap(CX,56); st_bag_tap(CX+66,368);
+    int times[]={24400,22500,26100,32100,27800,28500,25800},grinds[]={15,16,14,12,13,13,14};
+    for(int i=0;i<7;i++){
+        PV_GRIND_CAL(grinds[i]); pv_dial_shot(times[i]);
+        if(i==1||i==6) di_taste(DT_SOUR);
+        if(i==3) di_taste(DT_BITTER);
+        if(i==5) di_taste(DT_GOOD);
+        sr_dismiss(sim_now); sim_run(350);
+    }
+    b=bag_bean();
+    st_check("history: seven settled shots are retained, with taste, grinder and original targets",
+             b&&b->bag.n==7&&b->bag.s[0].g==15&&bag_good(b)==5&&bag_grind(b)==13&&b->bag.s[5].target==370&&b->bag.s[5].dose==185&&b->bag.s[5].temp==880);
+    if(!b||b->bag.n!=7) return;
+    /* A real reload of the library, active layer and dial-in file. */
+    sim_reset(); pv_mcu_ver("V4.0.6",NULL); PV_GRIND_CAL(14); sim_run(500); b=bag_bean();
+    st_check("bag: restart preserves dates, seven shots and a restorable recipe",b&&b->bag.n==7&&bag_can_restore(b)&&b->bag.opened==day-1&&tagl.card.rd==day-2);
+    if(!b||b->bag.n!=7) return;
+    b->p.trim[2]=10; di_layer(); sim_run(600);
+    tag_view_stored(sim_now); sim_run(500);
+    st_bag_tap(320,322);
+    int selected=xsel==X_HISTORY&&bagui.sel==6;
+    for(int i=0;i<6;i++){ st_bag_tap(114+i*56,205); selected&=bagui.sel==i+1; }
+    st_check("history: all six points select their own shot",selected);
+    st_bag_tap(CX,380); int compare=xsel==X_COMPARE;
+    st_bag_tap(CX,380);
+    st_check("history: comparison and preview leave the recipe alone",compare&&xsel==X_RECIPE&&sv(S_BREWW)==380);
+    st_bag_tap(CX,380); sim_run(800);
+    st_check("history: explicit restore uses 37 g target, not 36.6 g measured, without changing the dial or config",
+             xsel==X_TAG&&sv(S_BREWW)==370&&b->bag.s[5].y10==366&&sv(S_BREWT)==880&&sv(S_GRINDW)==185&&!b->p.trim[2]&&reg[37]==14&&cfg_writes==writes);
+    sim_run(2500); st_bag_tap(155,322); st_bag_tap(CX,380);
+    st_check("bag: new draft opens today and does not inherit the old roast",xsel==X_NEWBAG&&bagui.draft.opened==day&&!bagui.draft.roast);
+    st_bag_tap(CX,56);
+    st_check("bag: cancelling a draft leaves all shots, date and advice untouched",xsel==X_BAG&&b->bag.n==7&&b->bag.opened==day-1&&b->p.lock&&!b->archived);
+    b->p.trim[0]=2; di_layer(); sim_run(600);
+    st_bag_tap(CX,380); st_bag_tap(CX,178); st_bag_tap(WH_X[0],WH_Y-WH_P); st_bag_tap(CX+66,372);
+    char file[sizeof di_path]; strcpy(file,di_path); snprintf(di_path,sizeof di_path,"%s","/nonexistent/merakiplus_test/bag");
+    st_bag_tap(CX,380); strcpy(di_path,file);
+    st_check("bag: a failed file write keeps the original bag and history",xsel==X_NEWBAG&&b->bag.n==7&&!b->archived&&b->p.lock);
+    sim_run(2600); strcpy(file,pre_path); snprintf(pre_path,sizeof pre_path,"%s","/nonexistent/merakiplus_test/presets");
+    st_bag_tap(CX,380); strcpy(pre_path,file);
+    st_check("bag: failed recipe save rolls back archive, trims and dates",xsel==X_NEWBAG&&b->bag.n==7&&!b->archived&&b->p.trim[0]==2&&di.app[0]==2&&tagl.card.rd==day-2);
+    sim_run(2600); st_bag_tap(CX,380); sim_run(2500);
+    st_check("bag: START archives the old bag, resets dial-in, keeps the effective recipe",
+             xsel==X_BAG&&b->bag.n==0&&!b->p.lock&&!b->p.rec&&!di.last.on&&b->archived==1&&b->past[0].grind==13&&
+             b->past[0].opened==day-1&&b->bag.opened==day&&tagl.card.rd==day-1&&sv(S_GRINDW)==187&&di.app[0]==2&&b->p.trim[0]==2);
+    st_bag_tap(CX,330);
+    sim_reset(); sim_run(500); b=bag_bean();
+    st_check("bag: archive, active recipe and reset persist across restart",b&&b->archived==1&&b->past[0].grind==13&&
+             b->past[0].roast==day-2&&b->bag.opened==day&&!b->bag.n&&sv(S_GRINDW)==187&&cfg_writes==writes);
+    if(!b) return;
+    st_check("lot: archived shots retain their recipe, ratings and distinct ID on restart",
+             b->past[0].n==7&&b->past[0].s[5].taste==DT_GOOD&&b->past[0].s[5].dose==185&&
+             b->past[0].lot&&b->bag.lot&&b->past[0].lot!=b->bag.lot);
+    b->bag.s[0]=(DiShot){.t10=280,.y10=366,.d10=185,.g=13,.taste=DT_GOOD}; b->bag.n=1;
+    b->bag.s[1]=(DiShot){.t10=253,.y10=365,.d10=185,.g=14}; b->bag.n++;
+    di_save(); di_load(); b=bag_bean();
+    st_check("history: a legacy GOOD shot can be compared but never restored",b&&b->bag.n==2&&bag_good(b)==0&&!bag_can_restore(b));
+    di_reset(sim_now); di_reset(sim_now);
+    st_check("bag: manual dial-in reset preserves the pack and its archive",b&&b->archived==1&&b->bag.opened==day&&b->bag.n==0);
+}
+
+static void st_recipe_switch(void){
+    unlink(di_path); unlink(pre_path); unlink(lib_path); memset(&tagl,0,sizeof tagl); memset(&lib,0,sizeof lib);
+    sim_reset(); pv_mcu_ver("V4.0.6",NULL); sim_run(500);
+    NfcCard c; st_pe_card(&c,"Coffee A"); c.bw=37; c.bt=93; c.pw=185; c.gs=13;
+    Bean*first=lib_add_own(&c); if(!first){ st_check("recipe switch: first coffee",0); return; }
+    char a[12],other[12]; snprintf(a,sizeof a,"%s",first->id);
+    card_text(c.t[CT_N1],"Coffee B"); c.bw=35;
+    Bean*second=lib_add_own(&c); if(!second){ st_check("recipe switch: second coffee",0); return; }
+    snprintf(other,sizeof other,"%s",second->id); lib_save();
+    snprintf(pe.id,sizeof pe.id,"%s",a); pe_apply(sim_now); sim_run(1200);
+    DiBean*b=di_get(a); int day=today_day(); long writes=cfg_writes;
+    b->p.trim[2]=20; b->p.lock=1; b->p.rec=14; di_layer(); sim_run(500);
+    bag_append(&b->bag,(DiShot){.t10=281,.day=day,.g=13},BAG_SHOTS);
+    int ok=bag_save((Bag){.opened=day},1,sim_now); sim_run(500);
+    st_check("recipe switch: START keeps 37 + 2 = 39 g and resets the old learning",
+             ok&&sv(S_BREWW)==390&&b->p.trim[2]==20&&!b->p.lock&&!b->p.rec&&b->archived==1);
+    for(int test=0;test<3;test++){
+        b=di_find(a); if(!b){ st_check("recipe switch: missing coffee",0); return; }
+        int expected=test==2?450:390;
+        if(test){
+            b->p.trim[2]=0; di_layer(); sim_run(500);
+            bag_append(&b->bag,(DiShot){.t10=284,.day=day,.g=13,.dose=185,.temp=880,.target=expected,.taste=DT_GOOD},BAG_SHOTS);
+            bagui.slot=0; sys_open(X_RECIPE,sim_now); sim_run(500); st_bag_tap(CX,380); sim_run(900);
+        }
+        ok=sv(S_BREWW)==expected;
+        sim_reset(); pv_mcu_ver("V4.0.6",NULL); sim_run(600);
+        ok&=sv(S_BREWW)==expected;
+        snprintf(pe.id,sizeof pe.id,"%s",other); pe_apply(sim_now); sim_run(1300);
+        ok&=sv(S_BREWW)==350&&!strcmp(tagl.card.lib,other);
+        snprintf(pe.id,sizeof pe.id,"%s",a); pe_apply(sim_now); sim_run(1300);
+        int i=lib_find_id(a);
+        st_check(test==0?"recipe switch: START survives restart and A-B-A":
+                 test==1?"recipe switch: restored 39 g survives restart and A-B-A without doubling":
+                         "recipe switch: explicit 45 g survives outside the trim range without changing the preset",
+                 ok&&sv(S_BREWW)==expected&&!strcmp(tagl.card.lib,a)&&i>=0&&lib.b[i].c.bw==37&&cfg_writes==writes);
+    }
+}
+
+static void st_bag_numbers(void){
+    /* Both coffees were saved by the old UI. Their first bags have unrelated global IDs. */
+    const char*legacy="lots=12\n[bean]\nid=aaaa1111\nbag=20000,20007,0,9,0\ns=256,365,185,14,1\n"
+                      "[bean]\nid=bbbb2222\nbag=20000,20007,0,12,0\ns=289,365,185,13,2\n";
+    put_bytes(di_path,legacy,(int)strlen(legacy)); di_load();
+    DiBean*a=di_find("aaaa1111"),*b=di_find("bbbb2222");
+    st_check("bag numbers: old IDs 9 and 12 both display as the first bag of their preset",
+             a&&b&&a->bag.lot==9&&b->bag.lot==12&&bag_number(a,0)==1&&bag_number(b,0)==1);
+    if(!a||!b) return;
+    TagLayer saved=tagl;
+    int ok=1;
+    for(int k=0;k<6;k++){
+        /* A2, B2, A3, A4, A5, A6. The third and fourth bags must never be renumbered. */
+        const char*id=k==1?"bbbb2222":"aaaa1111";
+        snprintf(tagl.card.lib,sizeof tagl.card.lib,"%s",id);
+        DiBean*active=bag_bean();
+        if(active) tagl.card.rd=active->bag.roast;
+        if(active&&!active->bag.n) bag_append(&active->bag,(DiShot){.t10=281},BAG_SHOTS);
+        ok&=bag_save((Bag){.opened=today_day()},1,sim_now);
+        di_load(); a=di_find("aaaa1111"); b=di_find("bbbb2222");
+        if(!a||!b){ ok=0; break; }
+        ok&=bag_number(a,0)==(unsigned)(k<2?2:k+1)&&bag_number(b,0)==(unsigned)(k?2:1);
+        ok&=bag_bean()->bag.lot==13u+k;
+        if(k==1) st_check("bag numbers: independent second bags retain both original shots and IDs",
+            ok&&a->past[0].lot==9&&b->past[0].lot==12&&a->past[0].s[0].t10==256&&b->past[0].s[0].t10==289);
+    }
+    st_check("bag numbers: archive rollover and reload keep A3..A6 and B1..B2",
+             ok&&a->archived==3&&a->older_bags==2&&bag_number(a,3)==3&&a->past[2].lot==15&&
+             bag_number(a,1)==5&&a->past[0].lot==17&&b->bag.lot==14&&bag_number(b,1)==1&&b->past[0].lot==12);
+    tagl=saved;
+}
+static void st_lots(void){
+    sim_reset(); sim_run(500);
+    DiBean*b=bag_bean(); if(!b){ st_check("lot: linked preset",0); return; }
+    int day=today_day(); unsigned lot=b->bag.lot;
+    for(int k=1;k<=26;k++) bag_append(&b->bag,(DiShot){.t10=250+k,.g=14,.day=day,.taste=k==1?DT_GOOD:DT_NONE},BAG_SHOTS);
+    int ok=bag_save((Bag){.opened=day,.roast=day-1},0,sim_now);
+    di_load(); b=bag_bean();
+    st_check("lot: date edit and restart retain shots 2..26, the ID and the evicted GOOD grind",
+             ok&&b&&b->bag.n==25&&b->bag.offset==1&&b->bag.s[0].t10==252&&b->bag.s[24].t10==276&&bag_grind(b)==14&&b->bag.lot==lot);
+    if(!b) return;
+    ok=bag_save((Bag){.roast=day-1,.opened=day},1,sim_now); sim_run(500);
+    unsigned fresh=b->bag.lot;
+    bag_append(&b->bag,(DiShot){.t10=282,.g=13,.day=day},BAG_SHOTS);
+    bag_append(&b->bag,(DiShot){.t10=283,.g=12,.day=day},BAG_SHOTS);
+    ok&=di_save(); di_load(); b=bag_bean();
+    st_check("lot: identical dates still create independent histories",ok&&b&&fresh!=lot&&b->bag.lot==fresh&&b->bag.n==2&&
+             b->past[0].lot==lot&&b->past[0].n==25&&b->past[0].offset==1&&b->past[0].s[24].t10==276);
+    if(!b) return;
+    sys_open(X_ARCHIVE,sim_now); sim_run(500); st_bag_tap(CX,174);
+    int right[]={100,200,170,200,260,200,350,200},left[]={350,200,260,200,170,200,100,200};
+    st_gest(right,4); st_settle();
+    int paged=xsel==X_HISTORY&&bagui.slot==1&&bagui.sel==18;
+    st_gest(left,4); st_settle();
+    st_check("lot: swiping inside the graph pages by six in both directions",paged&&xsel==X_HISTORY&&bagui.sel==24);
+    for(int i=0;i<4;i++) st_bag_tap(95,119);
+    st_bag_tap(114,200);
+    st_check("lot: oldest partial page starts at shot 2 and never restores a recipe",bagui.sel==0&&
+             bag_hit(95,119)==T_NONE&&bag_hit(385,119)==T_NEWER&&bag_hit(CX,380)==T_NONE);
+    long pushes=di.n_push; int writes=cfg_writes;
+    st_bag_tap(CX,415); st_bag_tap(CX,174); st_bag_tap(114,200); st_bag_tap(CX,380);
+    st_check("lot: arbitrary comparison across bags stays read-only and keeps the selected shot",
+             xsel==X_COMPARE&&bagui.slot==1&&!bagui.other&&bagui.manual&&!bagui.sel&&!bagui.ref&&
+             bag_hit(CX,380)==T_DONEPAIR&&di.n_push==pushes&&cfg_writes==writes);
+    st_bag_tap(CX,380);
+    st_check("lot: done returns to the archived shot",xsel==X_HISTORY&&bagui.slot==1&&!bagui.sel&&bag_parent()==X_ARCHIVE);
+    st_bag_tap(CX,415); st_bag_tap(CX,310); st_bag_tap(CX,380);
+    st_check("lot: two archived bags can be compared without changing the active bag",
+             xsel==X_COMPARE&&bagui.slot==1&&bagui.other==2&&bagui.manual&&bag_hit(CX,380)==T_DONEPAIR&&b->bag.lot==fresh);
+    for(int k=0;k<3;k++){
+        if(k) bag_append(&b->bag,(DiShot){.t10=280+k},BAG_SHOTS);
+        ok&=bag_save((Bag){.opened=day},1,sim_now); sim_run(500);
+    }
+    di_load(); b=bag_bean();
+    st_check("lot: only the oldest archive rolls off",ok&&b&&b->archived==3&&b->past[2].lot==fresh&&b->past[2].n==2);
+    if(!b) return;
+    DiBean keep=*b; unsigned lots=di.lots;
+    ok=bag_save((Bag){.opened=day,.roast=day-2},1,sim_now);
+    di_load(); b=bag_bean();
+    st_check("bag: starting twice reuses an empty bag without losing the oldest archive",
+             ok&&b&&b->bag.roast==day-2&&b->bag.lot==keep.bag.lot&&di.lots==lots&&
+             b->older_bags==keep.older_bags&&b->archived==keep.archived&&!memcmp(b->past,keep.past,sizeof b->past));
+    const char*old="mode=ask\n[bean]\nid=old\nbag=20000,20007,0\npast=19980,19987,15\ng=19987,15\ns=256,365,182,14,2\n"
+                   "[bean]\nid=other\nbag=0,0,0,9,0\npast=0,0,0,9,0\na=277,368,181,14,2\n";
+    put_bytes(di_path,old,(int)strlen(old)); di_load(); b=di_find("old"); DiBean*other=di_find("other");
+    st_check("lot: legacy s= after past= stays active, old metadata stays intact, duplicate IDs repaired",
+             b&&other&&b->bag.n==1&&!b->past[0].n&&b->past[0].grind==15&&b->past[0].count==1&&
+             b->bag.lot!=b->past[0].lot&&other->bag.lot!=other->past[0].lot&&other->past[0].n==1&&!other->bag.n);
+    st_check("bag numbers: legacy metadata counts as a bag even without shots",
+             bag_number(b,1)==1&&bag_number(b,0)==2&&bag_number(other,1)==1&&bag_number(other,0)==2);
+    st_bag_numbers();
+    st_recipe_switch();
+}
+
+/* Exercise both sides of the compact rename, then simulate a v6.30 save.
+ * The older writer removes the snapshot line and knows only five shot fields. */
+static void st_bag_fallback(void){
+    di.n=0; di.seq=0; di.lots=0; di.mode=DIM_ASK; di.target=28;
+    tagl.on=1; snprintf(tagl.card.lib,sizeof tagl.card.lib,"00000000");
+    for(int i=0;i<DI_OLD_BEANS+1;i++){
+        char id[12]; snprintf(id,sizeof id,"%08d",i);
+        DiBean*b=di_get(id); b->p.trim[2]=20;
+        for(int k=0;k<8;k++) bag_append(&b->bag,(DiShot){.t10=250+k,.y10=390,.d10=185,.g=13,
+            .dose=185,.temp=880,.target=390,.day=20461},BAG_SHOTS);
+        b->archived=1; b->past[0]=b->bag; b->past[0].lot=bag_new_id();
+    }
+    char full[280],next[280]; di_paths(full,next);
+    int ok=di_save(); unsigned id=di_snapshot;
+    di.target=31; int n=di_serialize(id+1,0);
+    ok=ok&&n&&di_write_file(next,di_file,n); di_load();
+    st_check("fallback: interrupted before compact rename keeps the previous pair",ok&&di.target==28&&di_snapshot==id);
+    di.target=31; n=di_serialize(id+1,1);
+    ok=n&&di_write_file(di_path,di_file,n); di_load();
+    st_check("fallback: interrupted after compact rename recovers the pending archive",
+             ok&&di.target==31&&di_snapshot==id+1&&di_save()&&access(next,F_OK)!=0);
+    /* Read the compact file alone, then let the old writer change the active profile. */
+    FILE*fp=fopen(di_path,"r"); if(!fp){ st_check("fallback: open compact",0); return; }
+    di.n=0; di_read(fp,0);
+    DiBean*b=di_find("00000000");
+    st_check("fallback: active plus 15 most recent profiles, last six shots in order",
+             di.n==16&&!di_find("00000001")&&b&&b->bag.n==6&&b->bag.s[0].t10==252&&b->bag.s[5].t10==257);
+    const char*old="mode=auto\ntarget=29\n[bean]\nid=00000000\np=0,0,12,0,0,0,0,30,18\n"
+        "s=253,390,185,13,0\ns=254,390,185,13,0\ns=255,390,185,13,0\ns=256,390,185,13,0\ns=257,390,185,13,1\ns=320,358,180,12,0\n";
+    put_bytes(di_path,old,(int)strlen(old)); di_load(); ok=di_save(); di_load();
+    b=di_find("00000000");
+    st_check("fallback: import rating, trim and one new shot once, keep recipes, other profiles and archives",
+             ok&&di.n==17&&di.mode==DIM_AUTO&&di.target==29&&b&&b->p.trim[2]==30&&b->bag.n==9&&
+             b->bag.s[7].taste==1&&b->bag.s[7].target==390&&b->bag.s[7].day==20461&&
+             b->bag.s[8].t10==320&&!b->bag.s[8].target&&b->archived==1&&b->past[0].n==8);
+}
+
+/* Stress the actual serializer and parser with full bags and all learning slots.
+ * A test build can raise LIB_MAX to check a larger table without changing the shipping limit. */
+static void st_bag_capacity(void){
+    static DiBean expected[DI_NB];
+    const int counts[]={10,20,LIB_MAX};
+    for(int n=0;n<3;n++) for(int bags=BAG_ARCHIVE;bags<=BAG_ARCHIVE+1;bags++){
+        di.n=0; di.seq=3000000000U; di.lots=970000; di.mode=DIM_AUTO; di.target=40;
+        for(int i=0;i<counts[n];i++){
+            char id[12]; snprintf(id,sizeof id,"%08d",100+i);
+            DiBean*b=di_get(id);
+            b->p=(DiP){450,1,40,60,2,{-4,-20,-40}}; b->archived=bags-1; b->older_bags=999990;
+            for(int j=-1;j<b->archived;j++){
+                Bag*v=j<0?&b->bag:&b->past[j];
+                if(j>=0) v->lot=bag_new_id();
+                v->roast=20436; v->opened=20445; v->grind=40;
+                for(int k=0;k<BAG_DAYS;k++) bag_record(v,20445+k,40);
+                for(int k=0;k<BAG_SHOTS;k++) bag_append(v,(DiShot){1200,9999,400,40,DT_GOOD,309,910,990,20461},BAG_SHOTS);
+            }
+        }
+        char full[280],next[280]; di_paths(full,next);
+        struct stat st; int ok=di_save()&&stat(di_path,&st)==0&&st.st_size<DI_OLD_SIZE&&stat(full,&st)==0&&st.st_size<DI_FILE_CAP;
+        int total=0;
+        for(int i=0;i<di.n;i++){
+            const DiBean*b=&di_beans[i]; int count=di_count_shots(b);
+            total+=count;
+            ok&=count<=BEAN_SHOTS&&b->bag.n>0&&b->archived==bags-1;
+            for(int j=0;j<b->archived;j++) ok&=b->past[j].n<=BAG_SHOTS&&b->past[j].grind==40&&b->past[j].count==BAG_DAYS;
+            if(counts[n]==10&&bags==4) ok&=!b->past[2].n&&b->past[1].n==25&&b->past[0].n==25;
+        }
+        size_t used=(size_t)di.n*sizeof *di_beans; memcpy(expected,di_beans,used);
+        memset(di_beans,0,sizeof di_beans); di_load();
+        char name[128]; snprintf(name,sizeof name,"lot: %d coffees x %d bags, %d shots after limits (%ld bytes)",
+                                 counts[n],bags,total,ok?(long)st.st_size:0L);
+        st_check(name,ok&&total==DI_SHOTS&&di.n==counts[n]&&!memcmp(expected,di_beans,used)&&di_save());
+    }
+    /* A legacy file larger than the new output buffer, with 50 shots per bag. */
+    FILE*fp=fopen(di_path,"w"); if(!fp){ st_check("lot: migration fixture",0); return; }
+    for(int i=0;i<LIB_MAX;i++){
+        fprintf(fp,"[bean]\nid=%08d\n",i);
+        for(int j=0;j<4;j++){
+            fprintf(fp,"%s=20000,20004,12\n",j?"past":"bag");
+            for(int k=1;k<=50;k++) fprintf(fp,"%c=%d,379,189,12,2,189,890,380,%d\n",j?'a':'s',200+k,20010+i);
+        }
+    }
+    fclose(fp); di_load();
+    int total=0,ok=di.n==LIB_MAX;
+    for(int i=0;i<di.n;i++){
+        const DiBean*b=&di_beans[i]; total+=di_count_shots(b);
+        ok&=b->bag.n>0&&b->bag.n<=25&&b->bag.offset+b->bag.n==50&&b->bag.s[b->bag.n-1].t10==250&&b->archived==3;
+    }
+    st_check("lot: streaming migration keeps newest shots, dates and IDs within the global cap",
+             ok&&total==DI_SHOTS&&di_beans[0].bag.n==DI_NS&&di_beans[LIB_MAX-1].bag.n==25&&di_save());
+    DiBean*unlinked=di_get("-");
+    for(int k=0;k<8;k++) bag_append(&unlinked->bag,(DiShot){.t10=250+k},DI_NS);
+    ok=di_save(); di_load(); total=0;
+    for(int i=0;i<di.n;i++) total+=di_count_shots(&di_beans[i]);
+    unlinked=di_find("-");
+    st_check("lot: unlinked results also count against the global cap",ok&&unlinked&&unlinked->bag.n==DI_NS&&total==DI_SHOTS);
+}
+
 static void st_dial(const char*dir){
     printf("== selftest: DIAL-IN — the advice (time, dose, taste), the file, the layer on the recipe, the card, presets ==\n");
     char kdp[256], kpp[256], klp[256], kcp[sizeof cfg_path], cfgc[400], m0[33], m1[33], rb[2048];
@@ -17904,18 +19137,19 @@ static void st_dial(const char*dir){
     /* (2) the file */
     { sim_reset(); int d=di.mode==DIM_ASK&&di.target==28&&di.n==0&&di.src==SCS_DEFAULT&&sv(S_DIALIN)==DIM_ASK&&sv(S_DIALTIME)==28;
       DiBean*b=di_get("1a2b3c4d"); b->p.ref10=272; b->p.lock=1; b->p.rec=13; b->p.gps10=40; b->p.tk=2; b->p.trim[0]=-2; b->p.trim[1]=10; b->p.trim[2]=20;
-      b->s[b->n++]=(DiShot){236,361,185,14,DT_NONE}; b->s[b->n++]=(DiShot){272,366,187,13,DT_GOOD}; di.mode=DIM_AUTO; di.target=30; int sv_=di_save(); DI_RD();
+      b->bag.s[b->bag.n++]=(DiShot){236,361,185,14,DT_NONE,0,0,0,0}; b->bag.s[b->bag.n++]=(DiShot){272,366,187,13,DT_GOOD,0,0,0,0}; di.mode=DIM_AUTO; di.target=30; int sv_=di_save(); DI_RD();
       const char*want="mode=auto\ntarget=30\n[bean]\nid=1a2b3c4d\np=272,1,13,40,2,-2,10,20,1\ns=236,361,185,14,0\ns=272,366,187,13,2\n";
-      int f=sv_&&!strcmp(rb,want)&&di.src==SCS_FILE; char tp[300]; snprintf(tp,sizeof tp,"%s.tmp",di_path);
-      memset(di.b,0,sizeof di.b); di.n=0; settings_load(); b=di_find("1a2b3c4d");
-      int r=di.mode==DIM_AUTO&&di.target==30&&sv(S_DIALIN)==DIM_AUTO&&sv(S_DIALTIME)==30&&di.n==1&&b&&b->p.ref10==272&&b->p.lock&&b->p.rec==13&&b->p.gps10==40&&b->p.tk==2&&b->p.trim[0]==-2&&b->p.trim[1]==10&&b->p.trim[2]==20&&b->n==2&&b->s[1].taste==DT_GOOD&&b->s[0].t10==236;
-      st_check("file: merakiplus's own text file (mode, target, per bean its state and up to 6 shots), written atomically (no .tmp left) and read back exactly; no file = ASK FIRST, 28 s, no bean",d&&f&&r&&access(tp,F_OK)!=0);
+      int f=sv_&&!strncmp(rb,"snapshot=",9)&&strchr(rb,10)&&!strcmp(strchr(rb,10)+1,want)&&di.src==SCS_FILE; char tp[300]; snprintf(tp,sizeof tp,"%s.tmp",di_path);
+      memset(di_beans,0,sizeof di_beans); di.n=0; settings_load(); b=di_find("1a2b3c4d");
+      int r=di.mode==DIM_AUTO&&di.target==30&&sv(S_DIALIN)==DIM_AUTO&&sv(S_DIALTIME)==30&&di.n==1&&b&&b->p.ref10==272&&b->p.lock&&b->p.rec==13&&b->p.gps10==40&&b->p.tk==2&&b->p.trim[0]==-2&&b->p.trim[1]==10&&b->p.trim[2]==20&&b->bag.n==2&&b->bag.s[1].taste==DT_GOOD&&b->bag.s[0].t10==236;
+      st_check("file: merakiplus's own text file (mode, target, per bean its state and counted shots), written atomically (no .tmp left) and read back exactly; no file = ASK FIRST, 28 s, no bean",d&&f&&r&&access(tp,F_OK)!=0);
       const char*bad="mode=turbo\ntarget=99\n[bean]\nid=../../etc\np=9999,7,99,999,9,50,15,400,3\ns=1,2,3,4,5\ns=280,360,185,14,9\ns=281,360,185,14,1\n[bean]\np=280,0,0,0,0,0,0,0,1\n[bean]\nid=etc\n";
-      put_bytes(di_path,bad,(int)strlen(bad)); settings_load(); b=di.n?&di.b[0]:NULL;
-      int h=di.mode==DIM_ASK&&di.target==28&&di.n==1&&b&&!strcmp(b->id,"etc")&&b->p.ref10==0&&!b->p.lock&&b->p.rec==0&&b->p.gps10==0&&b->p.tk==0&&!b->p.trim[0]&&!b->p.trim[1]&&!b->p.trim[2]&&b->n==1&&b->s[0].t10==281;
+      char full[280],next[280]; di_paths(full,next); unlink(full); unlink(next);
+      put_bytes(di_path,bad,(int)strlen(bad)); settings_load(); b=di.n?&di_beans[0]:NULL;
+      int h=di.mode==DIM_ASK&&di.target==28&&di.n==1&&b&&!strcmp(b->id,"etc")&&b->p.ref10==0&&!b->p.lock&&b->p.rec==0&&b->p.gps10==0&&b->p.tk==0&&!b->p.trim[0]&&!b->p.trim[1]&&!b->p.trim[2]&&b->bag.n==1&&b->bag.s[0].t10==281;
       st_check("file: hostile content is harmless — an unknown mode / a target outside 20..40 = the default, a value outside its range is dropped, a key keeps only letters, digits and '-', a bean without a key or with a key seen before is dropped",h);
-      memset(di.b,0,sizeof di.b); di.n=0; di.seq=0; for(int i=0;i<DI_NB+2;i++){ char id[12]; snprintf(id,sizeof id,"bean%02d",i); di_get(id); }
-      st_check("file: at most 16 beans — the least recently used one makes room",di.n==DI_NB&&!di_find("bean00")&&!di_find("bean01")&&di_find("bean02")&&di_find("bean17"));
+      memset(di_beans,0,sizeof di_beans); di.n=0; di.seq=0; for(int i=0;i<DI_NB+2;i++){ char id[12]; snprintf(id,sizeof id,"bean%02d",i); di_get(id); }
+      st_check("file: bounded bean history — the least recently used one makes room",di.n==DI_NB&&!di_find("bean00")&&!di_find("bean01")&&di_find("bean02")&&di_find("bean17"));
       unlink(di_path); }
     /* (3) ASK FIRST: the shot is judged when its weight has settled; the verdict is on HOME; a change to the recipe waits for APPLY */
     { sim_reset(); sim_run(400); st_file_md5(cfg_path,m0); int cw0=cfg_writes; long ok0=wq.n_ok; int d0=sv(S_GRINDW);
@@ -17923,7 +19157,7 @@ static void st_dial(const char*dir){
       st_check("shot: the first miss (25.0 s against 28 s) changes nothing — 'PULL ONE MORE', and the card says what the next one like it does",di.last.on&&di.last.a.v==DV_SETTLE&&di.last.a.why==DW_AGAIN&&!di_changes()&&!di_pending()&&!strcmp(hm.dial,TR(TX_DI_SETTLE))&&!strcmp(n0,TR(TX_DI_N_AGAIN))&&c0==C_TXT2&&wq.n_ok==ok0);
       di_tb=25300; sim_tick=tick_dial; sim_t0=sim_now; long ne0=di.n_eval; sim_run(25300+2000); int early=di.n_eval==ne0&&!di_shown()&&sres.on&&sres.settle&&!hm.dial[0]; sim_run(5000); sim_tick=NULL;
       const DiAdv*a=&di.last.a; const DiBean*b=di_find("-");
-      int j=di.last.on&&a->v==DV_FAST&&a->mv==DM_DOSE&&di.last.s.g==16&&abs(di.last.s.t10-250)<=2&&di.last.s.y10==366&&b&&b->n==2&&!strcmp(di.cur,"-");
+      int j=di.last.on&&a->v==DV_FAST&&a->mv==DM_DOSE&&di.last.s.g==16&&abs(di.last.s.t10-250)<=2&&di.last.s.y10==366&&b&&b->bag.n==2&&!strcmp(di.cur,"-");
       int ask=di_pending()&&!di.last.applied&&b->p.trim[0]==0&&sv(S_GRINDW)==d0&&di.app[0]==0&&wq.n_ok==ok0;
       home_model(sim_now); int pill=hm.res&&st_has(hm.dial,TR(TX_DI_FAST))&&st_has(hm.dial,"+0.2")&&!strcmp(hm.label,TR(TX_ST_TIME))&&st_has(hm.sub,"1:2.0")&&hit_test(240,150,sim_now)==T_DIAL&&hit_test(240,119,sim_now)==T_DIAL&&hit_test(sres.xcx,SR_X_Y,sim_now)==T_SRX;
       st_check("shot: judged once, when the yield has stopped rising (not at the stop) — 25.0 s against 28 s a second time = FAST, the dose is the lever; the dial it was ground at (16) is kept with it",early&&j);
@@ -17945,7 +19179,7 @@ static void st_dial(const char*dir){
       st_check("DIAL-IN MODE is a BREW row saved in the dial-in file only ('mode=auto'): no frame, no config.json",sv1&&di.mode==DIM_AUTO&&st_has(rb,"mode=auto\n")&&!strcmp(toast.msg,TR(TX_T_TMD_SAVED)));
       long np0=di.n_push; pv_dial_shot(25300); int a1=di.last.on&&!di_changes()&&sv(S_GRINDW)==d0&&di.n_push==np0;
       pv_dial_shot(25300); a1=a1&&di.last.on&&di.last.applied&&sv(S_GRINDW)==d0+2&&di.app[0]==2;
-      pv_dial_shot(25300); int a2=sv(S_GRINDW)==d0+4&&di.app[0]==4&&di_find("-")->n==3;
+      pv_dial_shot(25300); int a2=sv(S_GRINDW)==d0+4&&di.app[0]==4&&di_find("-")->bag.n==3;
       pv_dial_shot(25300); const DiBean*b=di_find("-"); int a3=di.last.a.mv==DM_DIAL&&di.last.a.fin==1&&b->p.rec==15&&b->p.trim[0]==0&&sv(S_GRINDW)==d0&&di.app[0]==0;
       home_model(sim_now); int a4=st_has(hm.dial,TR(TX_DI_FAST))&&st_has(hm.dial,"1 ");
       st_check("AUTO: 3 s fast four times in a row — nothing, dose +0.2 g, +0.4 g, then the dial takes over: '1 FINER' (16 > 15) and the dose is back at the recipe's 18.5 g",a1&&a2&&a3&&a4);
@@ -17975,13 +19209,13 @@ static void st_dial(const char*dir){
       int on=di.last.a.v==DV_ON&&di.last.a.mv==DM_NONE&&st_has(hm.dial,TR(TX_DI_ON))&&st_has(hm.dial,TR(TX_DI_R_TASTE))&&hm.dcol==C_OK;
       tap(240,150); sim_run(500); int tx=CX-158+DC_TW/2, ty=DC_TY+DC_TH/2;
       int hit=hit_test(tx,ty,sim_now)==T_DT0&&hit_test(tx+108,ty,sim_now)==T_DT1&&hit_test(tx+216,ty,sim_now)==T_DT2;
-      tap(tx,ty); sim_run(500); int so=di.last.taste==DT_SOUR&&di.last.a.mv==DM_YIELD&&sv(S_BREWW)==y0+20&&di.app[2]==20&&di_find("-")->s[0].taste==DT_SOUR;
+      tap(tx,ty); sim_run(500); int so=di.last.taste==DT_SOUR&&di.last.a.mv==DM_YIELD&&sv(S_BREWW)==y0+20&&di.app[2]==20&&di_find("-")->bag.s[0].taste==DT_SOUR;
       tap(tx,ty); sim_run(500); int tg=di.last.taste==DT_NONE&&sv(S_BREWW)==y0&&di.app[2]==0;
       tap(tx+216,ty); sim_run(500); int bi=di.last.taste==DT_BITTER&&sv(S_BREWW)==y0-20;
       tap(tx+108,ty); sim_run(500); const DiBean*b=di_find("-"); int go=di.last.taste==DT_GOOD&&b->p.lock&&b->p.ref10==di.last.s.t10&&sv(S_BREWW)==y0&&sv(S_BREWT)==bt0&&!di_preset_can(sim_now)&&!strcmp(dc_ok_text(sim_now),TR(TX_GR_DONE));
       st_check("on target the verdict asks for the taste ('ON TARGET · TASTE?'); the card's SOUR | GOOD | BITTER are three tap targets; an answer replaces the one before (the same again takes it back): SOUR +2 g, BITTER -2 g, GOOD = dialled in at this shot's time",on&&hit&&so&&tg&&bi&&go);
       sys_close(sim_now); sim_run(300); int kw=SET[S_BREWW].val; SET[S_BREWW].val=600; long ne=di.n_eval; pv_dial_shot(28700); home_model(sim_now); char nt[160]; di_note(nt,sizeof nt,sim_now);
-      int sk=di.n_eval==ne+1&&di.last.a.v==DV_SKIP&&di.last.a.why==DW_EARLY&&di_find("-")->n==1&&!strcmp(hm.dial,TR(TX_DI_SKIP))&&!strcmp(nt,TR(TX_DI_N_EARLY))&&!dc_taste_on(); SET[S_BREWW].val=kw;
+      int sk=di.n_eval==ne+1&&di.last.a.v==DV_SKIP&&di.last.a.why==DW_EARLY&&di_find("-")->bag.n==1&&!strcmp(hm.dial,TR(TX_DI_SKIP))&&!strcmp(nt,TR(TX_DI_N_EARLY))&&!dc_taste_on(); SET[S_BREWW].val=kw;
       int kb=SET[S_BREWMODE].val; SET[S_BREWMODE].val=2; ne=di.n_eval; pv_dial_shot(28700); home_model(sim_now); int bt=di.n_eval==ne&&!di.last.on&&!hm.dial[0]; SET[S_BREWMODE].val=kb;
       st_check("a shot stopped before 85 % of its target weight is NOT COUNTED (the card says why, the history and the bean stay as they were); a brew by TIME is not judged at all",sk&&bt);
       sys_open(X_DIAL,sim_now); sim_run(400); int rh=hit_test(CX,DC_FY+6,sim_now)==T_DRESET; tap(CX,DC_FY+6); sim_run(300); int armed=di.arm&&di_find("-")!=NULL;
@@ -18033,6 +19267,11 @@ static void st_dial(const char*dir){
           snprintf(t,sizeof t,TR(TX_DI_REC),40); if(text_w(t,F_S)+22>130) ok=0; }
       lang_set(kl);
       st_check("texts: the verdict fits its pill (212 px), a headline the card (310 px), a change line the note (356 px), the ruler's tab — in both languages",ok); }
+    st_bags();
+    st_lots();
+    st_bag_capacity();
+    st_bag_fallback();
+    { char full[280],next[280]; di_paths(full,next); unlink(full); unlink(next); }
 #undef DI_RD
     unlink(di_path); unlink(pre_path); unlink(lib_path); snprintf(di_path,sizeof di_path,"%s",kdp); snprintf(pre_path,sizeof pre_path,"%s",kpp); snprintf(lib_path,sizeof lib_path,"%s",klp); snprintf(cfg_path,sizeof cfg_path,"%s",kcp);
     memset(&tagl,0,sizeof tagl); memset(&lib,0,sizeof lib); sim_reset(); settings_load();

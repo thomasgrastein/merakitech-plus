@@ -574,7 +574,7 @@ you ask it to — a roast date (SAVE TO TAG, below) or a whole recipe from PRESE
 
 * **Tap a tag** (machine idle): dose, brew temperature and yield are set like the original UI sets them, and the
   **bean card** opens — name, roaster, origin, flavours, the recipe (*18.8 G → 36 G · 93°* — the tag's temperature is the
-  number BREW TEMP then shows, as on stock; up to v6.27 the card added *(SET 88.0°)*), the grinder ruler with the bean's range, the roast date,
+  number BREW TEMP then shows, as on stock; up to v6.27 the card added *(SET 88.0°)*), the grinder ruler with the bean's range, **BAG**, **HISTORY**,
   **CLEAR** (leave the bean) and **DONE**. It closes by itself 8 s after the dial is in range; while the dial is outside the
   range it stays open. A tag without a grind number has the plain card (with elevation · process · type · roast). A value the
   BREW / GRIND editor could not set is **skipped, not clamped** (*TEMP 85° · OUT OF RANGE, NOT SET*).
@@ -597,10 +597,35 @@ you ask it to — a roast date (SAVE TO TAG, below) or a whole recipe from PRESE
 * **The range** starts from the tag's recommended size and depends on the age of the beans: a little coarser while they are
   fresh, finer and wider as they get older; without a roast date the tag's size ± 2. It is a rule of thumb, not a
   calibration: adjust by taste.
-* **Roast date:** the button under the ruler opens three wheels (day, month, year). They start on today when there is no date
+* **BAG** and **HISTORY** appear under the ruler for an active bean with a library ID. On HOME, wait for the flow
+  chart to clear, then tap the bean name. An unlinked card keeps the roast date button.
+* **BAG** shows the roast and opening dates and how long ago each was. Tap a row to edit it. A bag can have an
+  unknown roast date. Its opening date must be on or after roasting. **NEW BAG** starts a draft with today's opening
+  date. The back chevron discards it. **START BAG** keeps the recipe and starts a fresh dial-in history.
+  Starting again before the first shot updates the dates and keeps the same bag number and archive.
+  Each preset has one active bag. Switching coffees or restarting keeps the recipe adjustments for that coffee.
+  Each coffee starts at B1 (P1 in German and Danish). Its next bag gets B2 even if you open bags of other
+  coffees in between. Numbers stay the same as older bags leave the archive. On the first upgrade, counting
+  starts with the oldest bag still on file for each coffee.
+  **ARCHIVE** lists the three most recent previous bags with their bag numbers, dates and last
+  GOOD grinds. Tap a bag with recorded shots to open its history. Starting a bag leaves the NFC tag untouched.
+* **HISTORY** shows up to 25 counted shots per bag, six at a time. Swipe right on the graph for older shots,
+  left for newer ones, or tap the arrows. Tap a point to see its time, taste, dose, yield and grind.
+  Green marks the latest GOOD shot. **COMPARE WITH GOOD** puts its measurements alongside the selected shot.
+* Each coffee holds up to 75 shots. The machine holds 750 in total, including shots without a preset.
+  At these limits older archived shots go first. If necessary, active histories shrink to the latest six.
+  Shot numbers stay the same. A bag with no remaining shots still shows its dates and last GOOD grind.
+* **CHOOSE SHOT** opens the bags of this coffee. Choose a bag, tap a point and press **COMPARE**. For example,
+  B3 · 16 and B4 · 2 mean shot 16 in bag 3 and shot 2 in bag 4. **DONE** returns to the first shot.
+  Comparing leaves all settings unchanged.
+* In the active bag, **VIEW RECIPE** opens the latest GOOD shot's saved settings. **APPLY RECIPE** applies dose,
+  target weight and temperature to the active bean. The original preset and NFC tag stay unchanged.
+  Adjust the dial by hand. Older shots without saved targets
+  still appear in the graph.
+* **Roast date** opens three wheels (day, month, year). They start on today when there is no date
   yet; a date in the future becomes the last one that fits (on 2 December, day 20 = 20 November). **SAVE TO TAG**
-  keeps it on the machine and writes it to the tag. **ONLY NOW** keeps it on the machine only, until you leave the bean or tap
-  another one; the tag, and a date already on it, stay as they are (and count again at the next tap). Closing without either
+  keeps it on the machine and writes it to the tag. **ONLY NOW** leaves the tag untouched. A local bag with an
+  opening date keeps its own roast date when the bean is selected again. Closing without saving
   stores nothing. SAVE TO TAG writes if the tag is on the reader or comes back within a minute (*HOLD THE TAG TO THE READER* →
   *ROAST DATE SAVED ON THE TAG*). A tag whose spare block is already used by something else, or is write-protected, is
   left alone (*ROAST DATE SAVED HERE, NOT ON TAG*). A new bag on a rewritten tag starts without a date.
