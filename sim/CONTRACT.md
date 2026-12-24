@@ -560,7 +560,16 @@ additive; the contract above, `mcu_sim.py` and the runner are unchanged. Backgro
 * **The bean (nfc-plan §14):** event lines may carry `"ext"` and `"rd"`; `{"ev":"wr","ok":1,"rd":…}` / `{"ev":"wr","ok":0,"err":…}`.
   State `nfc.bean` = `{pill, bg: none|ok|missing|bad, age (-1 = unknown), range [lo, hi], off (> 0 finer, < 0 coarser), roast_day,
   tag_write (a date waits for its tag), edit_day}`; `shown.x` = `"date"` for the roast date wheels. Layout: the card of an active
-  bean has `roast_date` / `clear` / `done` (instead of `cancel` / `save`), the wheels `wheel_day` / `wheel_month` / `wheel_year` /
+  linked bean has `bag` / `history` / `clear` / `done`. The bag page offers `roast_date`, `opened`, `archive` and
+  `new_bag`. The draft has both date rows and `start_bag`. Local wheels offer `cancel` and `save`. History exposes
+  up to six visible `shot_N` targets by absolute shot number, plus `older`, `newer`, `compare`, `recipe`,
+  `restore` and `choose` where available. Archive and `pick_bag` rows use `bag_1` through `bag_3` (newest
+  first). The picker also offers `bag_0` for the active bag. `pick_shot` offers `pair`, then `done` on comparison.
+  State `dial` adds `opened` (local day), `archived` (count), `selected` (shot) and `good` (latest GOOD in the active bag).
+  `lot` is the displayed bag's global ID and `bag_number` its visible number within the preset. The comparison
+  adds `ref_lot`, `ref_bag_number` and `ref_shot` for the other shot. Zero means absent.
+  See `bean_bags_history` and `batch_history`.
+  Unlinked cards retain `roast_date`. Tag wheels offer `wheel_day` / `wheel_month` / `wheel_year` /
   `only_now` / `save_to_tag`, HOME `bean` / `bean_exit`. The card stays open while the dial (word 37) is outside the bean's range, so scenarios
   that expect it to close set word 37 = 12 first. `coffeesense_bean_grind` (46 s, 44 checks; the real helper) covers the whole path (SAVE TO TAG -> the write view -> DONE ->
   the card).
@@ -652,6 +661,10 @@ unchanged. Background: [docs/presets-spec.md](../docs/presets-spec.md) §4–§7
   `delete` (UPDATE and DELETE need two taps, the second ≥ 400 ms after the first); the write view `cancel` or `done`
   (one button), else `replace`|`undo` and `keep`|`done` (as drawn: 184 px wide on the replace question); HOME `presets` (the pill, or
   the round button beside the bean / cleaning pill; whenever HOME is at rest); SYSTEM row `presets`.
+* **Preset history** (`preset_history`). On `pcard`, `shown.scroll` and `shown.scroll_max` are pixel offsets.
+  If there is bag data, `bags` jumps to the end and `recipe_top` returns to the top. Visible rows with shots expose
+  `bag_0` (current) and `bag_1` through `bag_3` (newest archive first). Their read-only charts report the selected
+  preset's lot and shot. The active bean stays unchanged. Closing the chart preserves the scroll position.
 * **Scenarios** (all `ui_only`): `presets_collect` (24 s, 38 checks), `presets_delete` (30 s, 30 checks),
   `presets_edit` (24 s, 34 checks: keyboard, number, pick list, nothing reaches the machine) and `presets_write_chain`
   (30 s, 29 checks: the real helper's fake-reader TEST build behind `sim/fixtures/nfc/nfc_sim.py` writes, reads back and

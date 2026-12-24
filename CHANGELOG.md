@@ -2,6 +2,18 @@
 
 All notable changes to Meraki+. All dates are 2026.
 
+## [Unreleased]
+
+### On the machine
+- Bag history and shot comparison
+- Browse bags from PRESETS
+
+### Added
+- **Bags and shot history.** Track opening dates and compare shots across bags of the same coffee.
+  Keep up to 25 shots per bag, 75 per coffee and 750 in total. Recipe adjustments follow the coffee.
+  A second start on an empty bag keeps its number and archive. A compact copy remains readable by v6.30.
+  See [Dial-in](docs/dial-in.md#5-per-bean-tied-to-the-preset).
+
 ## [6.30] — 2026-12-23
 **Dial-in: every shot is judged against a target time and the result says the one thing to change. Wi-Fi can be set up on
 the screen, pre-infusion can be ended by hand, a tap on the weight tares, the display speaks German, a screensaver, and

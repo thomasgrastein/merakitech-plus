@@ -106,14 +106,48 @@ controller value = config.json value → tag / preset layer → + dial-in trim
 
 ## 5. Per bean, tied to the preset
 
-Dial-in state is kept per **bean**: the preset (library id) the active recipe came from, or `-` for "no preset" (the
-machine's own settings). Sixteen beans are kept; the one unused longest goes first. A bean holds its target, whether
-it is locked, the grinder hint, the learned seconds per step, which taste lever is next, the three trims and its last
-six counted shots.
+Each preset has one active bag. Switching coffees leaves the other coffee's bag open. START BAG archives
+a used bag and clears learned advice. Dates alone do not count as use. Starting again before the first
+shot reuses the same bag ID and display number, even with a full archive.
+
+The recipe stays with the coffee across a restart or a switch to another preset. For example, a 37 g
+preset with a +2 g correction still gives 39 g. APPLY RECIPE stores the difference from the preset
+after the controller acknowledges the settings. When the difference exceeds a dial-in limit, a field
+is missing from the preset or dial-in is off, store the chosen targets separately for this exact preset.
+This leaves the automatic adjustment limits, library and NFC tag unchanged. RESET DIAL-IN clears the
+active shots, advice and recipe corrections, keeping the bag ID, dates and archive.
+
+* Keep up to 32 preset histories plus space for the unlinked dial (`-`, six shots). If the table fills,
+  reuse a deleted preset's slot first, then the least recently used entry.
+* Keep up to 25 counted shots per bag, 75 per coffee and 750 across the machine, including the unlinked dial.
+  Each preset has one active bag and up to three archived bags.
+  A fourth archived bag displaces the oldest. Every bag keeps a machine-wide ID independent of its dates
+  and position. The display numbers bags separately for each preset, starting at B1 in English or P1
+  in German and Danish. Its current number is `older_bags + archived + 1`. Subtract the archive slot
+  (1 for the most recent previous bag) to find a retained bag's number. When a full archive rolls over,
+  only that preset's `older_bags` increases. Editing dates or resetting dial-in leaves the number unchanged.
+* At the per-coffee limit, remove the oldest archived shot of that coffee first. At the machine limit,
+  remove archived shots by day, falling back to the opening date. Break ties by least recently used
+  coffee and then archive order. Only when no archived shots remain, trim active bags to a minimum
+  of six shots each. Bag dates, IDs and the daily GOOD summaries remain available until the bag rolls
+  out of the archive. Apply these limits after loading and before writing the file.
+* The shot number counts from the beginning of that bag. After shot 26 the earliest possible point is shot 2.
+  Swiping right on the graph moves six shots back and swiping left moves forward. Tap the arrows for
+  the same actions. A swipe outside the graph retains the normal navigation behavior.
+* CHOOSE SHOT lets you compare any two retained shots under this preset. Archives and manual comparisons
+  are read-only. Only the latest GOOD shot in the active history can supply a recipe for APPLY RECIPE.
 
 Tapping a tag or applying a preset switches the bean: its trims come with it, and its grinder hint takes the place of
 the tag's printed grind range on the bean card, HOME and the GRIND page (*DIAL-IN 13* instead of *TRY 10–14*) — the
 range on the tag is the roaster's guess for every grinder, the hint is what this grinder needed.
+
+### Daily grind history
+
+* Shots are dated when captured. For a given day, keep the latest GOOD with a usable dial.
+  The latest result remains editable under the usual dial-in rules. A GOOD is folded into
+  the profile when it leaves the retained history or the bag is archived. This keeps withdrawn ratings out of the
+  profile. Store up to 16 distinct days per bag and use the local day to recalculate age after date edits.
+  Older undated shots can supply a last-good fallback but cannot teach a roast-age preference.
 
 ## 6. TO PRESET
 
@@ -124,18 +158,56 @@ weight, temperature and the dial as it stands go into the library entry, the tri
 
 ## 7. The file
 
-`/new_customer/merakiplus/dialin` (override: `MERAKIPLUS_DIALFILE`), text, written atomically (temp file, read back,
-rename, directory sync) after every judged shot and every tap:
+The base path is `/new_customer/merakiplus/dialin` (override via `MERAKIPLUS_DIALFILE`).
+After a judged shot or a saved change, write two text files. Browsing and comparisons do not write.
+
+* `dialin` stays under 8192 bytes for v6.30. It holds the mode, target, up to 16 profiles (active
+  first, then most recently used) and the newest six active shots per profile in five-field form.
+* `dialin.bags` holds the full history, including profiles outside that selection. Back up both files
+  together. v6.30 cannot display archives or the extra recipe fields.
+
+Both files start with the same snapshot number. Write and verify the full history as
+`dialin.bags.next` first. The atomic rename of the compact file commits the pair. On startup,
+a matching pending history takes precedence over `dialin.bags`. An uncommitted pending file is ignored.
+
+A save in v6.30 removes the snapshot line. On return, import its settings and match the last shots
+by time, yield, dose and grind, preserving recipes and dates on matching shots. Import new shots
+without dates or recipe targets. Identical repeated measurements can be ambiguous. A missing profile
+may have rolled out of the v6.30 list, so its history is retained. The usual shot limits still apply.
+
+Full file example
 
 ```
+snapshot=00000001
 mode=ask                 off | ask | auto
 target=28                TARGET TIME, s (20..40)
+lots=4                   last allocated machine-wide lot ID
 [bean]
-id=-                     the preset's library id, or - without one
+id=469fe0cb              the preset's library id, or - without one
 p=0,0,13,30,0,2,0,0,7    target 0.1 s (0 = TARGET TIME), locked, dial hint (0 = none), 0.1 s per step, next lever,
                          dose trim (0.1 g), temp trim (0.1 °C), weight trim (0.1 g), use counter
-s=259,366,185,14,0       up to 6 shots: time 0.1 s, yield 0.1 g, dose 0.1 g, dial, taste (0 none 1 sour 2 good 3 bitter)
+bag=20750,20764,0,4,0    roast day, opening day, last evicted GOOD dial, bag ID, evicted shot count
+s=259,366,185,14,0,185,880,370,20768
+                         time 0.1 s, yield 0.1 g, dose 0.1 g, dial, taste (0 none 1 sour 2 good 3 bitter)
+                         optional dose setting 0.1 g, temperature word 11, target weight 0.1 g, optional local day
+past=20736,20749,13,3,0  archived bag, newest first, last GOOD dial includes retained shots
+g=20750,13               optional GOOD day and dial for the preceding bag or past row, up to 16 rows
+a=281,368,185,13,2,185,880,370,20750
+                         archived shot for the preceding past row, same fields as s
 ```
+
+The optional `older_bags` line in a bean section counts discarded archive entries. It is omitted at zero.
+Files without it start at 1 for the oldest retained bag of each coffee. Earlier discarded bags cannot be
+reconstructed from global IDs. An optional `restored` row holds the preset key in hexadecimal followed
+by dose, temperature and weight in the preset's native units when adjustment alone cannot restore a recipe.
+
+On upgrade, the loader streams the previous file and retains the newest shots within these limits.
+Missing IDs are allocated locally and stored on the next save, which also makes any trimming permanent. Old s rows always belong to
+the active bag, even when they follow a past row. Metadata-only archives remain visible with zero shots.
+
+Day numbers use the same local calendar as the roast date wheels. Five- and eight-field shots remain readable. Only a
+GOOD shot with all three valid settings can be applied. The comparison uses the measured yield. The restore action
+uses the target weight and the existing preset apply path, including controller acknowledgement and rollback.
 
 A value outside its range is dropped on load (0 / the default). A missing or unreadable file means the defaults: ASK
 FIRST, 28 s, no beans.
