@@ -250,6 +250,25 @@ def empty_b(srv, root):
     check("stock UI running", [e for _, e in ui(root)] == ["/customer/demo_v9"])
 
 
+def revert_boot_pair(srv, root):
+    """A revert may end between any two commands (power cut, dropped connection): the boot flag must never be left
+    pointing at a slot B without a program — demo.sh would boot it, nothing would start and the stock UI (which brings
+    Wi-Fi and telnet up) would never run. The mock checks the pair at every `sync` (mock_device.py: boot_check)."""
+    (root / "boot_check").write_text("1")
+    rc, out = run(srv, root, "install", "--persist")
+    check("install --persist with an empty slot B exits 0", rc == 0, out[-600:])
+    check("boot flag set, the launcher in slot B", (root / "customer/new").exists()
+          and md5f(root / "new_customer/demo_v9") == LAUNCHER)
+    rc, out = run(srv, root, "revert")
+    check("revert exits 0", rc == 0, out[-600:])
+    check("slot B empty again, boot flag removed", not (root / "new_customer/demo_v9").exists()
+          and not (root / "customer/new").exists())
+    bad = (root / "unbootable").read_text() if (root / "unbootable").exists() else ""
+    check("install + revert: at no sync was the boot flag set while slot B had no program (flag first, then slot B)",
+          not bad, bad[:200])
+    check("stock UI running", [e for _, e in ui(root)] == ["/customer/demo_v9"])
+
+
 HOST_PREVIEW = ROOT / "build" / "merakiplus_preview"
 
 
@@ -1141,6 +1160,7 @@ if __name__ == "__main__":
     scenario("machine running a vendor update from slot B", "vendor_b", vendor_b)
     scenario("#43: where a stock update goes (status / install)", "stock_a", stock_updates)
     scenario("slot B empty", "empty_b", empty_b)
+    scenario("slot B empty, --persist: a revert cut short never leaves the flag on an empty slot B", "empty_b", revert_boot_pair)
     if HOST_PREVIEW.is_file():
         for kind in ("stock_a", "vendor_b", "empty_b"):
             scenario(f"#52: REMOVE MERAKI+ on the display = revert --purge ({kind})", kind, ui_remove)

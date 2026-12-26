@@ -1837,7 +1837,15 @@ def cmd_revert(dev, o, args):
     o.ok("switcher stopped and removed (if it was there)")
 
     o.step("5/6 Restoring slot B and the boot flag", brief="Restoring the original program")
-    restored_vendor = False
+    # Order matters (a power cut or a dropped connection may end the revert between any two commands): the boot flag
+    # never points at a slot B without a program. So the flag goes FIRST, before slot B is touched, and is only set
+    # (again) once the vendor binary is back in place. The on-display REMOVE MERAKI+ commits in the same order.
+    keep_flag = st["state"].get("orig_flag") == "1" and bool(st["bak_b"])   # slot B booted a vendor UI before Meraki+
+    if st["flag"] and not keep_flag:
+        dev.w(f"rm -f {dev.d(FLAG)} && sync")
+        o.ok("boot flag removed: next boot starts the stock UI (slot A)")
+    elif not st["flag"] and not keep_flag:
+        o.ok("boot flag not set: next boot starts the stock UI (slot A)")
     if st["bak_b"]:
         bmd5 = dev.md5(at(BAK_B))
         if st["b_md5"] == bmd5:
@@ -1845,20 +1853,13 @@ def cmd_revert(dev, o, args):
         else:
             dev.atomic_copy(BAK_B, B_EXE, bmd5)
             o.ok(f"slot B vendor binary restored (md5 {bmd5})")
-        restored_vendor = True
     elif st["b_ours"]:
         dev.w(f"rm -f {dev.d(B_EXE)} && sync")
         o.ok("Meraki+ removed from slot B (slot B was empty / had no vendor backup)")
-    orig_flag = st["state"].get("orig_flag") == "1"
-    if orig_flag and restored_vendor:
+    if keep_flag:
         if not st["flag"]:
             dev.w(f"touch {dev.d(FLAG)} && sync")
         o.ok("boot flag kept as it was before Meraki+ (vendor slot B)")
-    elif st["flag"]:
-        dev.w(f"rm -f {dev.d(FLAG)} && sync")
-        o.ok("boot flag removed: next boot starts the stock UI (slot A)")
-    else:
-        o.ok("boot flag not set: next boot starts the stock UI (slot A)")
     if args.purge:
         dev.w(f"rm -rf {dev.d(OURDIR)} {dev.d(LEGACY_DIR)} && sync")
         o.ok(f"{OURDIR} removed (backups, language file and settings backups included)")

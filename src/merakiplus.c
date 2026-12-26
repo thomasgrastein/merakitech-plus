@@ -12177,6 +12177,67 @@ static void ota_step(ms_t now){
     }
 }
 /* idle = nothing running or about to be sent, no dialog, HOME (or the OFF screen), no sound playing */
+/* ================= hang watchdog =================
+ * The vendor watchdog (/customer/test.sh) only checks that a process named demo_v9 EXISTS, and the launcher's fallback chain
+ * (current -> previous -> the stock UI, merakiplus_boot.c) counts starts that END without having become healthy. A UI that hangs —
+ * alive, but its main loop no longer turns — was therefore neither restarted nor replaced: a frozen screen, and with the boot flag
+ * set also no Wi-Fi and no telnet to repair it with (docs/remote-access.md §3).
+ * So the main loop re-arms a kernel timer on every pass (alarm(2): no thread, nothing to keep in step). A pass takes milliseconds;
+ * when HANG_S seconds go by without one, SIGALRM arrives. The first one only notes it and allows HANG_GRACE_S more: a process that
+ * was stopped and continued (the installer's SIGSTOP-first switch) gets the timer the moment it runs again and must not die of it.
+ * The second one, with no pass in between, ends this process. The vendor watchdog then starts the launcher again, which counts a
+ * failed start (the healthy marker is written by the loop, so a UI that hangs from the start never has one): after three in a row
+ * the previous release runs, after three more the stock UI, with telnet as the firmware has it.
+ * Before it dies it does for the controller what the orderly exit does (issue #25: never leave word 20 = 1 behind), best effort.
+ * alarm() survives execve() and is not inherited by fork(): the one exec of this process (exec-reload) cancels it first. */
+#if defined(DEVICE_RT)||defined(SIM_RT)
+#define HANG_S 20          /* the slowest passes (REMOVE MERAKI+ copying slot B's original, an fsync on a nearly full UBIFS) take a few seconds */
+#define HANG_GRACE_S 5
+#define HANG_LOG "/tmp/merakiplus_hang.log"
+static int hang_s;                                        /* 0 = off */
+static char hang_log[420];                                /* resolved at start: nothing but system calls after the signal */
+static volatile sig_atomic_t hang_strike;
+static void hang_die(void){
+    signal(SIGALRM,SIG_DFL); alarm(2);                    /* should anything below block as well: the default action ends it */
+    int fd=open(hang_log,O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0644);
+    if(fd>=0){
+        char m[96]="merakiplus: the main loop stalled - ending this process (unix time ", d[24]; int n=(int)strlen(m), k=0;
+        long long t=(long long)time(NULL); if(t<0) t=0;
+        do{ d[k++]=(char)('0'+t%10); t/=10; }while(t&&k<20);
+        while(k) m[n++]=d[--k];
+        m[n++]=')'; m[n++]='\n';
+        if(write(fd,m,(size_t)n)<0){}
+        close(fd);
+    }
+    if(clean_live()&&ufd>=0&&!ro_mode){ uint16_t z=0; uint8_t b[16]; int n=build_write(b,20,&z,1); if(write(ufd,b,(size_t)n)<0){} }
+    raise(SIGALRM);                                       /* SIG_DFL and not blocked (SA_NODEFER): ends here, "killed by SIGALRM" */
+    _exit(1);
+}
+static void hang_sig(int s){
+    (void)s;
+    if(!hang_strike){ hang_strike=1; alarm(hang_s<HANG_GRACE_S?(unsigned)hang_s:HANG_GRACE_S); return; }
+    hang_die();
+}
+static void hang_kick(void){ if(hang_s){ hang_strike=0; alarm((unsigned)hang_s); } }   /* one main-loop pass */
+#ifdef DEVICE_RT
+static void hang_off(void){ if(hang_s) alarm(0); }                                       /* before the exec-reload */
+#endif
+static void hang_init(void){
+#ifdef SIM_RT
+    const char*e=getenv("MERAKIPLUS_SIM_HANG_S"); hang_s=e?atoi(e):0; if(hang_s<1||hang_s>3600) hang_s=0;   /* SIM: only when a test asks */
+#else
+    hang_s=getenv("MERAKIPLUS_NOHANG")?0:HANG_S;          /* MERAKIPLUS_NOHANG=1: a run under a debugger */
+#endif
+    if(!hang_s) return;
+    snprintf(hang_log,sizeof hang_log,"%s",rp(HANG_LOG));
+    struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_handler=hang_sig; sigemptyset(&sa.sa_mask); sa.sa_flags=SA_NODEFER|SA_RESTART;
+    sigaction(SIGALRM,&sa,NULL);
+    hang_kick();
+}
+#else
+#define hang_init()
+#define hang_kick()
+#endif
 static int ota_idle(ms_t now){
     return !switch_guard(now)&&((view==V_MAIN&&page==PG_HOME&&sel<0)||view==V_OFF)&&!ui_moving()&&!tch.down&&snd.pid<=0;
 }
@@ -12202,7 +12263,9 @@ static void ota_reload_step(ms_t now){
     setenv("MERAKIPLUS_LAUNCH","reload",1);
     if(chdir(SLOT_B_MNT)!=0){}
     char*const av[]={"./demo_v9",NULL};
+    hang_off();                            /* alarm() survives execve(): the launcher (or a stock UI it falls back to) must not inherit it */
     execv(SLOT_B_EXE,av);
+    hang_kick();
     boot_log("RELOAD FAILED: %s — this build keeps running",strerror(errno));
     unsetenv("MERAKIPLUS_LAUNCH");
 }
@@ -12923,6 +12986,10 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
         int a=js_int(kv,n,"age_s",-1);
         if(a<0||a>24*3600) jb(&j,"{\"ok\":false,\"error\":\"age_s must be 0..86400\"");
         else { idle_t0=now-(ms_t)a*1000; if(!idle_t0) idle_t0=1; jb(&j,"{\"ok\":true,\"idle_s\":%d",a); } }
+    else if(!strcmp(cmd,"hang")){   /* the hang watchdog's test: {"cmd":"hang"[,"ms":N]} — the main loop stalls for N ms (no ms: for good, no reply) */
+        int ms=js_int(kv,n,"ms",0); ms_t end=now_ms()+ms;
+        while(ms<=0||now_ms()<end){ struct timespec sl={0,20*1000*1000}; nanosleep(&sl,NULL); }
+        jb(&j,"{\"ok\":true,\"stalled_ms\":%d",ms); }
     else if(!strcmp(cmd,"touch")){ sim_touch_inject(js_int(kv,n,"x",CX),js_int(kv,n,"y",CY),js_int(kv,n,"ms",80),now); jb(&j,"{\"ok\":true"); }
     else if(!strcmp(cmd,"boot_flag")){                      /* SYSTEM -> BOOT UI -> choose -> SAVE (sys_confirm -> boot_flag_set w/ guard) */
         int want=js_int(kv,n,"value",0)!=0; struct stat st;
@@ -13210,6 +13277,7 @@ int main(int argc,char**argv){
     if(getenv("MERAKIPLUS_SWITCH_DRY")) sw_dry=1;
     if(getenv("MERAKIPLUS_NOBOOTPUSH")) bp_on=0;
     SIM_ENV
+    hang_init();                           /* from here on: a start or a main loop that stalls ends this process (the launcher's fallback takes over) */
     bs.self_pid=(int)getpid();
     lang_load();                           /* UI language BEFORE the first frame (splash); missing/unreadable/unknown -> English */
     ota_init(now_ms());                    /* release directory, launcher environment, OTA state, vendor-update traces */
@@ -13231,6 +13299,7 @@ int main(int argc,char**argv){
     RL full; full.n=1; full.r[0]=FULL; pres_prev=full;
     while(run){
         ms_t now=now_ms();
+        hang_kick();                       /* the hang watchdog: this pass happened */
         uint8_t b[512]; int n;
         while((n=read(ufd,b,sizeof b))>0) rx_feed(b,n,now);
         rx_feed(b,0,now);                  /* the resync watchdog must also run when nothing arrives */
@@ -13272,6 +13341,7 @@ int main(int argc,char**argv){
         }
         struct timespec sl={0, 2*1000*1000}; nanosleep(&sl,NULL);
     }
+    hang_kick();                           /* the orderly exit below gets one full interval too */
     /* run.sh mode: last frame (fb is still open; on a real B->A switch it has already been shown and fb closed) */
     if(view==V_BYE&&fbmem){ tr.type=TR_NONE; tr_was=0; static_dirty=1; force_all=1; ui_frame(now_ms()); }
     if(sw_child) printf(TR(TX_O_SWITCHED),sw_child);

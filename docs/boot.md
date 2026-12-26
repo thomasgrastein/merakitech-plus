@@ -196,7 +196,8 @@ cat /tmp/switcher.log
 
 ### 5.1 Full revert test (one call, verified pattern)
 `./revert.sh` runs these steps, each with an md5 gate: restore `demo.sh` from `demo.sh.bak` (atomic tmp+mv, md5 equal to the
-original) → stop the switcher → remove the flag → restore B's `demo_v9` from `demo_v9.vendor` (md5 equal to the original)
+original) → stop the switcher → remove the flag → restore B's `demo_v9` from `demo_v9.vendor` (md5 equal to the original;
+the flag always goes before slot B is touched, so a revert that is cut short never leaves the flag pointing at an empty slot B)
 → remove the files it installed from `/tmp` → check that the config md5 is unchanged. Slot A's stock UI is left untouched.
 
 ### 5.2 Manual revert (telnet, if the script cannot run)
