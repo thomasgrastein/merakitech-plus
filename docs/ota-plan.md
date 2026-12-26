@@ -262,6 +262,9 @@ On every start (boot, watchdog restart, exec-reload):
 2. **Trial:** if `pending` is set: `tries += 1`, write the state (fsync) **before** exec. If `tries > 3`, or more than
    6 starts happened in this boot within 10 minutes (boot_id + uptime, no wall clock needed): mark
    `last=rolled_back:<pending>:crashloop`, clear `pending`, continue with `current`.
+   If the state cannot be written (flash full or read-only), the trial is **not started** on this start: a try that
+   is not counted would never reach the limit, and a build that crashes at every start would be started for ever in
+   front of a `current` that works. `pending` stays and is tried again once the state can be written.
 3. **Steady state:** no write at all (no wear). Before exec, check that `rel/<current>/demo_v9` exists and matches the
    SHA-256 recorded in that directory's manifest (~300 KB, a few ms). On mismatch or a crash storm on `current`: switch to
    `previous`.

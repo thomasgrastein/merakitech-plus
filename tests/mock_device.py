@@ -23,6 +23,8 @@ sandbox cannot do for real are emulated with shell functions:
     no_uart_fd / no_healthy) and, when its binary supports it, exec-reloads (same pid) on /tmp/merakiplus_reload
     unless <root>/ui_busy exists. nohup <path>/switcher starts a fake switcher process.
   * <root>/snap_on: every `sync` copies /new_customer into <root>/../snaps/NNNN (power-cut replay of the installer).
+  * <root>/boot_check: every `sync` appends a line to <root>/unbootable when the boot flag (/customer/new) is set while
+    slot B has no executable demo_v9 — the state a power cut must never find (demo.sh would boot an empty slot B).
 
 Everything here is synthetic — no vendor files are used. demo.sh below only reproduces the
 lines the installer anchors on.
@@ -110,6 +112,7 @@ mock_spawn_daemon() {  # $1 = absolute exe path (e.g. the switcher)
   p=$(mock_next_pid); mkdir -p "$R/proc/$p/fd"; /bin/cp "$1" "$R/proc/$p/image"; printf '%s' "$1" > "$R/proc/$p/exe_path"
   ln -s "$R/proc/$p/image" "$R/proc/$p/exe"; printf '%s\000' "${1##*/}" > "$R/proc/$p/cmdline"; echo "spawn $p $1" >> "$R/events"; return 0; }
 sync() { echo "sync" >> "$R/events"; command sync
+  if [ -f "$R/boot_check" ] && [ -f "$R/customer/new" ] && [ ! -x "$R/new_customer/demo_v9" ]; then echo "boot flag set, slot B without a program" >> "$R/unbootable"; fi
   if [ -f "$R/snap_on" ]; then n=$(/bin/ls "$R/../snaps" | /usr/bin/wc -l | /usr/bin/tr -d ' '); /bin/cp -Rp "$R/new_customer" "$R/../snaps/$(printf %04d $n)"; fi; }
 mv() { echo "mv $*" >> "$R/events"; command mv "$@"; }
 chmod() { echo "chmod $*" >> "$R/events"; command chmod "$@"; }

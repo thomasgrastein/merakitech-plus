@@ -460,7 +460,14 @@ int main(int argc, char **argv)
             s.pend[0] = 0; s.tries = 0; changed = 1;
         } else { s.tries++; changed = 1; pick = s.pend; trial = 1; }
     }
-    if (changed) state_write(&s);                                          /* tries reach flash BEFORE the exec */
+    /* tries reach flash BEFORE the exec. When they cannot (flash full or read-only), the trial is not started: a try that
+     * is not counted never reaches MAX_TRIES, and the crash-storm check below leaves a trial alone, so a new build that
+     * crashes at every start would be started for ever, in front of a current release that works. The steady chain
+     * runs instead; pending stays as it is and is tried again once the state file can be written. */
+    if (changed && state_write(&s) != 0 && pick) {
+        logev("trial %s not started: %s", s.pend, "the try counter cannot be written");
+        pick = NULL; trial = 0;
+    }
 
     /* 2. steady state: current -> previous -> stock, per boot */
     char scan[NAME_MAX_] = "";

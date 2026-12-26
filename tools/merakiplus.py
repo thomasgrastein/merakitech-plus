@@ -1495,6 +1495,7 @@ def cmd_install(dev, o, args):
             o.say(f"  {len(st['stray'])} old Meraki+ build(s) in {OURDIR} kept (see status; safe to delete by hand)")
     o.step("3/8 Backups (only taken once; never overwritten)", brief="Backing up the original program")
     dev.w(f"mkdir -p {dev.d(BOOTDIR)}")
+    bak_b_md5 = None                                     # set when the slot-B backup is taken in this run
     if st["bak_b"] or st["bak_b_absent"]:
         o.ok("slot-B backup already exists — kept as is")
     elif not st["b_exists"]:
@@ -1505,6 +1506,7 @@ def cmd_install(dev, o, args):
                "(older manual install). Revert will then leave slot B empty and boot stock A.")
     else:
         dev.atomic_copy(B_EXE, BAK_B, st["b_md5"])
+        bak_b_md5 = st["b_md5"]
         o.ok(f"slot-B vendor binary -> {BAK_B} (md5 {st['b_md5']})")
     if st["bak_b"] and st["b_exists"] and not st["b_ours"] and dev.exists(BAK_B) and dev.md5(BAK_B) != st["b_md5"]:
         newer = f"{BAK_B}.{st['b_md5'][:8]}"              # a vendor update replaced slot B: keep that one too
@@ -1523,6 +1525,8 @@ def cmd_install(dev, o, args):
         state["orig_flag"] = "1" if st["flag"] else "0"
         state["orig_b"] = "absent" if not st["b_exists"] else ("ours" if st["b_ours"] else "vendor")
         state["first_install"] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    if bak_b_md5:
+        state["bak_b_md5"] = bak_b_md5                   # revert restores the backup only while it still has this md5
     state["a_md5"] = st["a_md5"] or ""                   # baselines for vendor-update detection (status):
     state["sh_md5"] = demo_sh_base_md5(dev)              # slot A and demo.sh as they are now
     if state != st["state"]:
@@ -1783,6 +1787,32 @@ def install_guard(dev, o):
 
 
 # ============================================================ revert
+EMPTY_MD5, ELF_MD5 = hashlib.md5(b"").hexdigest(), hashlib.md5(b"\x7fELF").hexdigest()
+
+
+def vendor_backup_problem(dev, st, path):
+    """Why the backup of slot B's original program must not be restored, or None when it may be.
+    Revert used to copy the backup into slot B checked only against its own md5, so a backup that had been damaged on
+    the flash (or was never a vendor program) went into slot B — and, on a display that booted slot B before Meraki+,
+    behind a set boot flag. Checks: the md5 the installer recorded when it took the backup (installs before that
+    record: none), an ELF header, and not a Meraki+ build — the last two as the on-display REMOVE MERAKI+ has them."""
+    got = dev.md5(path)
+    want = st["state"].get("bak_b_md5")
+    if not got:
+        return "it cannot be read"
+    if got == EMPTY_MD5:
+        return "it is empty"
+    if want and got != want:
+        return f"its md5 is {got}, the installer recorded {want}"
+    _, out = dev.sh(f"dd if={dev.d(path)} bs=4 count=1 2>/dev/null | md5sum", check=False)
+    head = re.search(r"\b([0-9a-f]{32})\b", out)
+    if head and head.group(1) not in (ELF_MD5, EMPTY_MD5):   # no answer / nothing read: a display without dd, not a verdict
+        return "it is not a program (no ELF header)"
+    if dev.is_ours(path):
+        return "it is a Meraki+ build, not the vendor's program"
+    return None
+
+
 def cmd_revert(dev, o, args):
     o.step("1/6 Checking the display (read-only)", brief="Checking the display")
     st = inspect(dev)
@@ -1837,28 +1867,35 @@ def cmd_revert(dev, o, args):
     o.ok("switcher stopped and removed (if it was there)")
 
     o.step("5/6 Restoring slot B and the boot flag", brief="Restoring the original program")
-    restored_vendor = False
-    if st["bak_b"]:
+    # Order matters (a power cut or a dropped connection may end the revert between any two commands): the boot flag
+    # never points at a slot B without a program. So the flag goes FIRST, before slot B is touched, and is only set
+    # (again) once the vendor binary is back in place. The on-display REMOVE MERAKI+ commits in the same order.
+    bak_bad = vendor_backup_problem(dev, st, at(BAK_B)) if st["bak_b"] else None
+    bak_ok = bool(st["bak_b"]) and not bak_bad
+    keep_flag = st["state"].get("orig_flag") == "1" and bak_ok              # slot B booted a vendor UI before Meraki+
+    if st["flag"] and not keep_flag:
+        dev.w(f"rm -f {dev.d(FLAG)} && sync")
+        o.ok("boot flag removed: next boot starts the stock UI (slot A)")
+    elif not st["flag"] and not keep_flag:
+        o.ok("boot flag not set: next boot starts the stock UI (slot A)")
+    if bak_ok:
         bmd5 = dev.md5(at(BAK_B))
         if st["b_md5"] == bmd5:
             o.ok("slot B already holds the vendor binary")
         else:
             dev.atomic_copy(BAK_B, B_EXE, bmd5)
             o.ok(f"slot B vendor binary restored (md5 {bmd5})")
-        restored_vendor = True
     elif st["b_ours"]:
         dev.w(f"rm -f {dev.d(B_EXE)} && sync")
-        o.ok("Meraki+ removed from slot B (slot B was empty / had no vendor backup)")
-    orig_flag = st["state"].get("orig_flag") == "1"
-    if orig_flag and restored_vendor:
+        o.ok("Meraki+ removed from slot B (slot B was empty / had no vendor backup)" if not bak_bad
+             else "Meraki+ removed from slot B; slot B is left empty")
+    if bak_bad:
+        o.warn(f"The backup of slot B's original program ({BAK_B}) was NOT restored: {bak_bad}. "
+               "The boot flag is removed, so the machine starts the stock UI from slot A, which was never changed.")
+    if keep_flag:
         if not st["flag"]:
             dev.w(f"touch {dev.d(FLAG)} && sync")
         o.ok("boot flag kept as it was before Meraki+ (vendor slot B)")
-    elif st["flag"]:
-        dev.w(f"rm -f {dev.d(FLAG)} && sync")
-        o.ok("boot flag removed: next boot starts the stock UI (slot A)")
-    else:
-        o.ok("boot flag not set: next boot starts the stock UI (slot A)")
     if args.purge:
         dev.w(f"rm -rf {dev.d(OURDIR)} {dev.d(LEGACY_DIR)} && sync")
         o.ok(f"{OURDIR} removed (backups, language file and settings backups included)")
