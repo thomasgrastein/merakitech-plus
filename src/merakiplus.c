@@ -730,7 +730,8 @@ static int cfg_set_wifi(const char*ssid,const char*psk){
  * merakiplus does the same, but only when the stack is DOWN:
  *   - the init script is run ONLY when wlan0 does not exist (an insmod of a loaded driver fails);
  *   - the conf file is written directly from config.json (ssid/password) in EXACTLY the format save_config produces
- *     (byte-identical, md5-proven) — and only when the content differs; then wpa_supplicant is started with the
+ *     (md5-proven), plus scan_ssid=1 for a network typed in OTHER NETWORK (NET_HIDDEN: a hidden network is only found when
+ *     it is asked for by name; the stock UI does not do that) — and only when the content differs; then wpa_supplicant is started with the
  *     same arguments, and 1 s later udhcpc with the same arguments — unless wlan0 still has its
  *     IP and default route (heal after a dead supplicant): then they are kept (same IP; stock never runs
  *     udhcpc again in operation either, -q);
@@ -777,12 +778,12 @@ enum { NC_OK=0, NC_NOCFG, NC_WIFIOFF, NC_NOSSID, NC_BADPSK };
 typedef struct { int iface, ifup, wpa_pid, dhcp_pid, carrier, gw; uint32_t ip; } NetProbe;
 static struct {
     int on, state, step, cfg, cfg_logged, booted, was_up, acted, dead, job, orphan, init_hung, backoff, gw_seen, carrier_was, dhcp_wait, ifdown;
-    int renew, reapply, applied, wst, hs_seen, init_failed, scan_want, scan_only;   /* issue #52: scan_want = the network list is open; scan_only = Wi-Fi started for it alone (no network saved / Wi-Fi off). */ /* issue #52: a network saved on SYSTEM › WI-FI (net_apply) and what wpa_supplicant reports */
+    int renew, reapply, applied, foreign, wst, hs_seen, init_failed, scan_want, scan_only;   /* issue #52: scan_want = the network list is open; scan_only = Wi-Fi started for it alone (no network saved / Wi-Fi off). */ /* issue #52: a network saved on SYSTEM › WI-FI (net_apply) and what wpa_supplicant reports */
     NetProbe p;
     ms_t t_probe, t_dead, t_noip, t_step, t_retry, t_down, t_cfg, t_ifdown, heal_ms, t_apply, t_wst, t_scan;
     int n_heal, n_boot, n_init, n_wpa, n_dhcp, n_conf, n_fail, n_ifup, n_recfg;
     int recfg_try; ms_t t_recfg;   /* issue #52: an unanswered RECONFIGURE is sent again at t_recfg (NET_RECFG_TRIES in all) */
-    char ssid[100], psk[80], conf_md5[33], evt[200]; int ssid_n;
+    char ssid[100], psk[80], conf_md5[33], evt[200]; int ssid_n, hidden;   /* hidden: the network was typed in OTHER NETWORK (NET_HIDDEN) */
 } net;
 static ms_t net_now=0; static int net_echo=0;
 static int net_watch=0;          /* issue #52: SYSTEM › WI-FI is on screen: ask wpa_supplicant for its state (NET_WST_MS) */
@@ -846,10 +847,23 @@ static int net_wifi_check(int sn,const char*psk){
     for(int i=0;i<pn;i++) if((unsigned char)psk[i]<32||(unsigned char)psk[i]>=127) return NC_BADPSK;
     return NC_OK;
 }
+/* merakiplus's OWN file, not config.json: the name of the network typed in OTHER NETWORK. It counts only while it is the saved network's
+ * name, so without the file, or after the stock UI saved another network, the network is not hidden. */
+#define NET_HIDDEN "/new_customer/merakiplus/wifi-hidden"
+static int net_hidden_load(void){
+    char b[40]; int fd=open(rp(NET_HIDDEN),O_RDONLY); if(fd<0) return 0;
+    int n=(int)read(fd,b,sizeof b); close(fd); return n>0&&n==net.ssid_n&&!memcmp(b,net.ssid,(size_t)n);
+}
+static int net_hidden_save(const char*ssid,int hidden){      /* 1 = saved */
+    char path[420],tmp[440]; snprintf(path,sizeof path,"%s",rp(NET_HIDDEN)); snprintf(tmp,sizeof tmp,"%s.tmp",path);
+    if(!hidden){ if(unlink(path)!=0) return errno==ENOENT; }
+    else if(!write_all(tmp,ssid,(int)strlen(ssid),0)||rename(tmp,path)!=0){ unlink(tmp); return 0; }
+    fsync_dir(path); return 1;
+}
 /* wifionoff / ssid / password are read FRESH from config.json (own buffer: the settings model is not touched) */
 static void net_cfg_load(void){
     static char b[CFG_MAX]; int a,e,on=1;
-    net.ssid[0]=net.psk[0]=0; net.ssid_n=0;
+    net.ssid[0]=net.psk[0]=0; net.ssid_n=net.hidden=0;
     int fd=open(cfg_path,O_RDONLY); int n=fd>=0?(int)read(fd,b,CFG_MAX-1):-1; if(fd>=0) close(fd);
     if(n<=2){ net.cfg=NC_NOCFG; return; }
     b[n]=0;
@@ -857,7 +871,7 @@ static void net_cfg_load(void){
     int sn=cfg_find_str(b,n,"ssid",net.ssid,(int)sizeof net.ssid), pn=cfg_find_str(b,n,"password",net.psk,(int)sizeof net.psk);
     if(pn<0){ pn=0; net.psk[0]=0; }
     if(sn<0){ sn=0; net.ssid[0]=0; }
-    net.ssid_n=sn;
+    net.ssid_n=sn; net.hidden=net_hidden_load();
     if(!on){ net.cfg=NC_WIFIOFF; return; }
     net.cfg=net_wifi_check(sn,net.psk);
 }
@@ -887,9 +901,9 @@ static int net_conf_build(char*out,int max){
     char ss[80];
     if(hex){ for(int i=0;i<net.ssid_n&&i<32;i++) snprintf(ss+2*i,3,"%02x",(unsigned char)net.ssid[i]); }
     else snprintf(ss,sizeof ss,"\"%s\"",net.ssid);
-    int n;
-    if(net.psk[0]) n=snprintf(out,(size_t)max,"%s\nnetwork={\n\tssid=%s\n\tpsk=\"%s\"\n\tkey_mgmt=WPA-PSK\n}\n",hdr,ss,net.psk);
-    else           n=snprintf(out,(size_t)max,"%s\nnetwork={\n\tssid=%s\n\tkey_mgmt=NONE\n}\n",hdr,ss);
+    const char*hs=net.hidden?"\tscan_ssid=1\n":""; int n;      /* only a hidden one: with it every scan sends the name out */
+    if(net.psk[0]) n=snprintf(out,(size_t)max,"%s\nnetwork={\n\tssid=%s\n%s\tpsk=\"%s\"\n\tkey_mgmt=WPA-PSK\n}\n",hdr,ss,hs,net.psk);
+    else           n=snprintf(out,(size_t)max,"%s\nnetwork={\n\tssid=%s\n%s\tkey_mgmt=NONE\n}\n",hdr,ss,hs);
     return (n>0&&n<max)?n:-1;
 }
 /* 0 = the file already has exactly this content (not touched), 1 = written (tmp + fsync + rename), -1 = error */
@@ -1062,8 +1076,9 @@ static int nh_wpa_cmd(const char*cmd,char*reply,int rn,int wait_ms){
 #define NM_ASSOC_MS 1500
 #define NM_SCAN_MS  2500       /* issue #52: a scan's results arrive after this */
 #define NM_LEASE_MS 1200
+#define NM_HIDDEN   "Back Room"  /* the hidden network's name (NM_BSS's empty row) */
 /* ifdown (ifconfig wlan0 down) removes the kernel's routes via wlan0, but not the IP — as on the device. init_hang: the script never finishes. */
-static struct { int iface, ifup, wpa_pid, dhcp_pid, carrier, gw, ap, gw_offer, job, pid_next, init_fail, init_hang, wpa_fail, n_init, n_wpa, n_dhcp, n_prep, n_ifup, badpsk, n_recfg, ctrl_dead, n_scan, scanned, empty, nonet; uint32_t ip, lease; ms_t now, t_init, assoc_at, lease_at, scan_at; } nm;   /* badpsk: the AP refuses the password (issue #52) */
+static struct { int iface, ifup, wpa_pid, dhcp_pid, carrier, gw, ap, gw_offer, job, pid_next, init_fail, init_hang, wpa_fail, n_init, n_wpa, n_dhcp, n_prep, n_ifup, badpsk, n_recfg, ctrl_dead, n_scan, scanned, empty, nonet, hid; uint32_t ip, lease; ms_t now, t_init, assoc_at, lease_at, scan_at; } nm;   /* badpsk: the AP refuses the password (issue #52); hid: the conf names the hidden network (NM_HIDDEN) without scan_ssid=1, so it is never found */
 static void nm_reset(int cold){
     memset(&nm,0,sizeof nm); nm.ap=1; nm.gw_offer=1; nm.pid_next=900; nm.lease=(192u<<24)|(168u<<16)|(1u<<8)|100u;
     if(!cold){ nm.iface=1; nm.ifup=1; nm.wpa_pid=841; nm.carrier=1; nm.ip=nm.lease; nm.gw=1; }
@@ -1072,7 +1087,7 @@ static void nm_reset(int cold){
 static int nm_hs(void){ return nm.badpsk&&nm.now>=nm.assoc_at&&(nm.now/2000)%2; }
 static void nm_step(ms_t now){
     nm.now=now;
-    if(nm.wpa_pid&&nm.ap&&!nm.nonet&&nm.iface&&nm.ifup){ if(nm.badpsk) nm.carrier=nm_hs(); else if(!nm.carrier&&now>=nm.assoc_at) nm.carrier=1; } else nm.carrier=0;
+    if(nm.wpa_pid&&nm.ap&&!nm.nonet&&!nm.hid&&nm.iface&&nm.ifup){ if(nm.badpsk) nm.carrier=nm_hs(); else if(!nm.carrier&&now>=nm.assoc_at) nm.carrier=1; } else nm.carrier=0;
     if(nm.dhcp_pid){
         if(!nm.carrier||nm.badpsk) nm.lease_at=0;
         else { if(!nm.lease_at) nm.lease_at=now+NM_LEASE_MS; if(now>=nm.lease_at){ nm.ip=nm.lease; nm.gw=nm.gw_offer; nm.dhcp_pid=0; nm.lease_at=0; } }
@@ -1083,7 +1098,7 @@ static int nh_init_start(void){ nm.n_init++; nm.job=nm.pid_next++; nm.t_init=nm.
 static int nh_job_done(int pid,int*rc){ (void)pid; if(nm.init_hang||nm.now-nm.t_init<NM_INIT_MS) return 0; nm.job=0; nm.iface=!nm.init_fail; nm.ifup=0; *rc=nm.init_fail?255:0; return 1; }
 static void nh_prepare(void){ nm.n_prep++; }
 static void nh_iface_up(void){ if(nm.iface&&!nm.ifup){ nm.ifup=1; nm.n_ifup++; nm.assoc_at=nm.now+NM_ASSOC_MS; } }
-static int nm_conf_nonet(void){ char b[2048]; int fd=open(rp(NET_CONF),O_RDONLY); if(fd<0) return 0; int n=(int)read(fd,b,sizeof b-1); close(fd); if(n<0) n=0; b[n]=0; return !strstr(b,"network={"); }   /* a conf without a network block: the supplicant only scans */
+static int nm_conf_nonet(void){ char b[2048]; int fd=open(rp(NET_CONF),O_RDONLY); if(fd<0) return 0; int n=(int)read(fd,b,sizeof b-1); close(fd); if(n<0) n=0; b[n]=0; nm.hid=strstr(b,"ssid=\"" NM_HIDDEN "\"")&&!strstr(b,"scan_ssid=1"); return !strstr(b,"network={"); }   /* a conf without a network block: the supplicant only scans */
 static int nh_wpa_start(void){ nm.n_wpa++; if(nm.wpa_fail||!nm.iface) return 1; nm.nonet=nm_conf_nonet(); nm.wpa_pid=nm.pid_next++; nm.ifup=1; nm.carrier=0; nm.assoc_at=nm.now+NM_ASSOC_MS; return 1; }
 static int nh_dhcp_start(void){ nm.n_dhcp++; nm.dhcp_pid=nm.pid_next++; nm.ip=0; nm.gw=0; nm.lease_at=0; return 1; }
 /* issue #52: the networks in range (the model's SCAN_RESULTS; the SSID column escaped like wpa_supplicant's printf_encode). Row 0 is the
@@ -1103,7 +1118,7 @@ static int nh_wpa_cmd(const char*cmd,char*reply,int rn,int wait_ms){
             k+=snprintf(reply+k,(size_t)(rn-k),"bss-%d\t%d\t%d\t%s\t%s\n",i,i==5?2412:5180,NM_BSS[i].dbm,NM_BSS[i].flags,NM_BSS[i].ssid); }
         return k<rn?k:rn-1; }
     if(!strcmp(cmd,"RECONFIGURE")){ nm.n_recfg++; nm.nonet=nm_conf_nonet(); nm.carrier=0; nm.assoc_at=net_now+NM_ASSOC_MS; return snprintf(reply,(size_t)rn,"OK\n"); }   /* deauth first, like wpa_supplicant */
-    if(!strcmp(cmd,"STATUS")){ const char*w=nm.nonet?"INACTIVE":(!nm.ap?"SCANNING":(nm.badpsk?(nm_hs()?"4WAY_HANDSHAKE":"SCANNING"):(nm.carrier?"COMPLETED":"ASSOCIATING")));
+    if(!strcmp(cmd,"STATUS")){ const char*w=nm.nonet?"INACTIVE":(!nm.ap||nm.hid?"SCANNING":(nm.badpsk?(nm_hs()?"4WAY_HANDSHAKE":"SCANNING"):(nm.carrier?"COMPLETED":"ASSOCIATING")));
         return snprintf(reply,(size_t)rn,"mode=station\nwpa_state=%s\n",w); }
     return snprintf(reply,(size_t)rn,"UNKNOWN COMMAND\n");
 }
@@ -1160,6 +1175,7 @@ static void net_eval(ms_t now){
     NetProbe*p=&net.p; char ipb[20];
     int wpa=p->wpa_pid>0, first=!net.booted; net.booted=1;
     if(p->ip&&p->gw) net.gw_seen=1;
+    if(first) net.foreign=wpa;                                /* running already: started by the stock UI (or an earlier Meraki+) */
     if(net.step==NB_INIT){
         int rc=0;
         if(!nh_job_done(net.job,&rc)){
@@ -1201,7 +1217,7 @@ static void net_eval(ms_t now){
             else if(net.acted){ net.n_boot++; net.heal_ms=ms; net_log("UP %d ms after startup: wpa_supplicant pid %d, ip %s",ms,p->wpa_pid,ipb); }
             else net_log("UP again after %d ms without intervention: wpa_supplicant pid %d, ip %s",ms,p->wpa_pid,ipb);
         }
-        net.state=NS_UP; net.was_up=1; net.acted=0; net.dead=0; net.backoff=0; net.t_retry=0; net.dhcp_wait=0; net.ifdown=0; net.carrier_was=1; return;
+        net.state=NS_UP; net.was_up=1; net.foreign=0; net.acted=0; net.dead=0; net.backoff=0; net.t_retry=0; net.dhcp_wait=0; net.ifdown=0; net.carrier_was=1; return;
     }
     if(net.state==NS_UP||first) net.t_down=now;               /* the outage starts here */
     if(wpa){                                                  /* the supplicant is alive: it is NEVER killed */
@@ -1222,6 +1238,10 @@ static void net_eval(ms_t now){
         net.ifdown=0;
         if(p->carrier&&!net.carrier_was) net.t_noip=now;      /* the time until udhcpc is measured from carrier */
         net.carrier_was=p->carrier;
+        if(net.foreign&&!p->carrier&&now-net.t_down>=NET_NOIP_MS){   /* it never joined: the stock UI's network block has no scan_ssid, so it cannot find a hidden network */
+            net.foreign=0; net_cfg_load();
+            if(net.cfg==NC_OK&&net.hidden){ net_log("wpa_supplicant pid %d was running at start and has not joined for %d s: giving it our " NET_CONF " (once)",p->wpa_pid,NET_NOIP_MS/1000); net_reconf(now); return; }
+        }
         if(net_ipok(p)||p->dhcp_pid){ net.t_noip=now; return; }
         if(p->ip&&!p->carrier) return;                        /* IP but no route/carrier: a udhcpc now would only take the IP away */
         int wait=net.dhcp_wait?net.dhcp_wait:(p->ip?NET_NOGW_MS:NET_NOIP_MS);
@@ -1260,7 +1280,7 @@ static void net_reconf(ms_t now){
 /* a network was saved to config.json: apply it now, whatever the watchdog was doing */
 static void net_apply(ms_t now){
     net_now=now; net_cfg_load(); net.scan_only=0;
-    net.applied=1; net.t_apply=now; net.t_scan=now; net.hs_seen=0; net.wst=NW_NONE; net.t_wst=0; net.renew=0; net.reapply=0; net.recfg_try=0; net.t_recfg=0;
+    net.applied=1; net.t_apply=now; net.t_scan=now; net.hs_seen=0; net.wst=NW_NONE; net.t_wst=0; net.renew=0; net.reapply=0; net.foreign=0; net.recfg_try=0; net.t_recfg=0;
     if(!net.on) return;
     if(net.cfg!=NC_OK){ net_off(now); return; }
     net.backoff=0; net.t_retry=0; net.t_cfg=0; net.t_probe=0;
@@ -1649,9 +1669,11 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_SL_BREWT, K0, "BREW TEMP", "BRYG-TEMP") \
  X(TX_SN_BREWT, KNOTE, "TARGET FOR THE BREW BOILER", "MÅL FOR BRYGKEDLEN") \
  X(TX_SL_PISW, K0, "PRE-INFUSION", "PRE-INFUSION") \
- X(TX_SN_PISW, KNOTE, "MANUAL: YOU TAP END · 30 S AT MOST", "MANUEL: TRYK SLUT · HØJST 30 S") \
+ X(TX_SN_PISW, KNOTE, "AUTO: BY WEIGHT · MANUAL: YOU TAP END", "AUTO: EFTER VÆGT · MANUEL: DU TRYKKER") \
  X(TX_SL_PITIME, K0, "PRE-INF. TIME", "PRE-INF. TID") \
  X(TX_SN_PITIME, KNOTE, "SOAK TIME BEFORE FULL PRESSURE", "VÆDE-TID FØR FULDT TRYK") \
+ X(TX_SL_PIWT, K0, "PRE-INF. WEIGHT", "PRE-INF. VÆGT") \
+ X(TX_SN_PIWT, KNOTE, "COFFEE IN THE CUP WHEN IT ENDS", "KAFFE I KOPPEN, NÅR DEN SLUTTER") \
  X(TX_SL_PIPRESS, K0, "PRE-INF. PRESSURE", "PRE-INF. TRYK") \
  X(TX_SN_PIPRESS, KNOTE, "THE MACHINE ONLY KNOWS 3 AND 4", "MASKINEN KENDER KUN 3 OG 4") \
  X(TX_SL_BREAK, K0, "PAUSE TIME", "PAUSE-TID") \
@@ -1794,7 +1816,7 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_T_STOP_FAIL, KT, "STOP NOT SENT · TRY AGAIN", "STOP IKKE SENDT · PRØV IGEN") \
  X(TX_T_PI_END, KT, "ENDING PRE-INFUSION…", "AFSLUTTER PRE-INFUSION…") \
  X(TX_T_PI_FAIL, KT, "PRE-INFUSION NOT ENDED · TRY AGAIN", "PRE-INF. IKKE SLUT · PRØV IGEN") \
- X(TX_T_PI_OLD, KT, "MANUAL NEEDS CONTROLLER 5.0+", "MANUEL KRÆVER STYRING 5.0+") \
+ X(TX_T_PI_OLD, KT, "NEEDS CONTROLLER 5.0+", "KRÆVER STYRING 5.0+") \
  X(TX_T_PW_BUSY, KT, "STOP THE ACTIVITY FIRST · THEN OFF", "STOP AKTIVITETEN FØRST · SÅ SLUK") \
  X(TX_T_PW_NOLINK, KT, "NO CONNECTION · CANNOT TURN OFF", "INGEN FORBINDELSE · SLUKKER IKKE") \
  X(TX_T_PW_NOACK, KT, "POWER OFF: NO REPLY · TRY AGAIN", "SLUK: INTET SVAR · PRØV IGEN") \
@@ -1812,6 +1834,7 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_H_DONE_IN, KSUB, "DONE IN %s", "FÆRDIG PÅ %s") \
  X(TX_H_AUTOSTOP_G, KSUB, "STOPS AT %s G", "STOPPER VED %s G") \
  X(TX_H_AUTOSTOP_R, KSUB, "STOPS AT %s G · 1:%s", "STOPPER VED %s G · 1:%s") \
+ X(TX_H_PI_AUTO, KSUB, "UNTIL %s G IS IN THE CUP", "INDTIL %s G ER I KOPPEN") \
  X(TX_H_AUTOSTOP_T, KSUB, "STOPS AT %s°", "STOPPER VED %s°") \
  X(TX_H_AUTOSTOP_S, KSUB, "STOPS AT %s S", "STOPPER VED %s S") \
  X(TX_H_WAND_NOSTOP, KSUB, "RELEASE THE WAND TO STOP", "SLIP WAND FOR AT STOPPE") \
@@ -2088,12 +2111,18 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_WF_B_CHANGE, KBTN, "CHANGE", "SKIFT") \
  X(TX_WF_B_CONNECT, KBTN, "CONNECT", "FORBIND") \
  X(TX_WF_K_PSK, K0, "PASSWORD", "ADGANGSKODE") \
+ X(TX_WF_K_NAME, K0, "NETWORK NAME", "NETVÆRKETS NAVN") \
  X(TX_WF_C_TITLE, K0, "CONNECT TO", "FORBIND TIL") \
  X(TX_WF_C_PSK, KST, "PASSWORD · %d CHARACTERS", "ADGANGSKODE · %d TEGN") \
  X(TX_WF_C_OPEN, KST, "OPEN NETWORK · NO PASSWORD", "ÅBENT NETVÆRK · INGEN ADGANGSKODE") \
  X(TX_WF_C_NOTE, KNOTE, "REPLACES THE NETWORK SAVED NOW", "ERSTATTER DET GEMTE NETVÆRK") \
  X(TX_WF_C_F1, KF1, "SAVED ON THE MACHINE", "GEMMES PÅ MASKINEN") \
  X(TX_WF_C_F2, KF2, "THE STOCK UI USES IT TOO", "STOCK-UI'ET BRUGER DET OGSÅ") \
+ X(TX_WF_C_F2T, KF2, "STOCK UI DOES NOT USE IT", "STOCK-UI'ET BRUGER DET IKKE") \
+ X(TX_WH_TITLE, KSYST, "HIDDEN NETWORK", "SKJULT NETVÆRK") \
+ X(TX_WH_SUB, KXSUB, "WORKS ONLY WITH", "VIRKER KUN MED") \
+ X(TX_WH_ST, KST, "THE STOCK UI DOES NOT RECONNECT", "STOCK-UI'ET FORBINDER IKKE IGEN") \
+ X(TX_WH_NOTE, KNOTE, "USE A VISIBLE NETWORK IF YOU NEED BOTH", "BRUG ET SYNLIGT NETVÆRK TIL BEGGE") \
  X(TX_T_WF_SAVED, KT, "SAVED · CONNECTING", "GEMT · FORBINDER") \
  X(TX_T_WF_ERR, KT, "COULD NOT SAVE THE NETWORK", "NETVÆRKET KUNNE IKKE GEMMES") \
  X(TX_T_WF_PSKLEN, KT, "8 TO 63 CHARACTERS · OR NONE", "8 TIL 63 TEGN · ELLER INGEN") \
@@ -2106,6 +2135,7 @@ enum { K0=0, KT, KSUB, KLAB, KCHIP, KBTN, KBTNS, KTITLE, KPSUB, KSPL, KDL, KDV, 
  X(TX_WL_START, KPSUB, "STARTING WI-FI …", "STARTER WI-FI …") \
  X(TX_WL_NOMOD, KPSUB, "NO WI-FI MODULE · NO WLAN0", "INTET WI-FI-MODUL · INGEN WLAN0") \
  X(TX_WL_RETRY, KPSUB, "WI-FI DID NOT START · TRYING AGAIN", "WI-FI STARTEDE IKKE · PRØVER IGEN") \
+ X(TX_WL_OTHER, K0, "OTHER NETWORK", "ANDET NETVÆRK") \
  X(TX_WL_UNSUP, K0, "NOT SUPPORTED", "UNDERSTØTTES IKKE") \
  X(TX_T_WL_UNSUP, KT, "ONLY WPA/WPA2 OR OPEN NETWORKS", "KUN WPA/WPA2 ELLER ÅBNE NETVÆRK") \
  X(TX_T_RA_OPEN, KT, "REMOTE ACCESS OPEN · %d MIN", "FJERNADGANG ÅBEN · %d MIN") \
@@ -3282,7 +3312,7 @@ enum { M_NONE=0, M_W4, M_W23, M_W11, M_W112, M_W113, M_W114, M_W25, M_W14, M_W17
 #define SF_HHMM   256 /* minutes after midnight, shown as hh:mm (12/24 h per timemode) */
 #define SF_SND    512 /* own file (sound) */
 #define SF_NFC    1024 /* CoffeeSense NFC: own file (presets, header line nfc=) */
-#define SF_TMD    2048 /* stop by time: own file (timing) — GRIND TIME, BREW MODE, BREW TIME */
+#define SF_TMD    2048 /* stop by time: own file (timing) — GRIND TIME, BREW MODE, BREW TIME, and PRE-INF. WEIGHT */
 #define SF_DIAL   4096 /* dial-in: own file (dialin) — DIAL-IN MODE, TARGET TIME (docs/dial-in.md) */
 typedef struct {
     const char *key; short label, unit;
@@ -3293,7 +3323,7 @@ typedef struct {
     int val, loaded, lo, hi;      /* runtime: value, loaded?, effective interval */
 } Setting;
 static const short OPT_OFFON[]={TX_E_OFF,TX_E_ON};
-static const short OPT_PREINF[]={TX_E_OFF,TX_E_TIMED,TX_E_MANUAL};      /* 0 off, 1 timed (config preInfusionSwitch 0/1), 2 manual (the switch + preinf=manual in the timing file) */
+static const short OPT_PREINF[]={TX_E_OFF,TX_E_TIMED,TX_E_MANUAL,TX_E_AUTO};      /* 0 off, 1 timed (config preInfusionSwitch 0/1), 2 manual / 3 auto (the switch + preinf=manual / auto in the timing file) */
 static const short OPT_GRINDM[]={TX_E_WEIGHT,TX_E_TIME};                /* 1=weight auto, 2=time [PARITY #12] */
 static const short OPT_HOTM[]={TX_E_AUTO,TX_E_MANUAL};                  /* 1=auto, 2=manual     [PARITY #13] */
 static const short OPT_PULL[]={TX_E_GENTLE,TX_E_MILD,TX_E_MEDIUM,TX_E_STRONG};   /* Gentle/Mild/Medium/Strong = 1..4 [0xdd028] */
@@ -3315,7 +3345,7 @@ _Static_assert(TX_UL_DA==TX_UL_EN+LANG_DA && TX_UL_DE==TX_UL_EN+LANG_DE && sizeo
 enum { S_GRINDW=0, S_GRINDMODE, S_BREWW, S_BREWT, S_PISW, S_PITIME, S_PIPRESS, S_BREAK, S_HEADT,
        S_STEAMT, S_STEAMG, S_HOTW, S_HOTMODE, S_HOTT,
        S_UILANG, S_BL, S_VOL, S_TUNIT, S_LANG, S_HOTSC, S_DST, S_CLEARTIP, S_TIMEMODE, S_AUTOTIME, S_TZ,
-       S_PREHEAT, S_PHAT, S_PHREP, S_AUTOOFF, S_SOUND, S_SNDRDY, S_NFC, S_CLEANREM, S_GRINDTIME, S_BREWMODE, S_BREWTIME, S_SAVER, S_DIALIN, S_DIALTIME, NSET };   /* the time rows and sound live in merakiplus's own files */
+       S_PREHEAT, S_PHAT, S_PHREP, S_AUTOOFF, S_SOUND, S_SNDRDY, S_NFC, S_CLEANREM, S_GRINDTIME, S_BREWMODE, S_BREWTIME, S_PIWT, S_SAVER, S_DIALIN, S_DIALTIME, NSET };   /* the time rows and sound live in merakiplus's own files */
 static Setting SET[NSET]={
  /*              key                   label            unit    page,spec-tier  min   max step dec kind   opts        mcu    flags                    def hard  note, hint */
  /* page = the list page the row belongs to (0 GRIND, 1 BREW, 2 WATER, 3 STEAM, 4 SYSTEM); the row ORDER on a page and the
@@ -3329,7 +3359,7 @@ static Setting SET[NSET]={
   * range is 800..910 and the stock default 870 reads 92 °C. min/max/def are stored (word 11) units; BREW_SHOW_OFS10 is added
   * wherever the set temperature is SHOWN. Up to v6.27 this row was 850..960 shown without the offset. */
  [S_BREWT]    ={"brewTemper",         TX_SL_BREWT,     TX_U_C,   1,1,  800, 910, 10, 1,K_NUM, 0,         M_W11, SF_TEMP10,              870, 910,TX_SN_BREWT,0},
- [S_PISW]     ={"preInfusionSwitch",  TX_SL_PISW,      TX_NONE,  1,1,    0,   2,  1, 0,K_ENUM,OPT_PREINF,M_W112,0,                        0,   2,TX_SN_PISW,0},
+ [S_PISW]     ={"preInfusionSwitch",  TX_SL_PISW,      TX_NONE,  1,1,    0,   3,  1, 0,K_ENUM,OPT_PREINF,M_W112,0,                        0,   3,TX_SN_PISW,0},
  [S_PITIME]   ={"preInfusionTime",    TX_SL_PITIME,    TX_U_S,   1,1,    5,  15,  1, 0,K_NUM, 0,         M_W113,SF_EST,                  15,  60,TX_SN_PITIME,TX_SH_EST},
  [S_PIPRESS]  ={"preInfusionPressure",TX_SL_PIPRESS,   TX_U_BAR, 1,1,    3,   4,  1, 0,K_NUM, 0,         M_W112,0,                        4,   4,TX_SN_PIPRESS,0},
  [S_BREAK]    ={"breakTime",          TX_SL_BREAK,     TX_U_S,   4,1,    0, 255,  1, 0,K_NUM, 0,         M_W113,SF_LOCK,                  5, 255,TX_SN_BREAK,0},
@@ -3371,6 +3401,7 @@ static Setting SET[NSET]={
  [S_GRINDTIME]={0,                    TX_SL_GRINDTIME, TX_U_S,   0,0,   20, 590,  1, 1,K_NUM, 0,         M_NONE,SF_TMD,                 100, 590,TX_SN_GRINDTIME,0,0,0,0,0},
  [S_BREWMODE] ={0,                    TX_SL_BREWMODE,  TX_NONE,  1,0,    1,   2,  1, 0,K_ENUM,OPT_GRINDM,M_NONE,SF_TMD,                   1,   2,TX_SN_BREWMODE,0,0,0,0,0},
  [S_BREWTIME] ={0,                    TX_SL_BREWTIME,  TX_U_S,   1,0,   50, 590,  1, 1,K_NUM, 0,         M_NONE,SF_TMD,                 280, 590,TX_SN_BREWTIME,0,0,0,0,0},
+ [S_PIWT]     ={0,                    TX_SL_PIWT,      TX_U_G,   1,0,    5,  40,  5, 1,K_NUM, 0,         M_NONE,SF_TMD,                  10,  40,TX_SN_PIWT,0,0,0,0,0},   /* PRE-INFUSION = AUTO */
  /* ---- issue #53: the screensaver — merakiplus's OWN schedule file (saver=, sched_save), a SCHEDULE row next to AUTO OFF ---- */
  [S_SAVER]    ={0,                    TX_SL_SAVER,     TX_NONE,  4,0,    0,   4,  1, 0,K_ENUM,OPT_SAVER, M_NONE,SF_OWN,                   3,   4,TX_SN_SAVER,0,0,0,0,0},   /* def 3 = 10 min (SV_DEF) */
  /* ---- dial-in — merakiplus's OWN file (/new_customer/merakiplus/dialin, di_save), no config key, no controller word of their own ---- */
@@ -3706,12 +3737,13 @@ static int snd_cfg_save(void){
 /* ---- the timing file — stop by time, merakiplus's OWN settings (docs/ui-guide.md, "Stop by time") ----
  * Text, one "key=value" per line: grind_time=<0.1 s>, brew_mode=weight|time, brew_time=<0.1 s>. Missing file / a value outside the
  * row's range -> the default (10.0 s, weight, 28.0 s). Written atomically like the sound file.
- * preinf=manual: PRE-INFUSION is MANUAL while config's preInfusionSwitch is on (the line is there only then). */
+ * preinf=manual / auto: PRE-INFUSION is MANUAL / AUTO while config's preInfusionSwitch is on (the line is there only then).
+ * preinf_w=<0.1 g>: PRE-INF. WEIGHT, where AUTO ends it (the line is there only when it is not 1.0 g). */
 static char tmd_path[256]="/new_customer/merakiplus/timing";
 static const char*const TMD_MODE_KEY[2]={"weight","time"};
-static struct { int grind10, brew_mode, brew10, pi_man, src; } tmd={100,1,280,0,SCS_DEFAULT};
+static struct { int grind10, brew_mode, brew10, pi_man, pi_w10, src; } tmd={100,1,280,0,10,SCS_DEFAULT};
 static void tmd_load(void){
-    tmd.grind10=100; tmd.brew_mode=1; tmd.brew10=280; tmd.pi_man=0; tmd.src=SCS_DEFAULT;
+    tmd.grind10=100; tmd.brew_mode=1; tmd.brew10=280; tmd.pi_man=0; tmd.pi_w10=10; tmd.src=SCS_DEFAULT;
     char b[256]; int fd=open(tmd_path,O_RDONLY); if(fd<0) return;
     int n=(int)read(fd,b,sizeof b-1); close(fd); if(n<=0) return; b[n]=0; tmd.src=SCS_FILE;
     for(char*l=strtok(b,"\r\n");l;l=strtok(NULL,"\r\n")){
@@ -3719,11 +3751,13 @@ static void tmd_load(void){
         if(!strcmp(l,"grind_time")&&q!=e&&!*q&&v>=20&&v<=590) tmd.grind10=(int)v;
         else if(!strcmp(l,"brew_time")&&q!=e&&!*q&&v>=50&&v<=590) tmd.brew10=(int)v;
         else if(!strcmp(l,"brew_mode")){ for(int k=0;k<2;k++) if(!strcmp(e,TMD_MODE_KEY[k])) tmd.brew_mode=k+1; }
-        else if(!strcmp(l,"preinf")) tmd.pi_man=!strcmp(e,"manual");
+        else if(!strcmp(l,"preinf")) tmd.pi_man=!strcmp(e,"manual")?1:!strcmp(e,"auto")?2:0;
+        else if(!strcmp(l,"preinf_w")&&q!=e&&!*q&&v>=5&&v<=40&&v%5==0) tmd.pi_w10=(int)v;
     }
 }
 static int tmd_save(void){
-    char d[96],chk[96],tmp[280]; int n=snprintf(d,sizeof d,"grind_time=%d\nbrew_mode=%s\nbrew_time=%d\n%s",tmd.grind10,TMD_MODE_KEY[tmd.brew_mode==2],tmd.brew10,tmd.pi_man?"preinf=manual\n":"");
+    char d[96],chk[96],tmp[280]; int n=snprintf(d,sizeof d,"grind_time=%d\nbrew_mode=%s\nbrew_time=%d\n%s",tmd.grind10,TMD_MODE_KEY[tmd.brew_mode==2],tmd.brew10,tmd.pi_man==1?"preinf=manual\n":tmd.pi_man==2?"preinf=auto\n":"");
+    if(tmd.pi_w10!=10) n+=snprintf(d+n,sizeof d-n,"preinf_w=%d\n",tmd.pi_w10);
     snprintf(tmp,sizeof tmp,"%s.tmp",tmd_path);
     if(!write_all(tmp,d,n,0)){ unlink(tmp); tmd.src=SCS_SESSION; return 0; }
     int fd=open(tmp,O_RDONLY); int cn=fd>=0?(int)read(fd,chk,sizeof chk):-1; if(fd>=0) close(fd);
@@ -4545,11 +4579,20 @@ static void di_layer(void){
 static void di_strip(void){ for(int k=0;k<NTF;k++) if(di.app[k]){ SET[TAG_SI[k]].val-=di.app[k]; di.app[k]=0; di.dirty[k]=1; } }
 /* after config.json has been read and the tag layer is on: SET[] is fresh, the trims go on top (RAM only) */
 static void di_overlay(void){ memset(di.app,0,sizeof di.app); di_layer(); }
-/* a SAVE of one of the three rows: the user's value is the row's value now, the trim is spent */
-static void di_user_saved(int si){
+static void di_forget_restore(DiBean*b){
+    b->restore_key=0; memset(b->restored,0,sizeof b->restored);
+}
+/* A manual recipe SAVE spends that row's trim. An explicit restore is one
+ * complete recipe, so invalidate it as a whole on the next preset apply. */
+static int di_user_saved(int si){
     for(int k=0;k<NTF;k++) if(TAG_SI[k]==si){ DiBean*b=di_find(di.cur); di.app[k]=0;
         if(di.last.on){ di.last.pre.trim[k]=di.last.a.np.trim[k]=0; }
-        if(b&&b->p.trim[k]){ b->p.trim[k]=0; di_save(); } }
+        if(b&&(b->p.trim[k]||b->restored[0]||b->restore_key)){
+            b->p.trim[k]=0; di_forget_restore(b);
+            return di_save();
+        }
+    }
+    return 1;
 }
 /* the PRESETS list and card (defined after the tag layer) */
 #define LIB_DEL_MS 4000
@@ -4655,9 +4698,9 @@ static void settings_load(void){
         if(s->flags&SF_OWN){ s->val=sched_val(i); s->loaded=1; continue; }   /* the schedule file (sched_load) */
         if(s->flags&SF_SND){ s->val=i==S_SOUND?sndc.mode:sndc.ready; s->loaded=1; continue; }   /* the sound file (snd_cfg_load) */
         if(s->flags&SF_NFC){ s->val=nfcc.mode; s->loaded=1; continue; }                         /* CoffeeSense NFC: the presets file (pre_load) */
-        if(s->flags&SF_TMD){ s->val=i==S_GRINDTIME?tmd.grind10:(i==S_BREWMODE?tmd.brew_mode:tmd.brew10); s->loaded=1; continue; }   /* stop by time: the timing file */
+        if(s->flags&SF_TMD){ s->val=i==S_GRINDTIME?tmd.grind10:(i==S_BREWMODE?tmd.brew_mode:i==S_PIWT?tmd.pi_w10:tmd.brew10); s->loaded=1; continue; }   /* stop by time: the timing file */
         if(s->flags&SF_DIAL){ s->val=i==S_DIALIN?di.mode:di.target; s->loaded=1; continue; }                 /* dial-in: the dialin file (di_load) */
-        if(cfg_get_int(s->key,&v)){ s->val=i==S_PISW&&v==1&&tmd.pi_man?2:v; s->loaded=1; }
+        if(cfg_get_int(s->key,&v)){ s->val=i==S_PISW&&v==1?1+tmd.pi_man:v; s->loaded=1; }
         else { s->val=s->def; s->loaded=0; }
         if(s->flags&SF_LOCK){ s->lo=s->hi=s->val; continue; }
         if((s->flags&SF_EST)&&s->loaded&&s->val>s->hi&&s->val<=s->hard) s->hi=s->val;
@@ -4671,12 +4714,13 @@ static void settings_load(void){
  * The MCU recipe 0x1E10 reads word112 lo (only 3/4 are handled), copies word113 hi -> lo
  * (breakTime is overwritten); brew-ctl uses word113_lo as the pre-infusion length (s) and
  * word13 + word113_lo as the brew time limit (PARITY §4). */
-/* PRE-INFUSION = MANUAL: the brew starts with PI_MANUAL_S as its pre-infusion length, so the controller itself goes on to extraction if
- * nobody taps END (or the display hangs); END shortens the length of the running brew (pi_end_request). Only on a controller that reports
- * the end of pre-infusion (not < 5.0: there MANUAL runs as TIMED). */
+/* PRE-INFUSION = MANUAL or AUTO: the brew starts with PI_MANUAL_S as its pre-infusion length, so the controller itself goes on to extraction if
+ * nobody taps END and AUTO sees no coffee (or the display hangs); END shortens the length of the running brew (pi_end_request). Only on a controller that reports
+ * the end of pre-infusion (not < 5.0: there both run as TIMED). */
 #define PI_MANUAL_S 30
 static int mcu_no_ext_bit(void);
-static int pi_manual(void){ return sv(S_PISW)==2&&!mcu_no_ext_bit(); }
+static int pi_manual(void){ return sv(S_PISW)>=2&&!mcu_no_ext_bit(); }   /* MANUAL or AUTO: ended during the brew, not by PRE-INF. TIME */
+static int pi_auto(void){ return sv(S_PISW)==3&&pi_manual(); }
 static int pi_secs(void){ return pi_manual()?PI_MANUAL_S:sv(S_PITIME); }
 static uint16_t pack112(int sw,int press){ return (uint16_t)((sw?0x0100:0)|(press&0xFF)); }
 static uint16_t pack113(int t,int brk){ return (uint16_t)(((t&0xFF)<<8)|(brk&0xFF)); }
@@ -4743,7 +4787,7 @@ static int grind_by_time(void){ return sv(S_GRINDMODE)==2; }
 static int brew_by_time(void){ return sv(S_BREWMODE)==2; }
 /* GRIND TIME / BREW TIME end at 59.0 s: ceil + 1 must fit the controller limit (<= 60), or the backstop could fire before the set time */
 static int tm_backstop(int t10,int minus){ return clampi((t10+9)/10+1-minus,TM_W_MIN,60); }
-/* MANUAL: END also shortens word 113 lo, so nothing is subtracted — the backstop may then fire up to 30 s late, but never before the set time */
+/* MANUAL, AUTO: END also shortens word 113 lo, so nothing is subtracted — the backstop may then fire up to 30 s late, but never before the set time */
 static int tm_brew_w13(void){ return tm_backstop(sv(S_BREWTIME),sv(S_PISW)&&!pi_manual()?sv(S_PITIME):0); }
 static struct { ms_t t0; int sent, grind_dirty, brew_dirty; long n_stop, n_restore; } tm={-1,0,0,0,0,0};
 static int word_ok(int idx,uint16_t v){
@@ -4798,7 +4842,7 @@ static int setting_mcu_push(int i,int v){
     case M_W114: w[0]=(uint16_t)v; return wq_push(114,w,1)?1:-1;
     case M_W112: /* stock: usart_send(6,112,2) — word112+113 together [0xeb570/0x103bc8] */
         w[0]=pack112(i==S_PISW?v:sv(S_PISW), i==S_PIPRESS?v:sv(S_PIPRESS));
-        w[1]=pack113(i==S_PISW?(v==2?PI_MANUAL_S:sv(S_PITIME)):pi_secs(),sv(S_BREAK));
+        w[1]=pack113(i==S_PISW?(v>=2?PI_MANUAL_S:sv(S_PITIME)):pi_secs(),sv(S_BREAK));
         return wq_push(112,w,2)?1:-1;
     case M_W113: /* stock: usart_send(6,113,1) [0xeb700/0xeb880] */
         w[0]=pack113(i==S_PITIME?v:pi_secs(), i==S_BREAK?v:sv(S_BREAK));
@@ -5011,7 +5055,7 @@ static int stop_btns(ms_t now,int k[2]){
  * (hold HOLD_MS, same act_request() as everywhere). Once steam latches the slot is STOP STEAM (stop_btns). Shown even when the guard
  * says no (dimmed; a tap says why), so the layout does not jump. */
 static int steam_hold_shown(ms_t now){ return link_up(now)&&stop_main_kind(now)==ACT_BREW&&!steam_bits(); }
-/* END PRE-INFUSION — in MANUAL a button in the chart's field (nothing flows yet) until extraction starts; the dock keeps STOP BREW and the steam button */
+/* END PRE-INFUSION — in MANUAL and AUTO a button in the chart's field (nothing flows yet) until extraction starts; the dock keeps STOP BREW and the steam button */
 static int pi_end_shown(ms_t now){ return pi_manual()&&phase_main(now)==PH_PRE; }
 /* are the activity's work_sta bits still set? (same masks as phase_raw/phase_main) */
 static int stop_running(int kind){
@@ -6457,7 +6501,7 @@ static int wsrc_tick(ms_t now){
 }
 static struct { int active,stage,idx,val,rollback; long seq; } sav;
 /* system actions. X_BOOTUI + X_SWITCH are rows at the bottom of SYSTEM; X_EXIT is the exit reminder */
-enum { X_BOOTUI=0, X_SWITCH, X_EXIT, X_UPD, X_UPDI, X_TAG, X_DATE, X_CLEAN, X_REMOTE, X_PRESET, X_KBD, X_PNUM, X_PMORE, X_PWRITE, X_OTA, X_NFCB, X_WIFI, X_WIFIC, X_DIAL, X_REMOVE, X_REMOVEC, X_BAG, X_NEWBAG, X_ARCHIVE, X_HISTORY, X_COMPARE, X_RECIPE, X_PICKLOT, X_PICKSHOT };   /* X_REMOVE: SYSTEM › STOCK UI › REMOVE MERAKI+, X_REMOVEC: its second question (issue #52) */   /* X_DIAL: the dial-in card (docs/dial-in.md) */   /* X_WIFI: SYSTEM › WI-FI, X_WIFIC: its CONNECT TO confirmation (issue #52) */   /* X_NFCB: NFC TAGS · BETA, once before the first write to a tag */   /* X_OTA: "UPDATING STOCK?" — opened from SWITCH TO ORIGINAL NOW (issue #43) */   /* the preset editor's views: X_KBD the keyboard, X_PNUM a number, X_PMORE the card's MORE menu, X_PWRITE writing a tag */   /* X_PRESET: only a SYSTEM row (SYSTEM › COFFEESENSE › PRESETS opens PG_PRESETS), never a view */   /* X_REMOTE: SYSTEM › REMOTE ACCESS (telnet) */   /* X_CLEAN (issue #25): the back-flush cleaning cycle */   /* X_DATE: the roast date wheels (opened from the bean card) */   /* X_TAG (CoffeeSense NFC): the bean card */   /* X_UPD = the UPDATES view (CHECK NOW), X_UPDI = the install view (notes, AT NEXT START / INSTALL NOW) */
+enum { X_BOOTUI=0, X_SWITCH, X_EXIT, X_UPD, X_UPDI, X_TAG, X_DATE, X_CLEAN, X_REMOTE, X_PRESET, X_KBD, X_PNUM, X_PMORE, X_PWRITE, X_OTA, X_NFCB, X_WIFI, X_WIFIC, X_DIAL, X_REMOVE, X_REMOVEC, X_WIFIH, X_BAG, X_NEWBAG, X_ARCHIVE, X_HISTORY, X_COMPARE, X_RECIPE, X_PICKLOT, X_PICKSHOT };   /* X_WIFIH: OTHER NETWORK's notice, before the name */   /* X_REMOVE: SYSTEM › STOCK UI › REMOVE MERAKI+, X_REMOVEC: its second question (issue #52) */   /* X_DIAL: the dial-in card (docs/dial-in.md) */   /* X_WIFI: SYSTEM › WI-FI, X_WIFIC: its CONNECT TO confirmation (issue #52) */   /* X_NFCB: NFC TAGS · BETA, once before the first write to a tag */   /* X_OTA: "UPDATING STOCK?" — opened from SWITCH TO ORIGINAL NOW (issue #43) */   /* the preset editor's views: X_KBD the keyboard, X_PNUM a number, X_PMORE the card's MORE menu, X_PWRITE writing a tag */   /* X_PRESET: only a SYSTEM row (SYSTEM › COFFEESENSE › PRESETS opens PG_PRESETS), never a view */   /* X_REMOTE: SYSTEM › REMOTE ACCESS (telnet) */   /* X_CLEAN (issue #25): the back-flush cleaning cycle */   /* X_DATE: the roast date wheels (opened from the bean card) */   /* X_TAG (CoffeeSense NFC): the bean card */   /* X_UPD = the UPDATES view (CHECK NOW), X_UPDI = the install view (notes, AT NEXT START / INSTALL NOW) */
 static int xsel=-1, x_back=-1, x_edit=0, x_orig=0, x_from_switch=0,   /* x_back: the sheet CANCEL / BACK returns to (X_OTA and the BOOT UI it opens go back to SWITCH) */
             x_pending=0, bye_mode=0;
 static int sw_sim=0;       /* preview only: SWITCH NOW starts no process */
@@ -6480,13 +6524,13 @@ static void toast_show(const char*m,uint32_t col,ms_t now){
  * Every setting of SET[] is in exactly one of the two tables — except the WATER SENSOR (read-only word 40), which the WATER page shows
  * as its live line instead of as a row that looks like a setting (the selftest checks both). */
 enum { SEC_DISPLAY=0, SEC_CLOCK, SEC_SCHED, SEC_STOCK, SEC_NFC, NSEC };   /* SEC_NFC: only while a reader answers (or NFC TAGS is OFF) */
-enum { RK_SET=0, RK_SEC, RK_X, RK_DIAG, RK_UPD, RK_CLEAN, RK_REMOTE, RK_BEAN, RK_NEW, RK_PF, RK_OPT, RK_WIFI, RK_NET };   /* RK_NET: a network in range (PG_WLIST, a = its index in wl.b) */   /* RK_WIFI: SYSTEM › WI-FI, after REMOTE ACCESS (issue #52) */   /* RK_NEW: + NEW (PRESETS); RK_PF: a detail of a preset (PG_PDET, a = PF_*); RK_OPT: an option of a pick list (PG_PICK, a = 0 own text, 1 none, 2+ the options) */   /* RK_BEAN: a bean library entry (PG_PRESETS; a = its index in lib.b) */   /* RK_REMOTE: the REMOTE ACCESS entry, after CLEANING */   /* RK_CLEAN (issue #25): the CLEANING entry, last */   /* RK_UPD: the UPDATES entry, after DIAGNOSTICS */
+enum { RK_SET=0, RK_SEC, RK_X, RK_DIAG, RK_UPD, RK_CLEAN, RK_REMOTE, RK_BEAN, RK_NEW, RK_PF, RK_OPT, RK_WIFI, RK_NET };   /* RK_NET: a network in range (PG_WLIST, a = its index in wl.b; -1 = OTHER NETWORK) */   /* RK_WIFI: SYSTEM › WI-FI, after REMOTE ACCESS (issue #52) */   /* RK_NEW: + NEW (PRESETS); RK_PF: a detail of a preset (PG_PDET, a = PF_*); RK_OPT: an option of a pick list (PG_PICK, a = 0 own text, 1 none, 2+ the options) */   /* RK_BEAN: a bean library entry (PG_PRESETS; a = its index in lib.b) */   /* RK_REMOTE: the REMOTE ACCESS entry, after CLEANING */   /* RK_CLEAN (issue #25): the CLEANING entry, last */   /* RK_UPD: the UPDATES entry, after DIAGNOSTICS */
 typedef struct { signed char kind, a; } Row;      /* a: SET[] index / section / X_BOOTUI|X_SWITCH / 0 */
 #define ROW_MAX 64
 #define RX(x) (-2-(x))                            /* a system action inside SEC_ROWS */
-static const signed char FEAT_ROWS[4][12]={
+static const signed char FEAT_ROWS[4][13]={
  {S_GRINDW,S_GRINDTIME,S_GRINDMODE,-1},                           /* GRIND DOSE or GRIND TIME, by GRIND MODE (one of the two is a row) */
- {S_BREWW,S_BREWTIME,S_BREWT,S_BREWMODE,S_PISW,S_PITIME,S_PIPRESS,S_HEADT,RX(X_DIAL),S_DIALIN,S_DIALTIME,-1},   /* BREW WEIGHT or BREW TIME, by BREW MODE; last: dial-in (its card, its mode, its target) */
+ {S_BREWW,S_BREWTIME,S_BREWT,S_BREWMODE,S_PISW,S_PITIME,S_PIWT,S_PIPRESS,S_HEADT,RX(X_DIAL),S_DIALIN,S_DIALTIME,-1},   /* BREW WEIGHT or BREW TIME, by BREW MODE; last: dial-in (its card, its mode, its target) */
  {S_HOTW,S_HOTMODE,-1},
  {S_STEAMT,S_STEAMG,-1} };
 static const signed char SEC_ROWS[NSEC][10]={
@@ -6507,7 +6551,8 @@ static int rows_get(int pg,Row*r){
     if(pg_feat(pg)){ for(const signed char*p=FEAT_ROWS[pg-PG_GRIND];*p!=-1;p++){
         if(pg==PG_WATER&&!wd_dosing()) break;          /* no dosing -> the WATER page is manual-only (stock legacy page): no rows */
         if(*p==(grind_by_time()?S_GRINDW:S_GRINDTIME)||*p==(brew_by_time()?S_BREWW:S_BREWTIME)) continue;   /* TIME mode: the stop time takes the target's row (the GRIND page has room for two rows above its size ruler) */
-        if(*p==S_PITIME&&pi_manual()) continue;        /* MANUAL: you end it, the time is not used */
+        if(*p==S_PITIME&&pi_manual()) continue;        /* MANUAL, AUTO: the time is not used */
+        if(*p==S_PIWT&&!pi_auto()) continue;
         if(*p<-1){ r[n].kind=RK_X; r[n++].a=(signed char)(-2-*p); continue; }   /* an action row (BREW: the dial-in card) */
         r[n].kind=RK_SET; r[n++].a=*p; } }
     else if(pg==PG_SYS){
@@ -6530,7 +6575,8 @@ static int rows_get(int pg,Row*r){
     }
     else if(pg==PG_PDET){ int i=pe_i(); if(i>=0) n=pdet_rows(&lib.b[i].c,r); }
     else if(pg==PG_PICK) n=pick_rows(r);
-    else if(pg==PG_WLIST){ for(int i=0;i<wl.n&&n<ROW_MAX;i++){ r[n].kind=RK_NET; r[n++].a=(signed char)i; } }   /* issue #52: the networks in range */
+    else if(pg==PG_WLIST){ for(int i=0;i<wl.n&&n<ROW_MAX-1;i++){ r[n].kind=RK_NET; r[n++].a=(signed char)i; }   /* issue #52: the networks in range */
+        r[n].kind=RK_NET; r[n++].a=-1; }               /* OTHER NETWORK, last: its name is typed (a hidden network) */
     return n;
 }
 #if defined(MERAKIPLUS_PREVIEW)||defined(SIM_RT)      /* test hooks only: the product code walks rows_get() */
@@ -6708,7 +6754,7 @@ static void save_begin(ms_t now){
         detail_close(now); snd_preview(now); return;
     }
     if(s->flags&SF_TMD){     /* stop by time — merakiplus's own file; no MCU write now, no config.json (the start frame carries it) */
-        s->val=edit_val; if(sel==S_GRINDTIME) tmd.grind10=edit_val; else if(sel==S_BREWMODE) tmd.brew_mode=edit_val; else tmd.brew10=edit_val;
+        s->val=edit_val; if(sel==S_GRINDTIME) tmd.grind10=edit_val; else if(sel==S_BREWMODE) tmd.brew_mode=edit_val; else if(sel==S_PIWT) tmd.pi_w10=edit_val; else tmd.brew10=edit_val;
         int ok=tmd_save();
         toast_show(TR(ok?TX_T_TMD_SAVED:TX_T_OWN_NOFILE),ok?C_OK:C_WARN,now);
         detail_close(now); return;
@@ -6726,7 +6772,7 @@ static void save_begin(ms_t now){
         detail_close(now); return;
     }
     if(!cfg_ok||!s->loaded){ toast_show(TR(TX_T_CFG_UNAVAIL),C_ERR,now); return; }
-    if(sel==S_PISW&&edit_val==2&&mcu_no_ext_bit()){ toast_show(TR(TX_T_PI_OLD),C_WARN,now); return; }
+    if(sel==S_PISW&&edit_val>=2&&mcu_no_ext_bit()){ toast_show(TR(TX_T_PI_OLD),C_WARN,now); return; }
     sav.idx=sel; sav.val=edit_val; sav.rollback=0;
     if(s->mcu!=M_NONE){
         if(ro_mode){ toast_show(TR(TX_G_RO),C_WARN,now); return; }
@@ -6749,9 +6795,9 @@ static void save_step(ms_t now){
     if(sav.stage==2){
         if(cfg_set_int(s->key,sav.idx==S_PISW?sav.val!=0:sav.val)){       /* PRE-INFUSION: the stock UI's key only knows 0/1 */
             s->val=sav.val; sav.active=0; int own=1;
-            if(sav.idx==S_PISW&&tmd.pi_man!=(sav.val==2)){ tmd.pi_man=sav.val==2; own=tmd_save(); }
+            int pm=sav.val>=2?sav.val-1:0; if(sav.idx==S_PISW&&tmd.pi_man!=pm){ tmd.pi_man=pm; own=tmd_save(); }
             tag_user_saved(sav.idx,sav.val);                          /* CoffeeSense NFC: a saved row leaves the tag recipe layer */
-            di_user_saved(sav.idx);                                   /* dial-in: ... and its trim is spent */
+            own&=di_user_saved(sav.idx);
             boot_push_resave();
             toast_show(TR(!own?TX_T_OWN_NOFILE:s->mcu!=M_NONE?TX_T_SAVED_MCU:TX_T_SAVED_CFG),own?C_OK:C_WARN,now);
             if(view==V_DETAIL) detail_close(now);
@@ -6824,7 +6870,7 @@ static int tag_applying(void); static int tag_locked(void); static void tag_conf
 static int dial_pill(Rect*r); static int dial_hint_now(void); static int dial_hit(int x,int y); static int dial_res_shown(void);
 static int di_pending(void); static void di_apply(int on); static int di_preset_can(ms_t now); static void di_preset_save(ms_t now); static void di_taste(int t); static void di_reset(ms_t now);
 static int card_grind(void); static void dte_open(ms_t now); static void dte_save(int tag,ms_t now); static void dte_close(ms_t now); static void dte_tap(int c,int y); static void bean_exit(ms_t now); static int bean_pill(Rect*r); static int presets_pill(Rect*r); static int presets_btn(Rect*r);
-static struct { char ssid[40], psk[68]; int list; } wz;   /* issue #52: SYSTEM › WI-FI's wizard (list = it started on the network list) */
+static struct { char ssid[40], psk[68]; int list, typed; } wz;   /* issue #52: SYSTEM › WI-FI's wizard (list = it started on the network list, typed = OTHER NETWORK: the name was typed) */
 static void wf_scrub(void);
 static struct { int slot,sel,other,ref,manual,via,date_parent,opened,local; Bag draft; } bagui={.date_parent=X_TAG};
 static int bag_page(void){ return xsel>=X_BAG&&xsel<=X_PICKSHOT; }
@@ -7174,7 +7220,7 @@ static void do_switch(ms_t now){
     snprintf(rn,sizeof rn,"%s/RESTART_NEEDED",cfg_bakdir); int had=unlink(rn)==0;    /* stock has started fresh and reads config itself */
     boot_log("RUNTIME SWITCH B->A: reason=user-button, stock UI pid %d (%s, argv0 ./demo_v9), LD_LIBRARY_PATH=%s%s",sw_child,SLOT_A_EXE,sw_ldp,had?", RESTART_NEEDED removed":"");
 }
-static Bean* pe_b(void); static void wv_open(ms_t now); static void wf_change(ms_t now); static void wf_connect(ms_t now);
+static Bean* pe_b(void); static void wv_open(ms_t now); static void wf_change(ms_t now); static void wf_other(ms_t now); static void wf_connect(ms_t now);
 static void sys_confirm(ms_t now){
     if(xsel==X_BOOTUI){
         if(x_edit==x_orig){ sys_close(now); return; }
@@ -7221,6 +7267,8 @@ static void sys_confirm(ms_t now){
         static_dirty=1;
     } else if(xsel==X_WIFI){                         /* issue #52: SET UP / CHANGE -> the name, then the password */
         wf_change(now);
+    } else if(xsel==X_WIFIH){                        /* OTHER NETWORK: the notice is read -> the name */
+        wf_other(now);
     } else if(xsel==X_WIFIC){                        /* CONNECT: save + apply */
         wf_connect(now);
     }
@@ -7338,8 +7386,10 @@ enum { KB_BS=29, KB_MODE=30, KB_SP=31, KB_DONE=32, KB_SHIFT=33, KB_N=34 };   /* 
 #define KB_FY 90            /* the field: 44 high (its label line above, clear of the back chevron at 42..71) */
 #define KB_REP0 450
 #define KB_REP 80
-static struct { int f, sel, num, ret, w, caps, rev; ms_t t_full; char t[NFC_TXT], pre[NFC_TXT], raw[NFC_TXT]; } kb;   /* w: SYSTEM › WI-FI's fields (KW_*), 0 = a preset's text */
-enum { KW_NONE=0, KW_PSK };   /* issue #52: the keyboard types a Wi-Fi password (the name comes from the list) */
+static struct { int f, sel, num, ret, w, caps, rev; ms_t t_full, t_caps; char t[NFC_TXT], pre[NFC_TXT], raw[NFC_TXT]; } kb;   /* w: SYSTEM › WI-FI's fields (KW_*), 0 = a preset's text */
+enum { KC_OFF=0, KC_ONE, KC_LOCK };   /* kb.caps: ⇧ off / the next letter only / every letter */
+#define KB_CAPS_MS 500      /* a second tap on ⇧ within this: capitals stay on */
+enum { KW_NONE=0, KW_PSK, KW_NAME };   /* issue #52: the keyboard types a Wi-Fi password, or a network's name (OTHER NETWORK) */
 static struct { int f, v, v0; } pn;
 static struct { int del, up; ms_t t0; } pm;   /* MORE: DELETE / UPDATE armed (a second tap does it) since t0 */
 #define PM_BOUNCE_MS 400        /* a second tap sooner than this is the same touch bouncing, not a confirmation */
@@ -7494,6 +7544,24 @@ static void pi_end_step(ms_t now,int p){
     if(pie.t_ext>=0&&now-pie.t_ext>=PI_OK_MS){ pie.active=0; pie.n_ok++; bp_ext=1; return; }         /* the chip says EXTRACTION */
     if((wq.seq!=pie.seq&&wq.result==WR_FAIL&&!wq_busy())||now-pie.t_req>=STOP_CONFIRM_MS){ pie.active=0; pie.n_fail++; toast_show(TR(TX_T_PI_FAIL),C_ERR,now); }
 }
+/* PRE-INFUSION = AUTO: END by itself once PRE-INF. WEIGHT of coffee is in the cup for FD_HOLD_MS. The zero is our own: in the UART recordings the brew
+ * scale rests up to 0.9 g below 0 during pre-infusion and wobbles +-0.6 g, so it is the mean of the 2nd second, when the pump has settled. A step of
+ * PA_JUMP10 or more between two readings is a cup that was put down, bumped or lifted, not coffee: a new zero. Whatever goes wrong here
+ * (no reading, no coffee), the button and the controller's own PI_MANUAL_S are still there. */
+#define PA_JUMP10 30
+#define PA_SETTLE_MS 1000
+static struct { ms_t t0, rx, t_zero, t_cand; int last, n, sum; } pia={-1,-1,-1,-1,0,0,0};
+static void pi_auto_step(ms_t now,int p){
+    if(p!=PH_PRE||!pi_auto()||pie.active||ro_mode||!reg_seen[39]||last_rx_ms==pia.rx) return;
+    int w=s16(39); pia.rx=last_rx_ms;
+    if(act.t_act0!=pia.t0||abs(w-pia.last)>=PA_JUMP10||(!pia.n&&now-pia.t_zero>=2*PA_SETTLE_MS)){ pia.t0=act.t_act0; pia.t_zero=now; pia.t_cand=-1; pia.n=pia.sum=0; }
+    pia.last=w;
+    if(now-pia.t_zero<PA_SETTLE_MS) return;
+    if(now-pia.t_zero<2*PA_SETTLE_MS){ pia.sum+=w; pia.n++; return; }
+    if(w*pia.n-pia.sum<sv(S_PIWT)*pia.n){ pia.t_cand=-1; return; }
+    if(pia.t_cand<0) pia.t_cand=now;
+    if(now-pia.t_cand>=FD_HOLD_MS) pi_end_request(now);
+}
 /* stop by time: the STOP at the set time, and afterwards the controller words put back to what stock leaves there (word 5 / 13 = 60,
  * word 23 = BREW WEIGHT) — so a grind or brew started on the machine, or by the stock UI, never meets a short backstop or a 99 g target */
 static void tm_step(ms_t now,int p){
@@ -7514,7 +7582,7 @@ static void tm_step(ms_t now,int p){
     }
 }
 static void log_open(ms_t now); static void log_enter(int from,int anim,ms_t now);
-static void kb_open(int f,int sel,int ret,ms_t now); static void kb_key(int k,ms_t now); static int kb_is_key(int t); static void wv_open(ms_t now); static void wv_close(ms_t now); static void wv_undo(ms_t now);
+static void kb_open(int f,int sel,int ret,ms_t now); static void kb_key(int k,ms_t now); static int kb_is_key(int t); static void wf_kb(int w,ms_t now); static void wv_open(ms_t now); static void wv_close(ms_t now); static void wv_undo(ms_t now);
 static void pe_apply(ms_t now); static void pm_open(ms_t now); static void pm_tap(int t,ms_t now); static void pn_open(int f,ms_t now); static void pn_save(ms_t now); static void pe_new(ms_t now);
 static void pdet_tap(int f,ms_t now); static void pick_tap(int a,ms_t now); static void wl_tap(int a,ms_t now);
 static void activate(int t,ms_t now){
@@ -7560,6 +7628,7 @@ static void activate(int t,ms_t now){
     if(t==T_GRAPH){ cd.raw=!cd.raw; hf.ok=0; return; }          /* display only — no config, no frames, forgotten on restart */
     if(t==T_OTAI){ x_back=X_SWITCH; sys_open(X_OTA,now); return; }                 /* issue #43: why to set BOOT UI before a stock update */
     if(t==T_CANCEL&&view==V_SYS&&x_back>=0&&(xsel==X_OTA||xsel==X_BOOTUI||xsel==X_NFCB||xsel==X_WIFIC||(xsel==X_KBD&&kb.w))){   /* SYSTEM › WI-FI's steps go back to it — or to the network list they came from */
+        if(wz.typed&&(xsel==X_WIFIC||(xsel==X_KBD&&kb.w==KW_PSK))){ wf_scrub(); wf_kb(KW_NAME,now); return; }   /* a typed name is not lost: back to it */
         if(wz.list&&(xsel==X_WIFIC||xsel==X_KBD)){ wf_scrub(); sys_close(now); return; }
         sys_back(now); return; }
     if(t==T_CANCEL){ if(view==V_SYS&&xsel==X_DATE){ dte_close(now); return; } if(view==V_SYS){ sys_close(now); return; } if(!sav.active) detail_close(now); return; }
@@ -8094,7 +8163,7 @@ static void di_commit(DiBean*b,int trims){
 /* a brew has ended and its weight has settled (di.ps): judge it, keep it, advise */
 static void di_shot_done(ms_t now){
     di.pend=0; di.last.on=0; di.arm=0;
-    if(di.mode==DIM_OFF||di.pwhy==DW_TIME) return;                    /* a brew by time stops at its time: nothing to judge; MANUAL pre-infusion: its length differs from shot to shot */
+    if(di.mode==DIM_OFF||di.pwhy==DW_TIME) return;                    /* a brew by time stops at its time: nothing to judge; MANUAL or AUTO pre-infusion: its length differs from shot to shot */
     if(!tagap.active&&!sav.active&&view!=V_DETAIL) di_layer();        /* not while SET[] is being replaced / saved / edited: the shot is the bean's it was pulled with */
     DiBean*b=di_get(di.cur); memset(&di.last,0,sizeof di.last);
     di.last.on=1; snprintf(di.last.id,sizeof di.last.id,"%s",di.cur); di.last.s=di.ps; di.last.pre=b->p; di_cfg(&di.last.c,now);
@@ -8167,7 +8236,7 @@ static void di_apply(int on){                                        /* APPLY / 
 static void di_reset(ms_t now){                                      /* a new bag: the bean starts over (two taps) */
     if(!di.arm){ di.arm=1; di.t_arm=now; static_dirty=1; return; }
     DiBean*b=di_find(di.cur);
-    if(b&&b->bag.lot){ b->p=(DiP){0}; b->restore_key=0; memset(b->restored,0,sizeof b->restored); b->bag.n=0; b->bag.offset=b->bag.grind=b->bag.count=0; }
+    if(b&&b->bag.lot){ b->p=(DiP){0}; di_forget_restore(b); b->bag.n=0; b->bag.offset=b->bag.grind=b->bag.count=0; }
     else if(b) di_drop(b);
     di.last.on=0; di.arm=0; static_dirty=1;
     int ok=di_save(); toast_show(TR(ok?TX_DI_T_RESET:TX_T_OWN_NOFILE),ok?C_OK:C_WARN,now);
@@ -8190,7 +8259,7 @@ static void di_preset_save(ms_t now){
         if(!tagl.has[k]) tagl.base[k]=SET[si].val-di.app[k];
         tagl.has[k]=1; tagl.val[k]=SET[si].val; di.app[k]=0; }
     tagl.card.pw=c.pw; tagl.card.bt=c.bt; tagl.card.bw=c.bw; tagl.card.gs=c.gs; ok&=pre_save();
-    DiBean*b=di_find(di.cur); if(b){ for(int k=0;k<NTF;k++) if(tag_ok(&c,k)) b->p.trim[k]=0; b->p.rec=0; b->restore_key=0; memset(b->restored,0,sizeof b->restored); }
+    DiBean*b=di_find(di.cur); if(b){ for(int k=0;k<NTF;k++) if(tag_ok(&c,k)) b->p.trim[k]=0; b->p.rec=0; di_forget_restore(b); }
     if(di.last.on) for(int k=0;k<NTF;k++) if(tag_ok(&c,k)) di.last.pre.trim[k]=di.last.a.np.trim[k]=0;
     ok&=di_save(); static_dirty=1;
     toast_show(TR(ok?TX_DI_T_PRESET:TX_T_OWN_NOFILE),ok?C_OK:C_WARN,now);
@@ -8380,7 +8449,7 @@ static void tag_next(ms_t now);
  * for this exact preset instead of widening the automatic trim range. */
 static void bag_keep_recipe(DiBean*b,const NfcCard*recipe){
     int i=lib_find_id(b->id);
-    b->restore_key=0; memset(b->restored,0,sizeof b->restored);
+    di_forget_restore(b);
     memset(b->p.trim,0,sizeof b->p.trim);
     if(i<0) return;
     const NfcCard*base=&lib.b[i].c;
@@ -9102,8 +9171,8 @@ static const char*const KB_NUM[3]={"1234567890","-.,/'()!?","+%°:*=_$·"};
 /* issue #52: the Wi-Fi layout — every printable ASCII character, case-sensitive: letters (⇧ = capitals) / 123 / #+= */
 static const char*const KB_WL[2][3]={{"qwertyuiop","asdfghjkl","zxcvbnm"},{"QWERTYUIOP","ASDFGHJKL","ZXCVBNM"}};
 static const char*const KB_WS[2][3]={{"1234567890","-/:;()$&@\"",".,?!'"},{"[]{}#%^*+=","_\\|~<>`",".,?!'"}};
-static const char*kb_row(int m,int r){ if(kb.w) return m?KB_WS[m-1][r]:KB_WL[kb.caps][r]; return m?KB_NUM[r]:KB_ALPHA[ui_lang][r]; }
-static int kb_lim(int f){ if(kb.w) return 63; return f==CT_N1||f==CT_N2?PE_NAME_MAX:PE_LIST_MAX; }
+static const char*kb_row(int m,int r){ if(kb.w) return m?KB_WS[m-1][r]:KB_WL[kb.caps!=KC_OFF][r]; return m?KB_NUM[r]:KB_ALPHA[ui_lang][r]; }
+static int kb_lim(int f){ if(kb.w) return kb.w==KW_NAME?32:63; return f==CT_N1||f==CT_N2?PE_NAME_MAX:PE_LIST_MAX; }
 /* the k-th glyph of a key row (UTF-8), 0 = none */
 static int kb_glyph(int row,int col,char*o){
     const char*s=kb_row(kb.num,row); int c=0;
@@ -9125,7 +9194,7 @@ static Rect kb_key_r(int k){
 static void kb_cap(int k,char*o){ char g[4]; kb_glyph(k/10,k%10,g); snprintf(o,6,"%s%s",kb.w?LC:"",g); }   /* a key's label (Wi-Fi: lower case as typed) */
 static int kb_key_ok(int k){ if(k==KB_SHIFT) return kb.w!=KW_NONE; if(k>=KB_BS) return 1; char g[4]; return kb_glyph(k/10,k%10,g); }
 static int kb_hit(int x,int y){
-    if(kb.w&&x>=354&&x<418&&y>=KB_FY-8&&y<KB_FY+52) return T_KREV;                    /* issue #52: the eye at the password field's right end */
+    if(kb.w==KW_PSK&&x>=354&&x<418&&y>=KB_FY-8&&y<KB_FY+52) return T_KREV;                    /* issue #52: the eye at the password field's right end */
     for(int k=0;k<KB_N;k++){ if(!kb_key_ok(k)) continue; Rect r=kb_key_r(k); if(x>=r.x0-2&&x<r.x1+2&&y>=r.y0-4&&y<r.y1+4) return T_KEY0+k; }
     return T_NONE;
 }
@@ -9164,21 +9233,26 @@ static void kb_done(ms_t now){
 static void kb_key(int k,ms_t now){
     if(k==KB_DONE){ kb_done(now); return; }
     if(k==KB_MODE){ kb.num=!kb.num; return; }                                                       /* the Wi-Fi layout: letters <-> 123 */
-    if(k==KB_SHIFT){ if(!kb.num) kb.caps=!kb.caps; else kb.num=kb.num==1?2:1; return; }              /* ⇧ (stays until tapped again) / #+= / 123 */
+    if(k==KB_SHIFT&&kb.num){ kb.num=kb.num==1?2:1; return; }                                         /* #+= / 123 */
+    if(k==KB_SHIFT){                                                                                /* ⇧: one capital; two quick taps: capitals until it is tapped again */
+        if(kb.caps==KC_OFF){ kb.caps=KC_ONE; kb.t_caps=now; } else kb.caps=kb.caps==KC_ONE&&now-kb.t_caps<=KB_CAPS_MS?KC_LOCK:KC_OFF;
+        return; }
     if(k==KB_BS){ kb_bs(); return; }
     if(k==KB_SP){ kb_type(" ",now); return; }
     char g[4]; if(kb_glyph(k/10,k%10,g)) kb_type(g,now);
+    if(!kb.num&&kb.caps==KC_ONE) kb.caps=KC_OFF;                                                    /* that was the one capital */
 }
 /* ---- issue #52: SYSTEM › WI-FI. The network the display joins: shown with its live state (net.*), changed in two keyboard steps
- * (NETWORK NAME, PASSWORD) and a CONNECT TO confirmation. CONNECT writes ssid + password + wifionoff = 1 to config.json the way stock's
+ * (NETWORK NAME — only for OTHER NETWORK — and PASSWORD) and a CONNECT TO confirmation. CONNECT writes ssid + password + wifionoff = 1 to config.json the way stock's
  * Wi-Fi page saves them (cfg_set_wifi: one atomic write) and hands it to the watchdog (net_apply: RECONFIGURE a live supplicant, or a
  * bring-up). The password is only on screen while it is typed; it is wiped from memory after CONNECT / BACK. ---- */
 static void wf_scrub(void){ volatile char*p=wz.psk; for(size_t i=0;i<sizeof wz.psk;i++) p[i]=0; if(kb.w==KW_PSK){ p=kb.t; for(size_t i=0;i<sizeof kb.t;i++) p[i]=0; } }
 static void wf_enter(void){ wf_scrub(); net_cfg_load(); net.wst=NW_NONE; }   /* the state is only polled while the view is open: an old one says nothing */
-static void wf_kb(ms_t now){                          /* the password, typed fresh (never pre-filled) */
-    memset(&kb,0,sizeof kb); kb.w=KW_PSK; kb.ret=-1;
+static void wf_kb(int w,ms_t now){                    /* the password, typed fresh (never pre-filled) / the name of OTHER NETWORK (kept on the way back) */
+    memset(&kb,0,sizeof kb); kb.w=w; kb.ret=-1; if(w==KW_NAME) snprintf(kb.t,sizeof kb.t,"%s",wz.ssid);
     sys_open(X_KBD,now); x_back=X_WIFI;
 }
+static void wf_other(ms_t now){ wf_kb(KW_NAME,now); }   /* the notice's CONTINUE */
 /* CHANGE / SET UP: the networks in range */
 static void wf_change(ms_t now){
     if(ui_moving()) return;
@@ -9193,16 +9267,18 @@ static void wl_close(ms_t now){
     view=V_SYS; xsel=X_WIFI; x_back=-1; x_edit=x_orig=bs.flag; garc.f_d=0; go_page(PG_SYS,-1,now);
 }
 /* a network in range: secured -> its password, open -> CONNECT TO; WEP / WPA3-only / 802.1X cannot be saved (the conf file is WPA-PSK
- * or none, as stock's) */
+ * or none, as stock's). OTHER NETWORK (a = -1): a notice (the stock UI does not reconnect to a hidden network), its name, then its password (empty = an open network) */
 static void wl_tap(int a,ms_t now){
-    if(a<0||a>=wl.n) return;
+    if(a>=wl.n) return;
+    if(a<0){ memset(wz.ssid,0,sizeof wz.ssid); wz.psk[0]=0; wz.typed=1; sys_open(X_WIFIH,now); return; }
     const WNet*w=&wl.b[a];
     if(w->sec==WS_UNSUP){ toast_show(TR(TX_T_WL_UNSUP),C_WARN,now); return; }
-    memset(wz.ssid,0,sizeof wz.ssid); memcpy(wz.ssid,w->ssid,w->len); wz.psk[0]=0;
+    memset(wz.ssid,0,sizeof wz.ssid); memcpy(wz.ssid,w->ssid,w->len); wz.psk[0]=0; wz.typed=0;
     if(w->sec==WS_OPEN){ sys_open(X_WIFIC,now); x_back=X_WIFI; return; }
-    wf_kb(now);
+    wf_kb(KW_PSK,now);
 }
 static void wf_kb_done(ms_t now){
+    if(kb.w==KW_NAME){ if(!kb.t[0]){ kb.t_full=now; return; } snprintf(wz.ssid,sizeof wz.ssid,"%.32s",kb.t); wf_kb(KW_PSK,now); return; }
     if(net_wifi_check((int)strlen(wz.ssid),kb.t)!=NC_OK){ kb.t_full=now; toast_show(TR(TX_T_WF_PSKLEN),C_WARN,now); return; }
     snprintf(wz.psk,sizeof wz.psk,"%s",kb.t); { volatile char*p=kb.t; for(size_t i=0;i<sizeof kb.t;i++) p[i]=0; } kb.pre[0]=0;
     sys_open(X_WIFIC,now); x_back=X_WIFI;
@@ -9211,6 +9287,7 @@ static void wf_connect(ms_t now){
     if(ro_mode){ toast_show(TR(TX_G_RO),C_WARN,now); return; }
     if(net_wifi_check((int)strlen(wz.ssid),wz.psk)!=NC_OK){ x_back=-1; wz.list=0; wl.on=0; page=PG_SYS; sys_open(X_WIFI,now); return; }
     if(!cfg_set_wifi(wz.ssid,wz.psk)){ toast_show(TR(TX_T_WF_ERR),C_ERR,now); fprintf(stderr,"merakiplus: WI-FI: %s\n",cfg_err); return; }
+    if(!net_hidden_save(wz.ssid,wz.typed)){ toast_show(TR(TX_T_WF_ERR),C_ERR,now); fprintf(stderr,"merakiplus: WI-FI: cannot write " NET_HIDDEN "\n"); return; }
     wf_scrub(); memset(wz.ssid,0,sizeof wz.ssid); wz.list=0; wl.on=0; net_apply(now);   /* the name lives on in config.json, not in the wizard */
     x_back=-1; page=PG_SYS; sys_open(X_WIFI,now); toast_show(TR(TX_T_WF_SAVED),C_OK,now);   /* the view over SYSTEM again (not over the list) */
 }
@@ -9817,9 +9894,10 @@ static void home_model(ms_t now){
         else if(wm) snprintf(m->sub,sizeof m->sub,"%s",TR(TX_H_WATER_MAN));
         else if((e==PH_PRE||e==PH_EXT)&&shot_dose10(now)>0){ int d=shot_dose10(now); fmt_fix(b,sizeof b,(tgt*10+d/2)/d,1); snprintf(m->sub,sizeof m->sub,TR(TX_H_AUTOSTOP_R),a,b); }   /* + the recipe's ratio */
         else snprintf(m->sub,sizeof m->sub,TR(TX_H_AUTOSTOP_G),a);
+        int pau=ph==PH_PRE&&pi_auto(); if(pau){ fmt_fix(b,sizeof b,sv(S_PIWT),1); snprintf(m->sub,sizeof m->sub,TR(TX_H_PI_AUTO),b); }   /* AUTO: what pre-infusion is waiting for */
         float fr=tgt>0? (float)w/tgt : 0;
         int t10=e==PH_GRIND?(grind_by_time()?sv(S_GRINDTIME):0):((e==PH_PRE||e==PH_EXT)&&brew_by_time()?sv(S_BREWTIME):0);   /* stop by time */
-        if(t10>0){ fr=(float)el/((float)t10*100.f); if(ph!=PH_DONE){ fmt_fix(a,sizeof a,t10,1); snprintf(m->sub,sizeof m->sub,TR(TX_H_AUTOSTOP_S),a); } }   /* the ring = time / set time */
+        if(t10>0){ fr=(float)el/((float)t10*100.f); if(ph!=PH_DONE&&!pau){ fmt_fix(a,sizeof a,t10,1); snprintf(m->sub,sizeof m->sub,TR(TX_H_AUTOSTOP_S),a); } }   /* the ring = time / set time */
         if(e==PH_PRE||e==PH_EXT){
             m->gf=clampf(fr/1.15f,0,1); m->gmark=1/1.15f; ss=SS_BREW;   /* the gauge = weight / target, as for grind and water (word 51 is power, not pressure: issue #22) */
             snprintf(m->svv[0],16,"%s",tb);
@@ -10134,6 +10212,7 @@ static void ui_update(ms_t now){
     }
     stop_step(now);                                                  /* manual STOP: confirmation / failure */
     pi_end_step(now,p);                                              /* MANUAL pre-infusion: END confirmed / failed */
+    pi_auto_step(now,p);                                             /* AUTO pre-infusion: END by the weight in the cup */
     tm_step(now,p);                                                  /* stop by time: the STOP at the set time, then the words put back */
     clr_step(now); clean_step(now);                                  /* issue #25: the back-flush view's state + nothing stays armed */
     save_step(now);
@@ -10511,7 +10590,7 @@ static void draw_home(ms_t now){
         int sf=sub_font(m); text_c(CX,sf==F_S?sy:sy+2,m->sub,sf,(m->ph==PH_ERROR&&!m->res)?C_ERR:(m->res||phase_active(m->ph)||m->ph==PH_DONE?m->hi:C_TXT2),255); W_end();
     }
     if(m->res){ if(W_begin(W_CHART,R(CX-HINT_W/2,cy,HINT_W,ch),hi(hi(hi(hi(hi(hi(H0,0x5E5),(int)sres.n_cap),sres.n),sres.kind*8+sres.sk),(int)m->hi),gc))){ sr_chart(R(118,cy,244,ch)); W_end(); } }   /* issue #15: the frozen curve */
-    else if(pi_end_shown(now)){                                       /* MANUAL pre-infusion: the button in the chart's place */
+    else if(pi_end_shown(now)){                                       /* MANUAL, AUTO pre-infusion: the button in the chart's place */
         if(W_begin(W_CHART,R(CX-HINT_W/2,cy,HINT_W,ch),hi(hi(hi(H0,0x91E),pressed(T_PIEND)),ui_lang))){
             uint32_t ac=ph_hi(PH_PRE); rrect(PI_X0,PI_Y0,PI_W,PI_H,PI_H/2.f,mix(C_SURF3,ac,150),255);
             rrect(PI_X0+2,PI_Y0+2,PI_W-4,PI_H-4,PI_H/2.f-2,mix(C_SURF,ac,pressed(T_PIEND)?90:44),255);
@@ -10991,10 +11070,11 @@ static void row_pf(int y,int pr,int f){
     text_at(380,y+19,">",F_XS,C_TXT3,255);
 }
 /* issue #52: a network in range — its name (green with a check: the saved one), a padlock when it has a password, four signal bars;
- * WEP / WPA3-only / 802.1X greyed with NOT SUPPORTED */
+ * WEP / WPA3-only / 802.1X greyed with NOT SUPPORTED; a = -1: OTHER NETWORK */
 static void row_net(int y,int pr,int a){
     rrect_g(72,y,336,ROW_H,16,pr?C_SURF3:C_SURF2,pr?C_SURF2:C_SURF,255);
-    if(a<0||a>=wl.n) return;
+    if(a<0){ text_at(94,y+18,TR(TX_WL_OTHER),F_S,C_TXT,255); text_at(380,y+19,">",F_XS,C_TXT3,255); return; }
+    if(a>=wl.n) return;
     const WNet*w=&wl.b[a]; int un=w->sec==WS_UNSUP, cur=net.ssid_n==w->len&&!memcmp(net.ssid,w->ssid,w->len);
     int rx=un?386-text_w(TR(TX_WL_UNSUP),F_XS)-12:(w->sec==WS_PSK?340:362);
     char t[48]; wf_vis(w->ssid,w->len,t,sizeof t,F_S,rx-94-(cur?28:0));
@@ -11192,14 +11272,14 @@ static void presets_empty(int y){
     text_c(CX,y+136,TR(TX_PR_EMPTY1),F_S,C_TXT2,255); text_c(CX,y+159,TR(TX_PR_EMPTY2),F_XS,C_TXT2,255); text_c(CX,y+176,TR(TX_PR_EMPTY3),F_XS,C_TXT3,255);   /* the last line ends above the list's bottom fade */
 }
 /* the field's text as on screen: a Wi-Fi password is one * per character (also the SIM's state: a password is never logged) */
-static const char* kb_shown(void){ static char o[NFC_TXT+2]; if(!kb.w) return kb.t; int k=0; for(;kb.t[k]&&k<(int)sizeof o-1;k++) o[k]='*'; o[k]=0; return o; }
+static const char* kb_shown(void){ static char o[NFC_TXT+2]; if(kb.w!=KW_PSK) return kb.t; int k=0; for(;kb.t[k]&&k<(int)sizeof o-1;k++) o[k]='*'; o[k]=0; return o; }
 /* X_KBD: label · counter / the field / the keys (+ the pressed key, enlarged above the finger) */
 static void draw_kbd(ms_t now){
     draw_backch();
     int lim=kb_lim(kb.f), ng=utf8_glyphs(kb.t), full=now-kb.t_full<1500, tfull=full&&!kb_fits(kb.t)?0:full;
-    const char*lab=kb.w?TR(TX_WF_K_PSK):TR(kb.f==CT_N1?TX_PF_N1:(kb.f==CT_N2?TX_PF_N2:PF_TX[kb.f<=CT_O3?PF_O1+(kb.f-CT_O1):PF_F1+(kb.f-CT_F1)]));
-    int wv=kb.w!=KW_NONE, rv=wv&&kb.rev, ep=wv&&tch.down&&!tch.moved&&tch.target==T_KREV;
-    char ds[NFC_TXT+4]; if(rv) snprintf(ds,sizeof ds,LC "%s",kb.t); else snprintf(ds,sizeof ds,"%s",kb_shown());   /* issue #52: a Wi-Fi password shows * until the eye is tapped (then lower case as typed) */
+    const char*lab=kb.w?TR(kb.w==KW_NAME?TX_WF_K_NAME:TX_WF_K_PSK):TR(kb.f==CT_N1?TX_PF_N1:(kb.f==CT_N2?TX_PF_N2:PF_TX[kb.f<=CT_O3?PF_O1+(kb.f-CT_O1):PF_F1+(kb.f-CT_F1)]));
+    int wv=kb.w==KW_PSK, rv=wv&&kb.rev, ep=wv&&tch.down&&!tch.moved&&tch.target==T_KREV;
+    char ds[NFC_TXT+4]; if(rv||kb.w==KW_NAME) snprintf(ds,sizeof ds,LC "%s",kb.t); else snprintf(ds,sizeof ds,"%s",kb_shown());   /* issue #52: a Wi-Fi password shows * until the eye is tapped (then lower case as typed) */
     char cnt[32]; snprintf(cnt,sizeof cnt,TR(TX_KB_MAX),ng,lim); int tagfull=tfull&&ng<lim&&kb.t[0]&&!kb.sel;
     if(W_begin(W_DCHG,R(56,72,368,KB_FY+46-72),hi(hi(hi(hs(hs(H0,kb.t),cnt),kb.sel*4+full*2+tagfull),ui_lang),kb.f+16*kb.w+64*rv+128*ep))){
         text_at(88,KB_FY-17,lab,F_XS,C_TXT3,255);
@@ -11219,16 +11299,18 @@ static void draw_kbd(ms_t now){
             if(!rv){ capsule(ex-9,ey-9,ex+9,ey+9,2.8f,ep?C_SURF:C_SURF2,255); capsule(ex-9,ey-9,ex+9,ey+9,1.1f,ec,255); } }
         W_end();
     }
-    int pk_=tch.down&&!tch.moved&&kb_is_key(tch.target)?tch.target-T_KEY0:-1, dok=kb.w==KW_PSK?1:!(kb.f==CT_N1&&!kb.t[0]);
-    if(W_begin(W_DHERO,R(18,KB_FY+46,444,KB_Y0+4*KB_RP-(KB_FY+46)),hi(hi(hi(hi(hi(H0,pk_),kb.num),dok),ui_lang),kb.w*2+kb.caps))){
+    int pk_=tch.down&&!tch.moved&&kb_is_key(tch.target)?tch.target-T_KEY0:-1, dok=kb.w==KW_PSK||kb.t[0]||(!kb.w&&kb.f!=CT_N1);
+    if(W_begin(W_DHERO,R(18,KB_FY+46,444,KB_Y0+4*KB_RP-(KB_FY+46)),hi(hi(hi(hi(hi(H0,pk_),kb.num),dok),ui_lang),kb.w*4+kb.caps))){
         for(int k=0;k<KB_N;k++){ if(!kb_key_ok(k)) continue; Rect r=kb_key_r(k); int w=r.x1-r.x0, h=r.y1-r.y0, p=k==pk_, cx=(r.x0+r.x1)/2;
             if(k==KB_DONE){ if(dok) draw_pill_btn(r,TR(TX_KB_DONE),F_XS,rgb(250,204,140),rgb(232,174,100),C_ACCD,p); else draw_pill_btn(r,TR(TX_KB_DONE),F_XS,C_SURF2,C_SURF,C_DIS,0); continue; }
-            int on=k==KB_SHIFT&&!kb.num&&kb.caps;                                                     /* ⇧ held on: lit like a pressed key */
-            rrect_g(r.x0,r.y0,w,h,9,k>=KB_BS?C_SURF2:C_SURF3,k>=KB_BS?C_SURF:C_SURF2,255); if(p||on) rrect(r.x0,r.y0,w,h,9,C_ACC,on&&!p?70:110);   /* the key under the finger: lit */
+            int cap=k==KB_SHIFT&&!kb.num?kb.caps:KC_OFF, in=cap?3:0;                                  /* ⇧: a ring for one capital, a filled key while they stay on */
+            if(cap) rrect(r.x0,r.y0,w,h,9,C_ACC,255);
+            if(cap!=KC_LOCK) rrect_g(r.x0+in,r.y0+in,w-2*in,h-2*in,9-in,k>=KB_BS?C_SURF2:C_SURF3,k>=KB_BS?C_SURF:C_SURF2,255); if(p) rrect(r.x0,r.y0,w,h,9,C_ACC,110);   /* the key under the finger: lit */
             int cy=r.y0+h/2;
             if(k==KB_BS){ capsule(cx-8,cy,cx-3,cy-6,1.4f,C_TXT,255); capsule(cx-8,cy,cx-3,cy+6,1.4f,C_TXT,255); capsule(cx-3,cy-6,cx+9,cy-6,1.4f,C_TXT,255); capsule(cx-3,cy+6,cx+9,cy+6,1.4f,C_TXT,255);
                 capsule(cx+9,cy-6,cx+9,cy+6,1.4f,C_TXT,255); capsule(cx+1,cy-3,cx+6,cy+3,1.1f,C_TXT,255); capsule(cx+6,cy-3,cx+1,cy+3,1.1f,C_TXT,255); }
-            else if(k==KB_SHIFT&&!kb.num){ uint32_t c=kb.caps?C_ACC:C_TXT;                                   /* ⇧: an outlined arrow */
+            else if(k==KB_SHIFT&&!kb.num){ uint32_t c=cap==KC_LOCK?C_ACCD:(cap?C_ACC:C_TXT);                /* ⇧: an outlined arrow, with a bar under it while capitals stay on */
+                if(cap==KC_LOCK) capsule(cx-6,cy+13,cx+6,cy+13,1.4f,c,255);
                 capsule(cx,cy-9,cx-8,cy,1.4f,c,255); capsule(cx,cy-9,cx+8,cy,1.4f,c,255); capsule(cx-8,cy,cx-4,cy,1.4f,c,255); capsule(cx+8,cy,cx+4,cy,1.4f,c,255);
                 capsule(cx-4,cy,cx-4,cy+8,1.4f,c,255); capsule(cx+4,cy,cx+4,cy+8,1.4f,c,255); capsule(cx-4,cy+8,cx+4,cy+8,1.4f,c,255); }
             else if(k==KB_SHIFT) text_c(cx,cy-(int)FS[F_XS].cap/2,kb.num==1?"#+=":"123",F_XS,C_TXT2,255);
@@ -11593,11 +11675,16 @@ static float clean_cyc(ms_t now,int ms){ return (float)((now-cln.t_st)%ms)/(floa
 typedef struct { const char*title,*sub,*hero,*status,*note,*l1,*l2,*ok,*cancel; uint32_t c_status,c_note,c_l1; } SysT;
 static void wf_text(SysT*t){
     static char hv[64], cs[48];
+    if(xsel==X_WIFIH){
+        t->title=TR(TX_WH_TITLE); t->sub=TR(TX_WH_SUB); t->hero=TR(TX_BN_OURS); t->ok=TR(TX_RM_B); t->cancel=TR(TX_B_BACK);
+        t->status=TR(TX_WH_ST); t->c_status=C_TXT2; t->note=TR(TX_WH_NOTE); t->c_note=C_WARN; t->l1=""; t->l2="";
+        return;
+    }
     if(xsel==X_WIFIC){
         wf_vis(wz.ssid,(int)strlen(wz.ssid),hv,sizeof hv,F_M,296);
         t->title=TR(TX_WF_C_TITLE); t->sub=""; t->hero=hv; t->ok=TR(TX_WF_B_CONNECT); t->cancel=TR(TX_B_BACK);
         if(wz.psk[0]){ snprintf(cs,sizeof cs,TR(TX_WF_C_PSK),(int)strlen(wz.psk)); t->status=cs; } else t->status=TR(TX_WF_C_OPEN);
-        t->c_status=C_TXT2; t->note=TR(TX_WF_C_NOTE); t->c_note=C_TXT3; t->l1=TR(TX_WF_C_F1); t->l2=TR(TX_WF_C_F2); t->c_l1=C_TXT3;
+        t->c_status=C_TXT2; t->note=TR(TX_WF_C_NOTE); t->c_note=C_TXT3; t->l1=TR(TX_WF_C_F1); t->l2=TR(wz.typed?TX_WF_C_F2T:TX_WF_C_F2); t->c_l1=C_TXT3;
         return;
     }
     t->title=TR(TX_WF_TITLE); t->sub=TR(TX_WF_SUB); t->cancel=TR(TX_B_BACK);
@@ -11679,7 +11766,7 @@ static void sys_text(SysT*t){
         t->note=TR(lk?lk:TX_UPD_CONSENT); t->c_note=lk?C_WARN:C_TXT2;
         t->l1=TR(TX_UPD_F1); t->l2=TR(TX_UPD_F2);
     } else if(xsel==X_UPDI){                        /* the install view: notes + the user's choice */
-        static char tt[64],pg[96]; char v[24],c[24]; int lk=upd_lock_tx(1);
+        static char tt[64],pg[96],v[24]; char c[24]; int lk=upd_lock_tx(1);
         if(upd_avail()) snprintf(v,sizeof v,"V%s",upd.version); else ota_ver(ota.pend,v,sizeof v);
         snprintf(tt,sizeof tt,TR(TX_UPD_I_TITLE),v); t->title=tt;
         snprintf(c,sizeof c,"%s",MERAKIPLUS_VERSION); snprintf(sb,sizeof sb,TR(TX_UPD_I_SUB),c); t->sub=sb;
@@ -11747,7 +11834,7 @@ static void sys_text(SysT*t){
             else { snprintf(sv_,sizeof sv_,TR(TX_RA_S_LEFT),left/60,left%60); t->status=sv_; }
             t->l1=TR(TX_RA_F1_OPEN); t->l2=TR(TX_RA_F2_OPEN);
         }
-    } else if(xsel==X_WIFI||xsel==X_WIFIC){         /* issue #52: SYSTEM › WI-FI */
+    } else if(xsel==X_WIFI||xsel==X_WIFIC||xsel==X_WIFIH){         /* issue #52: SYSTEM › WI-FI */
         wf_text(t);
     } else if(xsel==X_PNUM||xsel==X_PMORE||xsel==X_PWRITE||xsel==X_KBD){   /* the preset editor's views: the preset's name under the title */
         Bean*b=pe_b(); tag_display(b?b->c.t[CT_N1]:"",sb,sizeof sb-4); fit_text(sb,F_XS,300); t->sub=sb; t->cancel=TR(TX_B_CANCEL); t->ok=TR(TX_B_SAVE); t->note=""; t->l1=""; t->l2="";
@@ -12231,7 +12318,7 @@ static void draw_sys(ms_t now){
     if(xsel==X_UPD&&upd_busy()) act_ok=0;          /* a check / download is running */
     if(xsel==X_TAG&&tagap.active) act_ok=0;          /* CoffeeSense NFC: an apply / clear is being pushed */
     if(!one&&W_begin(W_SAVE,R(244,286,136,60),hi(hi(hs(H0,t.ok),pressed(T_SAVE)),act_ok))){
-        if(act_ok) draw_pill_btn(R(248,292,124,48),t.ok,xsel==X_SWITCH||xsel==X_REMOVE||xsel==X_REMOVEC||xsel==X_OTA||xsel==X_UPD||xsel==X_TAG||xsel==X_REMOTE||xsel==X_WIFI||xsel==X_WIFIC?F_XS:F_S,rgb(250,204,140),rgb(232,174,100),C_ACCD,pressed(T_SAVE));
+        if(act_ok) draw_pill_btn(R(248,292,124,48),t.ok,xsel==X_SWITCH||xsel==X_REMOVE||xsel==X_REMOVEC||xsel==X_OTA||xsel==X_UPD||xsel==X_TAG||xsel==X_REMOTE||xsel==X_WIFI||xsel==X_WIFIC||xsel==X_WIFIH?F_XS:F_S,rgb(250,204,140),rgb(232,174,100),C_ACCD,pressed(T_SAVE));
         else draw_pill_btn(R(248,292,124,48),t.ok,xsel==X_UPD||xsel==X_TAG||xsel==X_REMOTE||xsel==X_WIFI||xsel==X_WIFIC?F_XS:F_S,C_SURF2,C_SURF,C_DIS,0);
         W_end();
     }
@@ -13066,6 +13153,67 @@ static void ota_step(ms_t now){
     }
 }
 /* idle = nothing running or about to be sent, no dialog, HOME (or the OFF screen), no sound playing */
+/* ================= hang watchdog =================
+ * The vendor watchdog (/customer/test.sh) only checks that a process named demo_v9 EXISTS, and the launcher's fallback chain
+ * (current -> previous -> the stock UI, merakiplus_boot.c) counts starts that END without having become healthy. A UI that hangs —
+ * alive, but its main loop no longer turns — was therefore neither restarted nor replaced: a frozen screen, and with the boot flag
+ * set also no Wi-Fi and no telnet to repair it with (docs/remote-access.md §3).
+ * So the main loop re-arms a kernel timer on every pass (alarm(2): no thread, nothing to keep in step). A pass takes milliseconds;
+ * when HANG_S seconds go by without one, SIGALRM arrives. The first one only notes it and allows HANG_GRACE_S more: a process that
+ * was stopped and continued (the installer's SIGSTOP-first switch) gets the timer the moment it runs again and must not die of it.
+ * The second one, with no pass in between, ends this process. The vendor watchdog then starts the launcher again, which counts a
+ * failed start (the healthy marker is written by the loop, so a UI that hangs from the start never has one): after three in a row
+ * the previous release runs, after three more the stock UI, with telnet as the firmware has it.
+ * Before it dies it does for the controller what the orderly exit does (issue #25: never leave word 20 = 1 behind), best effort.
+ * alarm() survives execve() and is not inherited by fork(): the one exec of this process (exec-reload) cancels it first. */
+#if defined(DEVICE_RT)||defined(SIM_RT)
+#define HANG_S 20          /* the slowest passes (REMOVE MERAKI+ copying slot B's original, an fsync on a nearly full UBIFS) take a few seconds */
+#define HANG_GRACE_S 5
+#define HANG_LOG "/tmp/merakiplus_hang.log"
+static int hang_s;                                        /* 0 = off */
+static char hang_log[420];                                /* resolved at start: nothing but system calls after the signal */
+static volatile sig_atomic_t hang_strike;
+static void hang_die(void){
+    signal(SIGALRM,SIG_DFL); alarm(2);                    /* should anything below block as well: the default action ends it */
+    int fd=open(hang_log,O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0644);
+    if(fd>=0){
+        char m[96]="merakiplus: the main loop stalled - ending this process (unix time ", d[24]; int n=(int)strlen(m), k=0;
+        long long t=(long long)time(NULL); if(t<0) t=0;
+        do{ d[k++]=(char)('0'+t%10); t/=10; }while(t&&k<20);
+        while(k) m[n++]=d[--k];
+        m[n++]=')'; m[n++]='\n';
+        if(write(fd,m,(size_t)n)<0){}
+        close(fd);
+    }
+    if(clean_live()&&ufd>=0&&!ro_mode){ uint16_t z=0; uint8_t b[16]; int n=build_write(b,20,&z,1); if(write(ufd,b,(size_t)n)<0){} }
+    raise(SIGALRM);                                       /* SIG_DFL and not blocked (SA_NODEFER): ends here, "killed by SIGALRM" */
+    _exit(1);
+}
+static void hang_sig(int s){
+    (void)s;
+    if(!hang_strike){ hang_strike=1; alarm(hang_s<HANG_GRACE_S?(unsigned)hang_s:HANG_GRACE_S); return; }
+    hang_die();
+}
+static void hang_kick(void){ if(hang_s){ hang_strike=0; alarm((unsigned)hang_s); } }   /* one main-loop pass */
+#ifdef DEVICE_RT
+static void hang_off(void){ if(hang_s) alarm(0); }                                       /* before the exec-reload */
+#endif
+static void hang_init(void){
+#ifdef SIM_RT
+    const char*e=getenv("MERAKIPLUS_SIM_HANG_S"); hang_s=e?atoi(e):0; if(hang_s<1||hang_s>3600) hang_s=0;   /* SIM: only when a test asks */
+#else
+    hang_s=getenv("MERAKIPLUS_NOHANG")?0:HANG_S;          /* MERAKIPLUS_NOHANG=1: a run under a debugger */
+#endif
+    if(!hang_s) return;
+    snprintf(hang_log,sizeof hang_log,"%s",rp(HANG_LOG));
+    struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_handler=hang_sig; sigemptyset(&sa.sa_mask); sa.sa_flags=SA_NODEFER|SA_RESTART;
+    sigaction(SIGALRM,&sa,NULL);
+    hang_kick();
+}
+#else
+#define hang_init()
+#define hang_kick()
+#endif
 static int ota_idle(ms_t now){
     return !switch_guard(now)&&((view==V_MAIN&&page==PG_HOME&&sel<0)||view==V_OFF)&&!ui_moving()&&!tch.down&&snd.pid<=0;
 }
@@ -13091,7 +13239,9 @@ static void ota_reload_step(ms_t now){
     setenv("MERAKIPLUS_LAUNCH","reload",1);
     if(chdir(SLOT_B_MNT)!=0){}
     char*const av[]={"./demo_v9",NULL};
+    hang_off();                            /* alarm() survives execve(): the launcher (or a stock UI it falls back to) must not inherit it */
     execv(SLOT_B_EXE,av);
+    hang_kick();
     boot_log("RELOAD FAILED: %s — this build keeps running",strerror(errno));
     unsetenv("MERAKIPLUS_LAUNCH");
 }
@@ -13340,7 +13490,7 @@ static const char*const STOP_KEY[4]={"grind_stop","brew_stop","water_stop","stea
 /* parity_spec id -> SET[] row (sim_e2e.py checks the table against parity_spec.json + --dump-table) */
 static const struct { const char*id; int idx; } SIM_PARAM[]={
  {"grind_weight",S_GRINDW},{"grind_mode",S_GRINDMODE},{"brew_weight",S_BREWW},{"brew_temp",S_BREWT},
- {"preinfusion_switch",S_PISW},{"preinfusion_time",S_PITIME},{"preinfusion_pressure",S_PIPRESS},{"break_time",S_BREAK},
+ {"preinfusion_switch",S_PISW},{"preinfusion_time",S_PITIME},{"preinfusion_pressure",S_PIPRESS},{"preinfusion_weight",S_PIWT},{"break_time",S_BREAK},
  {"head_temp",S_HEADT},{"steam_milk_target",S_STEAMT},{"steam_gear",S_STEAMG},{"hotwater_weight",S_HOTW},
  {"hotwater_mode",S_HOTMODE},{"hotwater_temp",S_HOTT},{"ui_language",S_UILANG},{"backlight",S_BL},{"volume",S_VOL},
  {"temp_unit",S_TUNIT},{"language",S_LANG},{"hotwater_shortcut",S_HOTSC},{"sumtime",S_DST},{"cleartip",S_CLEARTIP},
@@ -13514,14 +13664,14 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
         jb(&j,",\"unit\":"); jb_s(&j,set_unit(sel)); jb(&j,",\"saved\":"); jb_s(&j,b);
         jb(&j,",\"raw\":%d,\"min\":%d,\"max\":%d,\"step\":%d,\"locked\":%s,\"saving\":%s",edit_val,SET[sel].lo,SET[sel].hi,SET[sel].step,(SET[sel].flags&SF_LOCK)?"true":"false",sav.active?"true":"false");
     } else if(view==V_SYS){
-        static const char*const XK[]={"bootui","switch","exit","updates","install","tag","date","clean","remote","presets","kbd","number","more","write","ota","nfc_beta","wifi","wifi_connect","dial","remove","remove_confirm","bag","new_bag","archive","history","compare","recipe","pick_bag","pick_shot"};
+        static const char*const XK[]={"bootui","switch","exit","updates","install","tag","date","clean","remote","presets","kbd","number","more","write","ota","nfc_beta","wifi","wifi_connect","dial","remove","remove_confirm","wifi_hidden","bag","new_bag","archive","history","compare","recipe","pick_bag","pick_shot"};
         _Static_assert(sizeof XK/sizeof XK[0]==X_PICKSHOT+1,"XK: one key per X_*");
         jb(&j,"\"x\":\"%s\",\"edit\":%d,\"locked\":%s",XK[clampi(xsel,0,X_PICKSHOT)],x_edit,sys_locked()?"true":"false");
-        if(xsel==X_KBD){ jb(&j,",\"kbd\":{\"field\":\"%s\",\"sel\":%s,\"num\":%d,\"caps\":%s,\"text\":",kb.w?"wifi_password":CT_KEY[kb.f],kb.sel?"true":"false",kb.num,kb.caps?"true":"false"); jb_s(&j,kb_shown()); if(kb.w) jb(&j,",\"reveal\":%s",kb.rev?"true":"false"); jb(&j,"}"); }   /* the text stays masked here even when revealed on screen */
+        if(xsel==X_KBD){ jb(&j,",\"kbd\":{\"field\":\"%s\",\"sel\":%s,\"num\":%d,\"caps\":%s,\"caps_lock\":%s,\"text\":",kb.w==KW_NAME?"wifi_name":kb.w?"wifi_password":CT_KEY[kb.f],kb.sel?"true":"false",kb.num,kb.caps?"true":"false",kb.caps==KC_LOCK?"true":"false"); jb_s(&j,kb_shown()); if(kb.w==KW_PSK) jb(&j,",\"reveal\":%s",kb.rev?"true":"false"); jb(&j,"}"); }   /* the text stays masked here even when revealed on screen */
         if(xsel==X_PNUM) jb(&j,",\"number\":{\"field\":%d,\"value\":%d,\"was\":%d}",pn.f,pn.v,pn.v0);
         if(xsel==X_PMORE) jb(&j,",\"more\":{\"delete_armed\":%s,\"update_armed\":%s}",pm.del?"true":"false",pm.up?"true":"false");
         if(xsel==X_PWRITE){ jb(&j,",\"write\":{\"state\":\"%s\",\"uid\":\"%s\",\"kind\":\"%s\",\"n\":%d,\"of\":%d,\"sent\":%s,\"undo\":%s,\"err\":\"%s\",\"roast\":%s}",WV_KEY[wv.st],wv.uid,wv.kind,wv.n,wv.of,wv.sent?"true":"false",wv.st==WV_DONE&&wv.repl?"true":"false",wv.err,wv.rd?"true":"false"); }
-        if(xsel==X_UPD||xsel==X_UPDI||xsel==X_TAG||xsel==X_DATE||xsel==X_CLEAN||xsel==X_REMOTE||xsel==X_PNUM||xsel==X_PWRITE||xsel==X_OTA||xsel==X_SWITCH||xsel==X_REMOVE||xsel==X_REMOVEC||xsel==X_WIFI||xsel==X_WIFIC){ SysT st_; sys_text(&st_); jb(&j,",\"title\":"); jb_s(&j,st_.title); jb(&j,",\"hero\":"); jb_s(&j,st_.hero?st_.hero:"");
+        if(xsel==X_UPD||xsel==X_UPDI||xsel==X_TAG||xsel==X_DATE||xsel==X_CLEAN||xsel==X_REMOTE||xsel==X_PNUM||xsel==X_PWRITE||xsel==X_OTA||xsel==X_SWITCH||xsel==X_REMOVE||xsel==X_REMOVEC||xsel==X_WIFI||xsel==X_WIFIC||xsel==X_WIFIH){ SysT st_; sys_text(&st_); jb(&j,",\"title\":"); jb_s(&j,st_.title); jb(&j,",\"hero\":"); jb_s(&j,st_.hero?st_.hero:"");
             jb(&j,",\"status\":"); jb_s(&j,st_.status?st_.status:""); jb(&j,",\"note\":"); jb_s(&j,st_.note?st_.note:""); jb(&j,",\"ok\":"); jb_s(&j,st_.ok?st_.ok:""); }
     } else if(view==V_MAIN&&pg_list(page)){
         static const char*const SECK[]={"display","clock","schedule","stock","nfc"}; char lv[96]; page_live_text(page,lv,sizeof lv,now);
@@ -13579,7 +13729,7 @@ static void sim_state_emit(ms_t now,int force){   /* force=0: only if the line's
         jb(&j,",\"list\":{\"on\":%s,\"scanning\":%s,\"nowpa\":%s,\"reads\":%d,\"n\":%d,\"names\":[",wl.on?"true":"false",wl.scanning?"true":"false",wl.nowpa?"true":"false",wl.n_read,wl.n);   /* issue #52: the network list as shown */
         for(int i=0;i<wl.n;i++){ char v[48]; wf_vis(wl.b[i].ssid,wl.b[i].len,v,sizeof v,F_S,0); jb(&j,"%s",i?",":""); jb_s(&j,v+1); }
         jb(&j,"],\"sec\":["); for(int i=0;i<wl.n;i++) jb(&j,"%s%d",i?",":"",wl.b[i].sec);
-        jb(&j,"]},\"wizard\":{\"ssid\":"); { char v[48]; wf_vis(wz.ssid,(int)strlen(wz.ssid),v,sizeof v,F_S,0); jb_s(&j,v+1); } jb(&j,",\"psk_len\":%d,\"from_list\":%s}",(int)strlen(wz.psk),wz.list?"true":"false");
+        jb(&j,"]},\"wizard\":{\"ssid\":"); { char v[48]; wf_vis(wz.ssid,(int)strlen(wz.ssid),v,sizeof v,F_S,0); jb_s(&j,v+1); } jb(&j,",\"psk_len\":%d,\"from_list\":%s,\"typed\":%s}",(int)strlen(wz.psk),wz.list?"true":"false",wz.typed?"true":"false");
         jb(&j,"}"); } }
     { char nm[NFC_TXT*2];                                   /* CoffeeSense NFC: helper state, the tag recipe layer, the card on screen */
       jb(&j,",\"nfc\":{\"mode\":\"%s\",\"state\":\"%s\",\"shown\":%s,\"poll\":%s,\"helper_pid\":%d,\"chip\":",NFM_KEY[clampi(nfcc.mode,0,2)],NST_KEY[nfc.st],nfc_shown()?"true":"false",nfc_want_poll(now)?"true":"false",nfc.pid); jb_s(&j,nfc.chip);
@@ -13819,6 +13969,10 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
         int a=js_int(kv,n,"age_s",-1);
         if(a<0||a>24*3600) jb(&j,"{\"ok\":false,\"error\":\"age_s must be 0..86400\"");
         else { idle_t0=now-(ms_t)a*1000; if(!idle_t0) idle_t0=1; jb(&j,"{\"ok\":true,\"idle_s\":%d",a); } }
+    else if(!strcmp(cmd,"hang")){   /* the hang watchdog's test: {"cmd":"hang"[,"ms":N]} — the main loop stalls for N ms (no ms: for good, no reply) */
+        int ms=js_int(kv,n,"ms",0); ms_t end=now_ms()+ms;
+        while(ms<=0||now_ms()<end){ struct timespec sl={0,20*1000*1000}; nanosleep(&sl,NULL); }
+        jb(&j,"{\"ok\":true,\"stalled_ms\":%d",ms); }
     else if(!strcmp(cmd,"touch")){ sim_touch_inject(js_int(kv,n,"x",CX),js_int(kv,n,"y",CY),js_int(kv,n,"ms",80),now); jb(&j,"{\"ok\":true"); }
     else if(!strcmp(cmd,"boot_flag")){                      /* SYSTEM -> BOOT UI -> choose -> SAVE (sys_confirm -> boot_flag_set w/ guard) */
         int want=js_int(kv,n,"value",0)!=0; struct stat st;
@@ -13911,7 +14065,7 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
                     else if(k==KB_SHIFT) snprintf(nm,sizeof nm,"key_shift");
                     else { kb_glyph(k/10,k%10,g); snprintf(nm,sizeof nm,"key_%s",!strcmp(g,"\"")?"quote":(!strcmp(g,"\\")?"backslash":g)); }   /* JSON-safe names */
                     LT_R(nm,r.x0,r.y0,r.x1-r.x0,r.y1-r.y0); }
-                if(kb.w) LT_R("reveal",354,KB_FY-8,64,60); }
+                if(kb.w==KW_PSK) LT_R("reveal",354,KB_FY-8,64,60); }
             else if(view==V_SYS&&xsel==X_PMORE){ static const char*const MN[3]={"update","copy","delete"}; for(int k=0;k<3;k++) LT_R(MN[k],PM_X0,PM_Y0+k*PM_P,PM_W,PM_H); }
             else if(view==V_SYS&&xsel==X_PWRITE){ const char*l,*r; int rt, nb=wv_btns(&l,&r,&rt);
                 if(nb==1) LT_R(rt==T_SAVE?"done":"cancel",170,284+WV_D,140,64); else { int bw=wv_bw(), by=wv_by(); LT_R(wv.st==WV_VERIFY?"replace":"undo",CX-4-bw,by-6,bw,60); LT_R(wv.st==WV_VERIFY?"keep":"done",CX+4,by-6,bw,60); } }   /* the pair as drawn (wide for the replace question) */
@@ -13959,7 +14113,7 @@ static void sim_dispatch(const char*line,char*out,size_t on,ms_t now){
                 static char NET_LT[ROW_MAX][12]; for(int k=0;k<ROW_MAX;k++) snprintf(NET_LT[k],sizeof NET_LT[k],"net_%d",k);   /* issue #52: the network list, net_0 = the first row */   /* pick list rows: opt_0 = own text, opt_1 = none, opt_2.. the options in table order */
                 Row rw[ROW_MAX]; int nr=rows_get(page,rw), vy1=list_vy1(page);
                 for(int k=0;k<nr;k++){ int y=(int)(row_y0(page,k)-scroll[page]); if(y<LIST_VY0-4||y+ROW_H>vy1+4) continue;
-                    LT_R(rw[k].kind==RK_SET?sim_param_id(rw[k].a):(rw[k].kind==RK_SEC?SECK[rw[k].a]:(rw[k].kind==RK_DIAG?"diag":(rw[k].kind==RK_UPD?"updates":rw[k].kind==RK_CLEAN?"clean":rw[k].kind==RK_REMOTE?"remote":rw[k].kind==RK_WIFI?"wifi":rw[k].kind==RK_BEAN?BEAN_LT[(k-(nr&&rw[0].kind==RK_NEW)+ROW_MAX)%ROW_MAX]:rw[k].kind==RK_NEW?"new":rw[k].kind==RK_PF?PFK[clampi(rw[k].a,0,NPF-1)]:rw[k].kind==RK_OPT?OPT_LT[clampi(rw[k].a,0,ROW_MAX-1)]:rw[k].kind==RK_NET?NET_LT[clampi(rw[k].a,0,ROW_MAX-1)]:(rw[k].a==X_BOOTUI?"boot_ui":(rw[k].a==X_TAG?"bean_card":(rw[k].a==X_PRESET?"presets":(rw[k].a==X_REMOVE?"remove":"switch_now"))))))),64,y,352,ROW_H); }
+                    LT_R(rw[k].kind==RK_SET?sim_param_id(rw[k].a):(rw[k].kind==RK_SEC?SECK[rw[k].a]:(rw[k].kind==RK_DIAG?"diag":(rw[k].kind==RK_UPD?"updates":rw[k].kind==RK_CLEAN?"clean":rw[k].kind==RK_REMOTE?"remote":rw[k].kind==RK_WIFI?"wifi":rw[k].kind==RK_BEAN?BEAN_LT[(k-(nr&&rw[0].kind==RK_NEW)+ROW_MAX)%ROW_MAX]:rw[k].kind==RK_NEW?"new":rw[k].kind==RK_PF?PFK[clampi(rw[k].a,0,NPF-1)]:rw[k].kind==RK_OPT?OPT_LT[clampi(rw[k].a,0,ROW_MAX-1)]:rw[k].kind==RK_NET?(rw[k].a<0?"net_other":NET_LT[clampi(rw[k].a,0,ROW_MAX-1)]):(rw[k].a==X_BOOTUI?"boot_ui":(rw[k].a==X_TAG?"bean_card":(rw[k].a==X_PRESET?"presets":(rw[k].a==X_REMOVE?"remove":"switch_now"))))))),64,y,352,ROW_H); }
                 if(pg_feat(page)) LT_R("start",CX-START_HIT_W/2,START_HIT_Y,START_HIT_W,START_HIT_H);
             } else if(page==PG_DIAG){ int py=(int)(DG_GRAPH+12-scroll[PG_DIAG]); if(py-8>=LIST_VY0&&py+36<=LIST_VY1) LT_R("graph",CX-150,py-8,300,44); }
         }
@@ -14130,6 +14284,7 @@ int main(int argc,char**argv){
     if(getenv("MERAKIPLUS_SWITCH_DRY")) sw_dry=1;
     if(getenv("MERAKIPLUS_NOBOOTPUSH")) bp_on=0;
     SIM_ENV
+    hang_init();                           /* from here on: a start or a main loop that stalls ends this process (the launcher's fallback takes over) */
     bs.self_pid=(int)getpid();
     lang_load();                           /* UI language BEFORE the first frame (splash); missing/unreadable/unknown -> English */
     ota_init(now_ms());                    /* release directory, launcher environment, OTA state, vendor-update traces */
@@ -14151,6 +14306,7 @@ int main(int argc,char**argv){
     RL full; full.n=1; full.r[0]=FULL; pres_prev=full;
     while(run){
         ms_t now=now_ms();
+        hang_kick();                       /* the hang watchdog: this pass happened */
         uint8_t b[512]; int n;
         while((n=read(ufd,b,sizeof b))>0) rx_feed(b,n,now);
         rx_feed(b,0,now);                  /* the resync watchdog must also run when nothing arrives */
@@ -14176,7 +14332,7 @@ int main(int argc,char**argv){
         ra_step(now);                      /* remote access: one /proc pass per second (stray telnetd, the window's deadline) */
         net_watch=view==V_SYS&&(xsel==X_WIFI||xsel==X_WIFIC);   /* issue #52: SYSTEM › WI-FI asks wpa_supplicant for its state */
         net_step(now);                     /* non-blocking; does nothing between two probes */
-        wl.on=view==V_MAIN&&page==PG_WLIST; net.scan_want=wl.on; wl_step(now);   /* issue #52: the network list scans only while it is on screen */
+        wl.on=view==V_MAIN&&page==PG_WLIST; net.scan_want=wl.on; if(!tch.down) wl_step(now);   /* issue #52: the network list scans only while it is on screen; OTHER NETWORK must not move under a finger */
 #ifdef DEVICE_RT
         boot_push_step(now);
         repush_step(now);                  /* MCU restart (0x89 again / defaults signature) -> boot push from scratch */
@@ -14192,6 +14348,7 @@ int main(int argc,char**argv){
         }
         struct timespec sl={0, 2*1000*1000}; nanosleep(&sl,NULL);
     }
+    hang_kick();                           /* the orderly exit below gets one full interval too */
     /* run.sh mode: last frame (fb is still open; on a real B->A switch it has already been shown and fb closed) */
     if(view==V_BYE&&fbmem){ tr.type=TR_NONE; tr_was=0; static_dirty=1; force_all=1; ui_frame(now_ms()); }
     if(sw_child) printf(TR(TX_O_SWITCHED),sw_child);
@@ -14259,7 +14416,7 @@ static void sim_run(ms_t ms){
         upd_step(sim_now);                 /* OTA phase 3 (the selftest's fake updater) */
         nfc_step(sim_now);                 /* CoffeeSense NFC (events injected by the selftest) */
         ra_step(sim_now);                  /* remote access (the model) */
-        wl.on=view==V_MAIN&&page==PG_WLIST; net.scan_want=wl.on; wl_step(sim_now);   /* issue #52: the network list (the model's scan) */
+        wl.on=view==V_MAIN&&page==PG_WLIST; net.scan_want=wl.on; if(!tch.down) wl_step(sim_now);   /* issue #52: the network list (the model's scan) */
         sim_last=ui_frame(sim_now);
     }
 }
@@ -15266,6 +15423,12 @@ static void st_net(const char*dir){
     st_net_cfg(cf,1,"Caf\\u00e9",""); net_cfg_load();
     { char b[4096]; int n=net_conf_build(b,sizeof b); md5_hex((const uint8_t*)b,(size_t)n,m);
       st_check("ssid with JSON escape (\\u00e9 -> UTF-8) is written as hex without quotes, open network -> key_mgmt=NONE (105 bytes, md5 c1a621ab…)",net.cfg==NC_OK&&n==105&&!strcmp(m,NETV_OPEN_MD5)); }
+    { char b[4096]; mk_p(root,"/new_customer/merakiplus"); st_net_cfg(cf,1,"TestNet","abcdefgh12"); unlink(rp(NET_HIDDEN)); net_cfg_load(); net_conf_build(b,sizeof b); int ok=!net.hidden&&!strstr(b,"scan_ssid");
+      ok&=net_hidden_save("TestNet",1)&&access(rp(NET_HIDDEN ".tmp"),F_OK)!=0; net_cfg_load(); net_conf_build(b,sizeof b); ok&=net.hidden&&strstr(b,"\n\tssid=\"TestNet\"\n\tscan_ssid=1\n\tpsk=")!=NULL;
+      st_net_cfg(cf,1,"TestNet",""); net_cfg_load(); net_conf_build(b,sizeof b); ok&=net.hidden&&strstr(b,"\n\tscan_ssid=1\n\tkey_mgmt=NONE")!=NULL;
+      st_net_cfg(cf,1,"TestNet2","abcdefgh12"); net_cfg_load(); net_conf_build(b,sizeof b); ok&=!net.hidden&&!strstr(b,"scan_ssid");      /* the stock UI saved another network */
+      st_net_cfg(cf,1,"TestNet","abcdefgh12"); ok&=net_hidden_save("TestNet",0)&&net_hidden_save("TestNet",0); net_cfg_load(); ok&=!net.hidden;
+      st_check("scan_ssid=1 only for the network named in wifi-hidden: no file (an existing config) or another network's name -> no scan_ssid line",ok); }
     { int ok=1;
       st_net_cfg(cf,0,"TestNet","abcdefgh12"); net_cfg_load(); ok&=net.cfg==NC_WIFIOFF;
       st_net_cfg(cf,1,"","abcdefgh12"); net_cfg_load(); ok&=net.cfg==NC_NOSSID;
@@ -15409,6 +15572,16 @@ static void st_wifi(const char*root,const char*cf,const char*conf,const char*lg)
       st_check("WI-FI reasons: only scanning for 15 s -> NETWORK NOT FOUND (CONNECTING before that)",r2);
       st_check("WI-FI reasons: the init script never makes wlan0 -> NO WI-FI MODULE; DIAGNOSTICS' NET line says NO WLAN0",r3);
       st_check("WI-FI: a supplicant that does not answer RECONFIGURE is left alone and asked again every 3 s: it answers -> told once; never -> 5 tries, then the next start (never killed)",r4&&r4b&&r4c); }
+    /* --- a hidden network: only found with scan_ssid=1 in the conf --- */
+    { st_net_cfg(cf,1,NM_HIDDEN,"abcdefgh12"); net_hidden_save(NM_HIDDEN,1); unlink(conf); nm_reset(1); t=T; net_start(t,1); st_net_run(&t,10000); int h1=net.state==NS_UP&&file_has(conf,"scan_ssid=1");
+      /* the stock UI started the supplicant (its network block has no scan_ssid; its udhcpc still runs), then Meraki+ takes over */
+      const char*sc=NETV_HDR "\nnetwork={\n\tssid=\"" NM_HIDDEN "\"\n\tpsk=\"abcdefgh12\"\n\tkey_mgmt=WPA-PSK\n}\n";
+      put_bytes(conf,sc,(int)strlen(sc)); unlink(lg); nm_reset(0); nm.carrier=0; nm.ip=0; nm.gw=0; nm.dhcp_pid=899; nm.nonet=nm_conf_nonet(); t=T; net_start(t,1); st_net_run(&t,7000);
+      int h2=nm.hid&&!nm.carrier&&net.state==NS_CONNECTING&&nm.n_recfg==0; st_net_run(&t,8000); h2&=net.state==NS_UP&&nm.n_recfg==1&&nm.n_wpa==0&&nm.wpa_pid==841&&file_has(conf,"scan_ssid=1")&&file_has(lg,"giving it our");
+      nm_reset(0); nm.ap=0; nm.carrier=0; t=T; net_start(t,1); st_net_run(&t,120000); int h3=nm.n_recfg==1&&nm.n_wpa==0;   /* out of range: told once, not over and over */
+      nm_reset(0); t=T; net_start(t,1); st_net_run(&t,20000); nm.ap=0; nm.carrier=0; st_net_run(&t,60000); h3&=nm.n_recfg==0;   /* it was connected at start: not touched, also not when the network goes away later */
+      net_hidden_save(NM_HIDDEN,0); nm_reset(0); nm.ap=0; nm.carrier=0; t=T; net_start(t,1); st_net_run(&t,120000); int h4=nm.n_recfg==0&&nm.n_wpa==0;   /* not a hidden one, out of range: never told */
+      st_check("WI-FI, a hidden network: joined on a cold start (the conf has scan_ssid=1); a supplicant the stock UI started without it, not joined 8 s after the start, gets our conf and ONE RECONFIGURE -> UP; one that was connected, or has a visible network, is never touched",h1&&h2&&h3&&h4); }
     /* --- the network list with no supplicant: a scan-only start (no network saved), then CONNECT turns it into the real one --- */
     { char lt[96]; uint32_t lc;
       st_net_cfg(cf,1,"",""); unlink(conf); unlink(lg); nm_reset(1); t=T; net_start(t,1); st_net_run(&t,3000);
@@ -16045,8 +16218,8 @@ static void st_v617(void){
     /* ---- (2) reachability with real taps: every setting in <= 3 taps from HOME, and back with the chevron — no frame on the way ---- */
     { int maxt=0, maxd=0, nst0=nfc.st; ok=1; nfc.st=NST_READY;            /* CoffeeSense NFC: a reader answers, so SYSTEM › NFC TAGS is there */
       for(int i=0;i<NSET;i++){ if(i==S_HOTT) continue;
-          st_home(); int taps=0, drags=0, pg=PG_T0+SET[i].tier, kgm=SET[S_GRINDMODE].val, kbm=SET[S_BREWMODE].val;
-          if(i==S_GRINDTIME) SET[S_GRINDMODE].val=2; if(i==S_BREWTIME) SET[S_BREWMODE].val=2;   /* a stop time is a row only in its TIME mode (in the target's place) */
+          st_home(); int taps=0, drags=0, pg=PG_T0+SET[i].tier, kgm=SET[S_GRINDMODE].val, kbm=SET[S_BREWMODE].val, kpm=SET[S_PISW].val;
+          if(i==S_GRINDTIME) SET[S_GRINDMODE].val=2; if(i==S_BREWTIME) SET[S_BREWMODE].val=2; if(i==S_PIWT) SET[S_PISW].val=3;   /* a stop time is a row only in its TIME mode (in the target's place) */
           if(pg_feat(pg)){ tap(ACT_X[pg-PG_GRIND],ACT_Y); taps++; st_settle(); }
           else { tap(CX,PULL_Y+8); taps++; st_settle(); tap(240,row_y0(PG_SYS,sec_of_set(i))+25); taps++; st_settle(); }
           int k=row_find(page,RK_SET,i);
@@ -16054,7 +16227,7 @@ static void st_v617(void){
           for(int q=0;q<8;q++){ int y=row_y0(page,k)-(int)scroll[page]; if(y>=LIST_VY0+10&&y+ROW_H<=list_vy1(page)-10) break; int g[]={240,300, 240,280, 240,200}; st_drag(g,3); sim_run(100); drags++; }
           tap(240,row_y0(page,k)-(int)scroll[page]+25); taps++; st_settle();
           if(!(view==V_DETAIL&&sel==i)){ ok=0; printf("     %s: the row tap did not open its editor (view %d sel %d)\n",TR(SET[i].label),view,sel); }
-          SET[S_GRINDMODE].val=kgm; SET[S_BREWMODE].val=kbm;
+          SET[S_GRINDMODE].val=kgm; SET[S_BREWMODE].val=kbm; SET[S_PISW].val=kpm;
           tap(CX,57); st_settle(); if(!(view==V_MAIN&&page==pg)) ok=0;
           tap(CX,PG_TITLE_Y+6); st_settle(); if(page!=PG_HOME) ok=0;
           if(wq.n||txq_len){ ok=0; printf("     %s: navigating queued/sent a frame\n",TR(SET[i].label)); }
@@ -16991,6 +17164,7 @@ static void st_wifi_ui(const char*dir){
     printf("== selftest: issue #52 — SYSTEM > WI-FI on screen ==\n");
     char kcfg[sizeof cfg_path],kbak[sizeof cfg_bakdir],ksr[sizeof sysroot],cp[340]; strcpy(kcfg,cfg_path); strcpy(kbak,cfg_bakdir); strcpy(ksr,sysroot);
     snprintf(sysroot,sizeof sysroot,"%s/wifiroot",dir); mkdir(sysroot,0755); snprintf(cp,sizeof cp,"%s/appconfigs",sysroot); mkdir(cp,0755);   /* wpa_supplicant.conf lands here */
+    mk_p(sysroot,"/new_customer/merakiplus");                                                                                                  /* and wifi-hidden here */
     snprintf(cp,sizeof cp,"%s/config_wifi.json",dir); copy_file(kcfg,cp); snprintf(cfg_path,sizeof cfg_path,"%s",cp); snprintf(cfg_bakdir,sizeof cfg_bakdir,"%s/wifibak",dir);
     SysT x; char v[64], lt[96];
     /* the row + the view */
@@ -17006,11 +17180,11 @@ static void st_wifi_ui(const char*dir){
     st_settle(); sim_run(3000); c=page_live_text(PG_WLIST,lt,sizeof lt,sim_now);
     static const char*const WANT[7]={"ExampleAP","Caf\xc3\xa9 \"Corner\"","TestNet","Office6E","Campus","OldRouter","Neighbour 2.4"};
     static const unsigned char WSEC[7]={WS_PSK,WS_PSK,WS_OPEN,WS_UNSUP,WS_UNSUP,WS_UNSUP,WS_PSK};
-    int l2=wl.n==7&&page_rows(PG_WLIST)==7; for(int i=0;i<7&&i<wl.n;i++) l2&=!strcmp(wl.b[i].ssid,WANT[i])&&wl.b[i].sec==WSEC[i]&&wl.b[i].len==strlen(WANT[i]);
+    int l2=wl.n==7&&page_rows(PG_WLIST)==8; for(int i=0;i<7&&i<wl.n;i++) l2&=!strcmp(wl.b[i].ssid,WANT[i])&&wl.b[i].sec==WSEC[i]&&wl.b[i].len==strlen(WANT[i]);
     { char f[48]; snprintf(f,sizeof f,TR(TX_WL_FOUND),7); l2&=!strcmp(lt,f); }
     l2&=hit_test(240,(int)(row_y0(PG_WLIST,0)-scroll[PG_WLIST])+25,sim_now)==T_ROW0;
     sim_run(13000); int l3=nm.n_scan==sc0+2&&!strcmp(wl.b[0].ssid,"ExampleAP")&&wl.n==7;
-    st_check("WI-FI CHANGE: the network list (1 NETWORK FOUND from the cache, a scan sent); after the scan 7 names, strongest first, one row per name (two access points = one row), a hidden network left out, escapes undone (UTF-8, quotes); no row to type a name; a new scan every 15 s, the rows do not move",l1&&l2&&l3);
+    st_check("WI-FI CHANGE: the network list (1 NETWORK FOUND from the cache, a scan sent); after the scan 7 names, strongest first, one row per name (two access points = one row), a hidden network left out, escapes undone (UTF-8, quotes), then OTHER NETWORK; a new scan every 15 s, the rows do not move",l1&&l2&&l3);
     /* unsupported security; a secured network -> its password (back = the list); an open one -> CONNECT TO (back = the list) */
     int w0=cfg_writes; st_wl_tap(3);
     int u1=view==V_MAIN&&page==PG_WLIST&&!strcmp(toast.msg,TR(TX_T_WL_UNSUP));
@@ -17030,11 +17204,18 @@ static void st_wifi_ui(const char*dir){
       int all=1; for(int q=32;q<127;q++) if(!seen[q]){ all=0; printf("     '%c' cannot be typed\n",q); }
       kb.num=0; kb.caps=0;
       st_check("WI-FI password keyboard (a secured network from the list): empty; letters (⇧ = capitals) + 123 + #+= reach all 95 printable ASCII characters, no ÆØÅ; every key inside the circle",k1&&all&&in); }
-    /* typing: ⇧ stays on until tapped again, #+= / 123, spaces kept; the field shows one * per character */
-    st_kb_tap(KB_SHIFT); st_kb_tap(st_kb_find("H")); st_kb_tap(st_kb_find("O")); st_kb_tap(KB_SHIFT); st_kb_tap(st_kb_find("m"));
+    /* ⇧: one tap = the next letter only; two quick taps = capitals until it is tapped again; two slow taps = off again */
+    { st_kb_tap(KB_SHIFT); int c1=kb.caps==KC_ONE; st_kb_tap(KB_SP); c1&=kb.caps==KC_ONE; st_kb_tap(KB_MODE); st_kb_tap(st_kb_find("1")); st_kb_tap(KB_MODE); c1&=kb.caps==KC_ONE;
+      st_kb_tap(st_kb_find("A")); c1&=kb.caps==KC_OFF; st_kb_tap(st_kb_find("b")); c1&=!strcmp(kb.t," 1Ab"); kb.t[0]=0;
+      st_kb_tap(KB_SHIFT); st_kb_tap(KB_SHIFT); int c2=kb.caps==KC_LOCK; st_kb_tap(st_kb_find("A")); st_kb_tap(st_kb_find("B")); st_kb_tap(KB_MODE); st_kb_tap(st_kb_find("1")); st_kb_tap(KB_MODE); st_kb_tap(st_kb_find("C")); c2&=kb.caps==KC_LOCK;
+      sim_run(1000); st_kb_tap(KB_SHIFT); c2&=kb.caps==KC_OFF; st_kb_tap(st_kb_find("d")); c2&=!strcmp(kb.t,"AB1Cd"); kb.t[0]=0;
+      st_kb_tap(KB_SHIFT); sim_run(KB_CAPS_MS+100); st_kb_tap(KB_SHIFT); int c3=kb.caps==KC_OFF;
+      st_check("WI-FI keyboard ⇧: one tap = one capital, then lower case again (space and digits do not use it up); two quick taps = capitals until ⇧ is tapped again; a slow second tap = off",c1&&c2&&c3); }
+    /* typing: #+= / 123, spaces kept; the field shows one * per character */
+    st_kb_tap(KB_SHIFT); st_kb_tap(KB_SHIFT); st_kb_tap(st_kb_find("H")); st_kb_tap(st_kb_find("O")); st_kb_tap(KB_SHIFT); st_kb_tap(st_kb_find("m"));
     st_kb_tap(KB_MODE); st_kb_tap(KB_SHIFT); st_kb_tap(st_kb_find("#")); st_kb_tap(KB_SHIFT); st_kb_tap(st_kb_find("1")); st_kb_tap(KB_MODE); st_kb_tap(KB_SP); st_kb_tap(KB_SP);
     int k2=!strcmp(kb.t,"HOm#1  ")&&kb.num==0&&!kb.caps&&!strcmp(kb_shown(),"*******");
-    st_check("WI-FI password: ⇧ stays on until tapped again; 123 / #+= type digits and signs; spaces count (no trimming); the field (and the SIM's state) shows ******* — never the text",k2);
+    st_check("WI-FI password: 123 / #+= type digits and signs; spaces count (no trimming); the field (and the SIM's state) shows ******* — never the text",k2);
     /* the eye at the field's right end: shows the text, hides it again; the SIM's state stays masked */
     { int r0=!kb.rev, clear=1; for(int k=0;k<KB_N;k++){ if(!kb_key_ok(k)) continue; Rect r=kb_key_r(k); if(r.x1>354&&r.x0<418&&r.y0<KB_FY+52) clear=0; }
       tap(385,KB_FY+22); st_settle(); int r1=kb.rev&&!strcmp(kb.t,"HOm#1  ")&&!strcmp(kb_shown(),"*******")&&xsel==X_KBD;
@@ -17066,9 +17247,36 @@ static void st_wifi_ui(const char*dir){
     char cf[400]; snprintf(cf,sizeof cf,"%s/appconfigs/wpa_supplicant.conf",sysroot);
     u2&=view==V_SYS&&xsel==X_WIFI&&cfg_writes==w0+2&&net.ssid_n==14&&!memcmp(net.ssid,WANT[1],14)&&!strcmp(net.psk,"corner-pw1")&&file_has(cf,"ssid=436166c3a920224")&&!strcmp(x.hero,LC "Caf? \"Corner\"");
     st_check("WI-FI CONNECT (a UTF-8 name from the list): config.json holds the name's bytes, wpa_supplicant.conf the hex form (like wpa_config_write_string); shown as 'Caf? \"Corner\"' (one ? per character the font lacks)",u2);
-    /* no supplicant: the list asks the watchdog for one (STARTING WI-FI …, no rows); read-only mode */
+    st_check("WI-FI CONNECT (picked from the list): wpa_supplicant.conf has no scan_ssid line, no wifi-hidden file",file_has(cf,"network={")&&!file_has(cf,"scan_ssid")&&access(rp(NET_HIDDEN),F_OK)!=0);
+    /* OTHER NETWORK: the last row, the name typed, then the password; BACK keeps the name */
+    sys_close(sim_now); st_settle(); sys_open(X_WIFI,sim_now); st_settle(); tap(310,316); st_settle(); sim_run(3000); st_wl_tap(7);
+    sys_text(&x); int a0=view==V_SYS&&xsel==X_WIFIH&&page==PG_WLIST&&x.status==TR(TX_WH_ST)&&x.note==TR(TX_WH_NOTE); tap(168,316); st_settle(); a0&=view==V_MAIN&&page==PG_WLIST; st_wl_tap(7); a0&=xsel==X_WIFIH; tap(310,316); st_settle();
+    { int a1=view==V_SYS&&xsel==X_KBD&&kb.w==KW_NAME&&!kb.t[0]&&page==PG_WLIST&&hit_test(385,KB_FY+22,sim_now)!=T_KREV; st_kb_tap(KB_DONE); st_settle(); a1&=kb.w==KW_NAME;   /* no eye; an empty name goes nowhere */
+      st_kb_tap(KB_SHIFT); { const char*q="Back "; for(;*q;q++){ char g[2]={*q,0}; if(*q==' ') st_kb_tap(KB_SP); else st_kb_tap(st_kb_find(g)); } }
+      st_kb_tap(KB_SHIFT); { const char*q="Room"; for(;*q;q++){ char g[2]={*q,0}; st_kb_tap(st_kb_find(g)); } }
+      a1&=!strcmp(kb.t,NM_HIDDEN)&&!strcmp(kb_shown(),NM_HIDDEN); st_kb_tap(KB_DONE); st_settle(); a1&=kb.w==KW_PSK&&!kb.t[0]&&!strcmp(wz.ssid,NM_HIDDEN);
+      kb_type("a",sim_now); tap(CX,57); st_settle(); int a2=view==V_SYS&&xsel==X_KBD&&kb.w==KW_NAME&&!strcmp(kb.t,NM_HIDDEN)&&!wz.psk[0];
+      for(int i=0;i<40;i++) kb_type("x",sim_now); a2&=strlen(kb.t)==32; while(strlen(kb.t)>strlen(NM_HIDDEN)) kb_bs();
+      tap(CX,57); st_settle(); a2&=view==V_MAIN&&page==PG_WLIST;                                       /* BACK on the name: the list */
+      st_wl_tap(7); tap(310,316); st_settle(); a2&=kb.w==KW_NAME&&!kb.t[0]; kb_type(NM_HIDDEN,sim_now); st_kb_tap(KB_DONE); st_settle();
+      { const char*q="hidden-pw1"; for(;*q;q++){ char g[2]={*q,0}; kb_type(g,sim_now); } } st_kb_tap(KB_DONE); st_settle(); sys_text(&x);
+      int a3=xsel==X_WIFIC&&!strcmp(x.hero,LC NM_HIDDEN)&&x.l2==TR(TX_WF_C_F2T); tap(168,316); st_settle(); a3&=xsel==X_KBD&&kb.w==KW_NAME&&!strcmp(kb.t,NM_HIDDEN)&&!wz.psk[0]&&cfg_writes==w0+2;
+      st_kb_tap(KB_DONE); st_settle(); { const char*q="hidden-pw1"; for(;*q;q++){ char g[2]={*q,0}; kb_type(g,sim_now); } } st_kb_tap(KB_DONE); st_settle(); tap(310,316); st_settle(); net_cfg_load();
+      a3&=view==V_SYS&&xsel==X_WIFI&&cfg_writes==w0+3&&!strcmp(net.ssid,NM_HIDDEN)&&!strcmp(net.psk,"hidden-pw1")&&file_has(cf,"ssid=\"" NM_HIDDEN "\"")&&file_has(cf,"scan_ssid=1");
+      st_check("WI-FI OTHER NETWORK (the last row): first the notice that the stock UI does not reconnect; BACK returns to the list, CONTINUE goes on",a0);
+      st_check("WI-FI OTHER NETWORK: the name is typed in plain text (1..32 characters, no eye), then the password",a1);
+      st_check("WI-FI OTHER NETWORK: BACK on the password returns to the name, kept; BACK on the name to the list",a2);
+      st_check("WI-FI OTHER NETWORK: CONNECT TO shows the name and STOCK UI DOES NOT USE IT; BACK keeps the name and wipes the password; CONNECT saves once, the conf has scan_ssid=1",a3);
+      tap(310,316); st_settle(); sim_run(3000); st_wl_tap(2); tap(310,316); st_settle(); net_cfg_load();
+      st_check("WI-FI: a network picked from the list after a hidden one: the conf has no scan_ssid line, wifi-hidden is gone",cfg_writes==w0+4&&!strcmp(net.ssid,"TestNet")&&!net.hidden&&file_has(cf,"ssid=\"TestNet\"")&&!file_has(cf,"scan_ssid")&&access(rp(NET_HIDDEN),F_OK)!=0);
+      { char hp[420]; snprintf(hp,sizeof hp,"%s",rp(NET_HIDDEN)); mkdir(hp,0755); snprintf(wz.ssid,sizeof wz.ssid,NM_HIDDEN); snprintf(wz.psk,sizeof wz.psk,"hidden-pw1"); wz.typed=1; int rc=net.n_recfg; toast.dur=0; wf_connect(sim_now);
+        st_check("WI-FI OTHER NETWORK: wifi-hidden cannot be written -> the error toast, no RECONFIGURE, the wizard keeps the name for another try",!strcmp(toast.msg,TR(TX_T_WF_ERR))&&net.n_recfg==rc&&!strcmp(wz.ssid,NM_HIDDEN)&&!file_has(cf,"scan_ssid"));
+        rmdir(hp); wf_connect(sim_now); st_settle(); net_cfg_load(); st_check("WI-FI OTHER NETWORK: the second try saves the network and wifi-hidden",net.hidden&&!strcmp(net.ssid,NM_HIDDEN)&&file_has(cf,"scan_ssid=1")); } }
+    { sys_open(X_WIFI,sim_now); st_settle(); tap(310,316); st_settle(); int n0=wl.n, s0=nm.n_scan; ui_touch(TE_DOWN,240,120,sim_now); sim_run(17000); int f1=wl.n==n0&&nm.n_scan==s0; tch.down=0; sim_run(3500);
+      st_check("WI-FI list: no row moves while a finger is on the screen (no reading, no scan); it goes on afterwards",f1&&wl.n==7&&nm.n_scan>s0); tap(CX,24); st_settle(); }
+    /* no supplicant: the list asks the watchdog for one (STARTING WI-FI …, OTHER NETWORK only); read-only mode */
     sys_close(sim_now); st_settle(); nm.wpa_pid=0; net.t_probe=sim_now+60000; sys_open(X_WIFI,sim_now); st_settle(); tap(310,316); st_settle(); c=page_live_text(PG_WLIST,lt,sizeof lt,sim_now);
-    int nw=page==PG_WLIST&&wl.nowpa&&!wl.n&&page_rows(PG_WLIST)==0&&net.scan_want&&net.t_probe==0&&c==C_ACC&&!strcmp(lt,TR(TX_WL_START));
+    int nw=page==PG_WLIST&&wl.nowpa&&!wl.n&&page_rows(PG_WLIST)==1&&net.scan_want&&net.t_probe==0&&c==C_ACC&&!strcmp(lt,TR(TX_WL_START));
     net.on=0; c=page_live_text(PG_WLIST,lt,sizeof lt,sim_now); nw&=c==C_WARN&&!strcmp(lt,TR(TX_WL_NOWPA)); net.on=1;
     nm.wpa_pid=841; sim_run(1100); nw&=!wl.nowpa&&wl.scanning;                                 /* the supplicant is there: the list scans */
     tap(CX,24); st_settle();
@@ -17585,6 +17793,45 @@ static void st_preblip(void){
 /* ============================ stop by time: GRIND MODE = TIME, BREW MODE = TIME ============================ */
 static const WFrame* st_wq_sub(int sub){ for(int i=0;i<wq.n;i++) if(wq.q[i].sub==sub) return &wq.q[i]; return NULL; }
 /* ============================ PRE-INFUSION = MANUAL: END PRE-INFUSION ends it, 30 s at most ============================ */
+/* AUTO: a brew in pre-infusion whose cup weight is zero10 + the wobble a real brew scale had in pre-infusion (uart_session_live, 0.1 g) * k */
+static int pa_zero, pa_k; static ms_t pa_t0;
+static void tick_pa(ms_t t){
+    static const signed char N[]={-7,-1,-5,-1,0,-1,0,0,0,6,-6,0,-1,-5,5,0,1,1,2,3,0,1,0,0,4,-3,-4,1,0,-5,-2,0,5,-1,4,-2};
+    cs_w39=pa_zero+pa_k*N[(t/140)%(ms_t)sizeof N]; tick_cs(t); reg_seen[39]=1;
+}
+static void pa_start(int zero,int k){
+    sim_reset(); pv_mcu_ver("V5.1.4",NULL); SET[S_PISW].val=3; SET[S_PIWT].val=10; reg[113]=0x1E1E; reg[22]=1; cs_ws=0x0101; cs_p=0; cs_pulse=0; cs_glitch=0; pa_zero=zero; pa_k=k; sim_tick=tick_pa; sim_run(1000);
+    cs_ws=0x1107; pa_t0=sim_now; pie.n_req=0;
+}
+static void pa_drip(int g10s,int ms){ int z=pa_zero; for(int q=0;q<ms&&!pie.n_req;q+=33){ pa_zero=z+g10s*q/1000; sim_run(33); } }   /* coffee at g10s (0.1 g/s) until the END goes out */
+static void st_pa(const char*dir){
+    printf("== selftest: PRE-INFUSION = AUTO — END goes out by itself at PRE-INF. WEIGHT in the cup ==\n");
+    char keep[256]; snprintf(keep,sizeof keep,"%s",tmd_path); snprintf(tmd_path,sizeof tmd_path,"%s/timing_pa",dir); unlink(tmd_path); const WFrame*f;
+    pa_start(0,1); sim_run(29500); int a1=!pie.n_req; pa_start(-9,2); sim_run(29500); int a2=!pie.n_req;
+    st_check("no coffee: the recorded wobble, also twice as strong and around -0.9 g, never sends an END in 29.5 s",a1&&a2);
+    pa_start(-9,1); sim_run(8000); ms_t t=sim_now; pa_drip(3,12000); f=st_wq_sub(113); int w=pa_zero+9, s=(int)((t-pa_t0)/1000);
+    printf("       0.3 g/s from %d s: END after %ld ms, at %d.%d g\n",s,(long)(sim_now-t),w/10,w%10);
+    st_check("coffee at 0.3 g/s on a scale that rests at -0.9 g: one END (sub113 len1, the whole seconds - 1) at 1.0..1.6 g, as if tapped",pie.n_req==1&&w>=10&&w<=16&&f&&f->len==1&&f->w[0]==pack113(PI_MANUAL_S,(int)((sim_now-pa_t0)/1000)-1)&&!strcmp(toast.msg,TR(TX_T_PI_END)));
+    long k0=pie.n_ok; cs_ws=0x1307; sim_run(1500); int c1=pie.n_ok==k0+1&&act.ph==PH_EXT; sim_run(3000);
+    st_check("... confirmed by the controller's EXTRACTION, and nothing more is sent",c1&&pie.n_req==1);
+    int wq5[2]; for(int q=0;q<2;q++){ pa_start(-9,1); SET[S_PIWT].val=q?40:5; sim_run(8000); pa_drip(3,20000); wq5[q]=pa_zero+9; } pa_start(-9,1); SET[S_PIWT].val=5; sim_run(29500);
+    st_check("PRE-INF. WEIGHT 0.5 g ends it at 0.5..1.1 g and 4.0 g at 4.0..4.6 g; at 0.5 g the recorded wobble still ends nothing",wq5[0]>=5&&wq5[0]<=11&&wq5[1]>=40&&wq5[1]<=46&&!pie.n_req);
+    pa_start(0,1); sim_run(5000); pa_zero=930; sim_run(4000); int d1=!pie.n_req; pa_zero=-1400; sim_run(4000); pa_zero=0; sim_run(4000); int d2=!pie.n_req; pa_drip(5,8000);
+    st_check("a cup put down, lifted and put back during pre-infusion is not coffee; coffee after that still ends it",d1&&d2&&pie.n_req==1);
+    pa_start(0,0); sim_run(5000); pa_zero=25; sim_run(400); pa_zero=0; sim_run(3000); st_check("a 0.4 s knock of 2.5 g is not coffee",!pie.n_req);
+    pa_start(0,1); SET[S_PISW].val=2; sim_run(4000); pa_drip(5,8000); int e1=!pie.n_req; pa_start(0,1); ro_mode=1; sim_run(4000); pa_drip(5,8000); ro_mode=0; int e2=!pie.n_req;
+    st_check("MANUAL and read-only: the weight ends nothing",e1&&e2);
+    pa_start(0,1); sim_run(4000); int py=PI_Y0+PI_H/2; int g1=hit_test(CX,py,sim_now)==T_PIEND&&hit_test(160,DOCK_TY,sim_now)==T_STOP; home_model(sim_now); char pt[48]; snprintf(pt,sizeof pt,TR(TX_H_PI_AUTO),"1.0"); int g2=!strcmp(hm.sub,pt); cs_ws=0x1307; sim_run(1500); home_model(sim_now); int g3=strcmp(hm.sub,pt)!=0&&hit_test(CX,py,sim_now)!=T_PIEND;
+    st_check("HOME says what it waits for, END PRE-INFUSION and STOP BREW stay; both texts are gone in EXTRACTION",g1&&g2&&g3);
+    sim_reset(); pv_mcu_ver("V4.0.6",NULL); SET[S_PISW].val=1; st_own_save(S_PISW,3,sim_now); int h1=SET[S_PISW].val==1&&!sav.active; SET[S_PISW].val=3; int h2=!pi_auto()&&pi_secs()==sv(S_PITIME);
+    settings_load(); tmd.pi_man=2; int h3=tmd_save(); tmd.pi_man=0; tmd_load(); settings_load(); int h4=tmd.pi_man==2&&sv(S_PISW)==3; tmd.pi_man=0; int h5=tmd_save(); settings_load(); int h6=sv(S_PISW)==1;
+    st_check("V4.0.6: AUTO cannot be saved and a stored one runs as TIMED; preinf=auto survives a restart",h1&&h2&&h3&&h4&&h5&&h6);
+    sim_reset(); pv_mcu_ver("V5.1.4",NULL); SET[S_PISW].val=3; int i1=row_find(PG_BREW,RK_SET,S_PIWT)>=0&&row_find(PG_BREW,RK_SET,S_PITIME)<0; SET[S_PISW].val=2; int i2=row_find(PG_BREW,RK_SET,S_PIWT)<0; SET[S_PISW].val=3;
+    int i3=st_own_save(S_PIWT,5,sim_now); tmd_load(); int i4=tmd.pi_w10==5; put_bytes(tmd_path,"preinf_w=7\n",11); tmd_load(); int i5=tmd.pi_w10==10;
+    st_check("PRE-INF. WEIGHT is a row only in AUTO, is kept in the timing file, and a value off its steps is the default",i1&&i2&&i3&&i4&&i5);
+    int ok=1; for(int lg=0;lg<NLANG;lg++){ int kl=ui_lang; lang_set(lg); snprintf(pt,sizeof pt,TR(TX_H_PI_AUTO),"4.0"); LAY(text_wf(pt,F_S),SUB_W-8,"HOME's sub-line in AUTO (F_S)",pt); lang_set(kl); } st_check("the AUTO line fits in every language",ok);
+    unlink(tmd_path); snprintf(tmd_path,sizeof tmd_path,"%s",keep); settings_load(); sim_reset(); sim_tick=NULL;
+}
 static void st_pi(const char*dir){
     printf("== selftest: PRE-INFUSION = MANUAL — END PRE-INFUSION shortens word 113 lo of the running brew; the controller's 30 s is the limit ==\n");
     char keep[256]; snprintf(keep,sizeof keep,"%s",tmd_path); snprintf(tmd_path,sizeof tmd_path,"%s/timing_pi",dir); unlink(tmd_path);
@@ -18889,6 +19136,18 @@ static void st_recipe_switch(void){
                          "recipe switch: explicit 45 g survives outside the trim range without changing the preset",
                  ok&&sv(S_BREWW)==expected&&!strcmp(tagl.card.lib,a)&&i>=0&&lib.b[i].c.bw==37&&cfg_writes==writes);
     }
+    /* Edit a different field from the restored 45 g. No trim exists to trigger a save. */
+    detail_open(S_GRINDW,sim_now); edit_val=190; save_begin(sim_now); sim_run(800);
+    ok=sv(S_GRINDW)==190&&sv(S_BREWW)==450&&cfg_writes==writes+1;
+    sim_reset(); sim_run(600); b=di_find(a);
+    st_check("recipe switch: manual dose SAVE forgets the explicit restore on disk but keeps the active settings",
+             ok&&b&&!b->restore_key&&!b->restored[0]&&!b->restored[1]&&!b->restored[2]&&
+             sv(S_GRINDW)==190&&sv(S_BREWW)==450&&b->bag.n==2&&b->archived==1);
+    snprintf(pe.id,sizeof pe.id,"%s",other); pe_apply(sim_now); sim_run(1300);
+    ok=sv(S_BREWW)==350&&!strcmp(tagl.card.lib,other);
+    snprintf(pe.id,sizeof pe.id,"%s",a); pe_apply(sim_now); sim_run(1300);
+    st_check("recipe switch: after manual SAVE and A-B-A the preset gives 37 g again",
+             ok&&!strcmp(tagl.card.lib,a)&&sv(S_GRINDW)==185&&sv(S_BREWW)==370);
 }
 
 static void st_bag_numbers(void){
@@ -20033,7 +20292,7 @@ static int selftest(const char*cfgsrc){
     st_v620();
     st_v4pre(); st_preblip();
     st_tm(dir);
-    st_pi(dir);
+    st_pi(dir); st_pa(dir);
     st_v622();
     st_v624();
     st_bean();                         /* bean container (work_sta bit 8) */
@@ -20474,7 +20733,8 @@ int main(int argc,char**argv){
     sim_reset(); page=PG_SYS; sim_run(300); sys_open(X_WIFI,sim_now); net.cfg=NC_NOSSID; net.ssid_n=0; net.ssid[0]=0; static_dirty=1; sim_run(600); dump(out,"216_wifi_not_set");
     sim_reset(); net_cfg_load(); page=PG_SYS; sim_run(300); sys_open(X_WIFI,sim_now); sim_run(300); activate(T_SAVE,sim_now); sim_run(3600); wl_tap(1,sim_now); sim_run(600); dump(out,"217_wifi_keyboard_password_empty");
     { const char*q="Home-Net 5G"; for(;*q;q++){ char g[2]={*q,0}; kb_type(g,sim_now); } } static_dirty=1; sim_run(300); dump(out,"218_wifi_keyboard_typed");
-    kb.caps=1; static_dirty=1; sim_run(300); dump(out,"219_wifi_keyboard_caps");
+    kb.caps=KC_ONE; static_dirty=1; sim_run(300); dump(out,"219_wifi_keyboard_caps");
+    kb.caps=KC_LOCK; static_dirty=1; sim_run(300); dump(out,"219b_wifi_keyboard_caps_lock");
     kb.caps=0; kb.num=1; static_dirty=1; sim_run(300); dump(out,"220_wifi_keyboard_123");
     kb.num=2; static_dirty=1; sim_run(300); dump(out,"221_wifi_keyboard_symbols");
     kb.num=0; kb.t[0]=0; { const char*q="c0ffee&{beans}~"; for(;*q;q++){ char g[2]={*q,0}; kb_type(g,sim_now); } } static_dirty=1; sim_run(300); dump(out,"222_wifi_keyboard_password"); kb.rev=1; static_dirty=1; sim_run(300); dump(out,"222b_wifi_keyboard_revealed");
@@ -20490,6 +20750,8 @@ int main(int argc,char**argv){
     sim_run(3000); dump(out,"229_wifi_list");
     scroll[PG_WLIST]=scroll_max(PG_WLIST); static_dirty=1; sim_run(400); dump(out,"230_wifi_list_bottom");
     wl_tap(3,sim_now); sim_run(300); dump(out,"231_wifi_list_unsupported");
+    toast.dur=0; wl_tap(-1,sim_now); sim_run(600); dump(out,"230a_wifi_other_notice"); activate(T_SAVE,sim_now); sim_run(600); dump(out,"230b_wifi_other_name_empty"); kb_type("Back Room",sim_now); static_dirty=1; sim_run(300); dump(out,"230c_wifi_other_name"); kb_key(KB_DONE,sim_now); sim_run(600); dump(out,"230d_wifi_other_password");
+    kb_type("hidden-pw1",sim_now); kb_key(KB_DONE,sim_now); sim_run(600); dump(out,"230e_wifi_other_connect_to"); wf_scrub(); sys_close(sim_now); sim_run(400);
     scroll[PG_WLIST]=0; static_dirty=1; sim_run(2500); wl_tap(1,sim_now); sim_run(600); { const char*q="corner-pw1"; for(;*q;q++){ char g[2]={*q,0}; kb_type(g,sim_now); } } static_dirty=1; sim_run(300); dump(out,"232_wifi_list_password");
     kb_done(sim_now); sim_run(600); dump(out,"233_wifi_list_connect_to");
     sim_reset(); net_cfg_load(); nm.wpa_pid=0; page=PG_SYS; sim_run(300); sys_open(X_WIFI,sim_now); sim_run(400); activate(T_SAVE,sim_now); sim_run(900); dump(out,"234_wifi_list_starting");

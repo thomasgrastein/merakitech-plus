@@ -20,6 +20,9 @@ Two modes:
               fix PRs do not rebuild it). Prints what is current and what is stale; exits 0 unless a fresh
               build is missing (= the build itself failed). CI runs this for every other change.
 
+Both modes also look at the launcher (docs/ota-plan.md §5.6): a build that no signed release shipped needs a new
+LAUNCHER_VERSION (else exit 1) and prints a warning with the question whether releases really need it.
+
 grab_shim.so is included: ./build.sh trims the fresh build deterministically (only the loaded
 segments, section-header fields cleared), which reproduces the on-device-verified bin/grab_shim.so
 byte for byte (bin/README.md).
@@ -33,6 +36,8 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import sign_release  # noqa: E402
 REPRODUCIBLE = (
     "merakiplus",
     "merakiplus_sim_arm",
@@ -71,6 +76,12 @@ def check(report=False):
         else:
             fails.append(f"bin/{name} drifted: committed {b} != fresh build {a} — "
                          "rebuild with the official zig 0.17.1, then run tools/pin_bins.py")
+    boot = ROOT / "build" / "merakiplus_boot"
+    problem, note = (boot.is_file() and sign_release.launcher_changed(boot.read_bytes())) or (None, "")
+    if problem:
+        fails.append(problem)
+    elif note:                                                # a GitHub annotation in CI, never an error
+        print(f"::warning file=src/merakiplus_boot.c::{note}")
     for f in fails:
         print("  [FAIL]  " + f)
     if fails:

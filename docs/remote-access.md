@@ -82,11 +82,16 @@ the installer's own session is the last one.
 - **The vendor's OTA.** Updates are still unsigned ([Security and OTA](../README.md#security-and-ota)). An update that
   replaces Meraki+ brings the stock behaviour back.
 - **The serial console.** Someone with the device opened up still has a root shell.
-- **A Meraki+ that freezes without crashing.** This is the one recovery case that gets worse. Telnet stays closed, and
-  the screen cannot open it. Unplug the machine for 10 s:
-  - Without `--persist` the stock UI starts, and telnet is back.
-  - With `--persist`, Meraki+ starts again. If it freezes on every boot, there is no way in over the network; before
-    this change, telnet stayed reachable in that case.
+- **A Meraki+ that freezes without crashing.** Telnet stays closed, and the screen cannot open it. Up to v6.30 this was
+  the one recovery case that got worse: with `--persist`, a Meraki+ that froze on every boot left no way in over the
+  network. Since the hang watchdog, a freeze is turned into the case below: when the main loop has not run for 20 s
+  (plus 5 s of grace), Meraki+ ends itself, the vendor watchdog starts the launcher again, and the launcher counts a
+  failed start. A build that freezes at every start is therefore replaced after three starts by the previous release,
+  and after three more by the stock UI, which opens telnet again — about a minute and a half per step, no power cycle
+  needed. `/tmp/merakiplus_hang.log` gets one line each time. Not covered: a freeze that only happens after Meraki+
+  has run healthy for a minute restarts Meraki+ each time but does not fall back (the screen and REMOTE ACCESS work in
+  between), and a freeze inside the kernel that no signal can end. Unplugging the machine for 10 s still helps as
+  before: without `--persist` the stock UI starts, and telnet is back.
 
   Crashes are not affected. A Meraki+ that exits or crashes is handled by the launcher (rollback, then the stock UI),
   and the stock UI opens telnet again.
@@ -112,6 +117,10 @@ connections from outside.
   (`telnetd`, `busybox telnetd`, an unrelated `sh -c telnetd`). `--dry` starts nothing.
 - **`tests/test_installer.py`, scenario `remote_access`:** the close request after an install, none after a dry run,
   and the message for a refused port.
+- **`tests/test_hang.py`** (the hang watchdog, SIM build with `MERAKIPLUS_SIM_HANG_S`): a running loop is never ended;
+  a short stall, a stall that ends inside the grace period and SIGSTOP → SIGCONT are survived; a stall for good ends
+  the process with SIGALRM and writes the log line. What the launcher does with a build that is killed before it was
+  healthy is `tests/launcher_watchdog.sh`, *hang*.
 
 **Still to do on a machine:**
 

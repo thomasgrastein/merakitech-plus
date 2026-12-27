@@ -634,16 +634,20 @@ static int asset_entry(const Manifest *m, const char *name)
     for (int e = jn[m->assets].child; e >= 0; e = jn[e].next) if (jis(jget(e, "name"), name)) return e;
     return -1;
 }
-/* §5.6: the release needs the launcher it was built with; a different one is updated from a computer only */
+/* §5.6: the launcher is only ever replaced from a computer, so the installed one must do for this release. It is known by its
+ * SHA-256, never by what it says about itself: either the release's own launcher, or one listed in the signed "launchers"
+ * (what earlier signed releases shipped) whose version is at least requires.launcher. Anything else is refused. */
 static int launcher_ok(const Manifest *m)
 {
-    int pl = jget(m->root, "platform");
-    for (int e = jn[pl].child; e >= 0; e = jn[e].next) {
-        if (!jis(jget(e, "name"), "launcher")) continue;
-        char want[65], got[65]; unsigned char h[32]; long long sz;
-        if (jcpy(jget(e, "sha256"), want, sizeof want) || hash_file(P(LAUNCHER_F), &sz, h)) return 0;
-        tohex(h, 32, got); return !strcmp(got, want);
-    }
+    char got[65]; unsigned char h[32]; long long sz;
+    if (hash_file(P(LAUNCHER_F), &sz, h)) return 0;
+    tohex(h, 32, got);
+    for (int e = jn[jget(m->root, "platform")].child; e >= 0; e = jn[e].next)
+        if (jis(jget(e, "name"), "launcher") && jis(jget(e, "sha256"), got)) return 1;
+    int list = jget(m->root, "launchers"), rq = jget(m->root, "requires"), min = rq < 0 ? -1 : jget(rq, "launcher");
+    if (list < 0 || !int_in(min, 1, SEQ_MAX)) return 0;
+    for (int e = jn[list].child; e >= 0; e = jn[e].next)
+        if (jis(jget(e, "sha256"), got)) return int_in(jget(e, "version"), jn[min].i, SEQ_MAX);
     return 0;
 }
 /* notes.txt (optional asset, written by tools/release_notes.py --device): up to NOTES_N (12) bullet lines, upper case */
