@@ -4,6 +4,8 @@ All notable changes to Meraki+. All dates are 2026.
 
 ## [Unreleased]
 ### On the machine
+- Starting grind from past bags
+- Bag history and shot comparison
 - PRE-INFUSION: AUTO ends by weight
 - Fix: a frozen screen restarts
 - Fix: a stuck update trial ends
@@ -13,6 +15,10 @@ All notable changes to Meraki+. All dates are 2026.
 - Updates: fewer computer installs
 
 ### Added
+- **Bags and shot history.** Track opening dates and compare shots across bags of the same coffee.
+  Keep up to 25 shots per bag, 75 per coffee and 750 in total. Recipe adjustments follow the coffee.
+  A second start on an empty bag keeps its number and archive. A compact copy remains readable by v6.30.
+  See [Dial-in](docs/dial-in.md#5-per-bean-tied-to-the-preset).
 - **Hidden networks** ([ui-guide](docs/ui-guide.md) §31): **OTHER NETWORK**, the last row of the
   network list, says that the stock UI does not reconnect to such a network, then takes its name and its password.
   For such a network `wpa_supplicant.conf` has `scan_ssid=1`, without which it is not found; the stock UI does not set it.
