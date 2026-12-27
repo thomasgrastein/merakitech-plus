@@ -128,6 +128,8 @@ The table lists the main scenarios; `python3 sim/run_e2e.py --list` shows all of
 | `manual_preinfusion` | 46 s | PRE-INFUSION = MANUAL: pre-infusion past PRE-INF. TIME, END PRE-INFUSION (sub113 len1) → extraction, stop by weight |
 | `manual_preinfusion_steam` | 40 s | steam started during a MANUAL pre-infusion; a tap on END PRE-INFUSION ends it, the steam runs on |
 | `manual_preinfusion_limit` | 42 s | nobody taps END: the controller goes on to extraction after 30 s; no word 113 write during the brew |
+| `auto_preinfusion` | 48 s | PRE-INFUSION = AUTO: coffee drips during pre-infusion, the UI sends END by itself at PRE-INF. WEIGHT 0.5 g → extraction, stop by weight |
+| `auto_preinfusion_no_coffee` | 42 s | PRE-INFUSION = AUTO, no coffee, the cup is lifted and put back: no word 113 write, extraction after 30 s |
 | `stop_brew` | 20 s | BREW → manual stop sub22 word22=0 in the middle of the extraction → ACK, valve pulse 0x0105, after-drip +12 like the auto-stop, stop.ok=1 |
 | `stop_grind` | 14 s | GRIND → manual stop sub6 word6=0 in the middle of the ramp → ACK, bit6 cleared, the weight HOLDS (no ramp towards the target), cur2 decay, stop.ok=1 |
 | `stop_control_auto` | 15 s | WATER without a stop word → no stop writes, word16=1 during dispensing, MCU auto-stop at word39≥word17 (unchanged) |

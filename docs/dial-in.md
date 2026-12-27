@@ -60,7 +60,7 @@ A pure function of the bean's state before the shot, the shot, the shot before i
 | Shot | Verdict | Advice |
 |---|---|---|
 | under 10 s, or under 85 % of the brew weight | NOT COUNTED | none; the shot is not stored |
-| brew by time (BREW MODE = TIME), or PRE-INFUSION = MANUAL | — | not judged at all |
+| brew by time (BREW MODE = TIME), or PRE-INFUSION = MANUAL or AUTO | — | not judged at all |
 | \|e\| ≤ 2.5 s | ON TARGET | none; the result asks *TASTE?* |
 | 2.5 s < \|e\| ≤ 4.0 s, and the shot before missed the same way | FAST / SLOW | dose ± 0.2 g (more coffee = a slower shot); at the dose limit: 1 dial step |
 | same, but the first miss (no shot before, it was on target, or it missed the other way) | PULL ONE MORE | none; *ONE MORE LIKE THIS MOVES THE DOSE* |
@@ -102,6 +102,9 @@ controller value = config.json value → tag / preset layer → + dial-in trim
   bean's own trims are laid on.
 * **config.json is never written** by dial-in.
 * SAVE on GRIND DOSE, BREW WEIGHT or BREW TEMP yourself: that row's trim is dropped (`di_user_saved`).
+  If APPLY RECIPE stored a complete recipe separately, any successful SAVE of these three settings
+  clears that override for the next preset application. Other active settings stay in effect until then.
+  The library preset and shot history are unchanged.
 * DIAL-IN MODE = OFF: the trims are taken off the controller again; the file keeps them.
 
 ## 5. Per bean, tied to the preset

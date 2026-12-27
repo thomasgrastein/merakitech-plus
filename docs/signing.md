@@ -67,12 +67,14 @@ implementations can never read the same signed bytes differently.
  "channel": "stable",
  "commit": "<40-hex commit of the tag>",
  "format": 1,
+ "launchers": [ {"sha256": "…", "version": 1}, {"sha256": "…", "version": 2} ],
  "platform": [ {"name": "grab_shim.so", "src": "grab_shim.so", "sha256": "…", "size": 852},
                {"name": "launcher", "src": "merakiplus_boot", …}, {"name": "switcher", "src": "switcher", …} ],
  "product": "merakiplus",
  "release": [ {"mode": "755", "name": "demo_v9", "src": "merakiplus", "sha256": "…", "size": 320680},
               {"mode": "755", "name": "merakiplus_snd", …}, {"mode": "644", "name": "audio/start.wav", …}, … ],
  "released": "2026-11-23",
+ "requires": {"launcher": 2},
  "seq": 1,
  "tag": "v6.23",
  "version": "6.23"
@@ -88,6 +90,7 @@ implementations can never read the same signed bytes differently.
 | `assets` | every release asset except the `manifest*` files: unique safe file names, size, SHA-256. |
 | `release` | what a release directory `rel/<x>/` contains (switches atomically, [ota-plan.md §5.2](ota-plan.md#52-layout)): name inside the directory, source asset, mode. Must match its asset's size + SHA-256. |
 | `platform` | fixed-path components updated separately (launcher, gesture switcher + shim). Same rule. |
+| `launchers`, `requires.launcher` | after v6.30: the launchers earlier signed releases shipped, and the lowest version this release works with ([ota-plan.md §5.6](ota-plan.md#56-scope-of-an-update-and-version-compatibility-task-b5)). Only the on-screen updater reads them; missing or malformed = only the release's own launcher is accepted. |
 | other keys | ignored (forward compatible), but still covered by the signature. |
 
 Anti-downgrade: the display stores the highest accepted `seq` as `max_seq=` in `ota/state` (the launcher keeps
@@ -211,15 +214,17 @@ A dedicated clone that you update only after reading the diff (or a separate mac
       (`.github/`, `install.sh`, `revert.sh`, `install.cmd`, `revert.cmd`, `build.sh`, `tools/merakiplus.py`,
       `tools/make_pyz.py`, `tools/sign_release.py`, `keys/`,
       `src/merakiplus_upd_keys.h`, `tests/hygiene.py`, `tests/check_bins.py`, `bin/`) flagged — read those diffs
-      line by line; then the three key copies at that commit against your key pin (any difference: refused unless
-      `--accept-key-change`); then **you type the first 12 characters of the commit** to confirm what you reviewed;
+      line by line; then the launcher: whether it changed, which older ones on-screen updates accept, and a refusal when
+      `LAUNCHERS` names one that no signed release shipped; then the three key copies at that commit against your key pin (any difference:
+      refused unless `--accept-key-change`); then **you type the first 12 characters of the commit** to confirm what you reviewed;
    5. rebuilds that commit in a temporary `git worktree` with the official zig and its own cache;
    6. compares byte for byte: every reproducible binary (the list in `tests/check_bins.py`, which includes the
       deterministically trimmed `grab_shim.so` from this change on) = fresh build = committed `bin/` = downloaded asset;
       the macOS SIM (Mach-O, not reproducible) = committed `bin/`; the WAVs = `audio/` (and `tools/gen_audio.py --check`
       ran in the build); `merakiplus-installer.pyz` = `tools/make_pyz.py` run at the commit (a byte-reproducible zip of
       `tools/merakiplus.py`); `MD5SUMS` / `SHA256SUMS` = recomputed from the downloads. Any unknown asset stops it;
-   7. writes `manifest.json`; CI's `manifest.unsigned.json` must be identical in assets / release / platform / commit;
+   7. writes `manifest.json`; CI's `manifest.unsigned.json` must be identical in assets / release / platform /
+      launchers / commit;
    8. signs with OpenSSL (**it asks for the passphrase on the terminal**; type it, nothing is stored);
    9. verifies the signature with the keys pinned in `tools/merakiplus.py` (not with the key file) and with the device
       verifier's host build;

@@ -59,7 +59,10 @@ A release is an ordinary PR that additionally:
 - rebuilds `bin/` from the release source — official zig 0.17.1 with its own, cold `ZIG_GLOBAL_CACHE_DIR`, `./build.sh`
   plus the Linux and macOS SIM builds — and runs `python3 tools/pin_bins.py`, which copies them into `bin/` and updates
   `bin/MD5SUMS`, `BIN_MD5` + `BIN_SHA256` and `bin/README.md`'s table; adds the provenance paragraph to `bin/README.md`.
-  CI checks it strictly (the PR changes `bin/` and `VERSION`), and `release.yml` checks it again before the draft.
+  CI checks it strictly (the PR changes `bin/` and `VERSION`), and `release.yml` checks it again before the draft,
+- if the launcher changed since the last release (CI warns on every PR until then): decides whether the release really
+  needs it (`LAUNCHER_MIN` in `tools/sign_release.py`, [ota-plan.md §5.6](ota-plan.md#56-scope-of-an-update-and-version-compatibility-task-b5)),
+  adds its row to `LAUNCHERS` there (`tests/hygiene.py` prints it), and says in the release notes who needs a computer.
 
 **Merging it is the maintainer's approval to build the release; publishing it is the maintainer's signature.** A PR
 that bumps the version must not be merged by anyone else.

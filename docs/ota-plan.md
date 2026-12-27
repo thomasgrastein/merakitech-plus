@@ -174,7 +174,8 @@ Manifest (illustrative of the format 1 shape; the authoritative definition is [s
   "channel": "stable",
   "released": "2026-12-01",
   "min_from_seq": 20,
-  "requires": { "launcher": 1, "switcher": 2, "data_schema": 3, "mcu_fw_tested": ["5.1.4"] },
+  "requires": { "launcher": 2, "switcher": 2, "data_schema": 3, "mcu_fw_tested": ["5.1.4"] },
+  "launchers": [ { "version": 1, "sha256": "…" }, { "version": 2, "sha256": "…" } ],
   "release": [
     { "name": "demo_v9", "src": "merakiplus", "size": 306024, "sha256": "…", "mode": "755" },
     { "name": "merakiplus_snd", "src": "merakiplus_snd", "size": 8912, "sha256": "…", "mode": "755" },
@@ -262,6 +263,9 @@ On every start (boot, watchdog restart, exec-reload):
 2. **Trial:** if `pending` is set: `tries += 1`, write the state (fsync) **before** exec. If `tries > 3`, or more than
    6 starts happened in this boot within 10 minutes (boot_id + uptime, no wall clock needed): mark
    `last=rolled_back:<pending>:crashloop`, clear `pending`, continue with `current`.
+   If the state cannot be written (flash full or read-only), the trial is **not started** on this start: a try that
+   is not counted would never reach the limit, and a build that crashes at every start would be started for ever in
+   front of a `current` that works. `pending` stays and is tried again once the state can be written.
 3. **Steady state:** no write at all (no wear). Before exec, check that `rel/<current>/demo_v9` exists and matches the
    SHA-256 recorded in that directory's manifest (~300 KB, a few ms). On mismatch or a crash storm on `current`: switch to
    `previous`.
@@ -296,7 +300,7 @@ UI then offers "TRY AGAIN"). Crashes that start only after the healthy point are
 | Group | Members | Updated how | Compatibility rule |
 |---|---|---|---|
 | Release set | UI, sound helper, WAVs, updater, manifest | Always together, one atomic switch (5.3). Partial updates of single files are not offered. | Inside one release everything matches by construction. |
-| Platform: launcher | `/new_customer/demo_v9` | Companion only; atomic rename after the new launcher passes `--selftest` **on the device** against a scratch state directory. | `requires.launcher` in the manifest; the updater refuses a release that needs a newer launcher and tells the user to run `install.sh`. |
+| Platform: launcher | `/new_customer/demo_v9` | Companion only; atomic rename after the new launcher passes `--selftest` **on the device** against a scratch state directory. | `requires.launcher` in the manifest; the updater refuses a release that needs a newer launcher and tells the user to run `install.sh` (*The launcher rule* below). |
 | Platform: switcher + shim | `merakiplus/boot/` (fixed paths, referenced by the `demo.sh` guard line) | Companion, only when `--gesture` is installed; atomic rename; the running switcher is restarted after the swap. | The switcher must classify "any exe under `/new_customer/`" as Meraki+ (today it compares with exactly `/new_customer/demo_v9`, which breaks once the UI runs from `rel/`). → `requires.switcher`. |
 | Shared data | `config.json` (stock format), `lang`, `schedule`, `cfgbak/`, presets later | Never versioned; every release must read older **and newer** formats (ignore unknown keys) so a rollback is safe. `requires.data_schema` names the newest format a release writes. | Rollback to a release with a lower `data_schema` is allowed only if the files on disk are within its range; otherwise the UI warns before rolling back. |
 | Controller firmware | powerMcu (vendor) | Never by Meraki+ | `mcu_fw_tested`; the UI warns once if the controller reports an untested version (probe P9: confirm the UI can read it). |
@@ -305,6 +309,36 @@ The launcher layout requires: the UI reads assets from `MERAKIPLUS_REL` (fallbac
 legacy fixed paths); the installer's `verify_running`, `stop_first_switch` and the switcher's mode check accept
 `/new_customer/…/demo_v9`; `revert.sh` restores `/new_customer/demo_v9` from the vendor backup and removes `rel/` +
 `ota/` (backups stay).
+
+**The launcher rule** (after v6.30; until then the updater accepted only the exact launcher the release was built
+with, so any launcher change sent every owner to a computer). An on-screen update never replaces the launcher. It is
+accepted when the SHA-256 of `/new_customer/demo_v9` is
+
+- the release's own launcher (`platform`), or
+- in the signed `launchers` list (every launcher an earlier signed release shipped, with its version) **and** that version
+  is at least `requires.launcher`.
+
+Everything else is refused with *NEEDS INSTALL FROM A COMPUTER*: unknown, damaged, missing or too old, and a manifest
+without these fields. The version comes from the signed list, never from the program on the display.
+
+- **Kept:** only byte-exact launchers the maintainer has shipped are accepted. The check is as strict about damage and
+  foreign programs as before.
+- **Given up:** a release can now run under a launcher it was not built with. That this works is the maintainer's promise
+  (`LAUNCHER_MIN`), backed by tests, no longer a fact of the build. And a fix in the launcher itself reaches an owner only
+  with the next computer install.
+- **Updaters up to v6.30** ignore the new fields and still want the exact launcher: with a changed launcher they show the
+  computer text. The rule helps once an owner has an updater with it, which takes one computer install.
+
+Changing `src/merakiplus_boot.c` makes CI ask: the build must get a new `LAUNCHER_VERSION`, and `LAUNCHER` in
+`tools/sign_release.py` must follow, next to `LAUNCHER_MIN`. Raise `LAUNCHER_MIN` only when a release cannot start, run or
+roll back correctly with the older launcher. For every launcher it still accepts, build that version's
+`src/merakiplus_boot.c` for the host and run `tests/test_ota_fetch.py --launcher FILE` and `tests/test_launcher.py --bin FILE`.
+
+| Launcher | Shipped in | With this rule |
+|---|---|---|
+| 1 | v6.21 to v6.27 | Too old: it leaves telnet closed when it falls back to the stock UI. |
+| 2 | v6.28 to v6.30 | Accepted. Known gap: with the flash full or read-only it cannot count a trial's starts, so it does not roll back. |
+| 3 | next release | Closes that gap. |
 
 ### 5.7 Power loss at every step
 
@@ -655,7 +689,7 @@ Superseded by the implementation below.
 | Hosts + redirects | only `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`, port 443; the first URL and every redirect target are checked **before** connecting (HTTPS only, no port, no user info), at most 5 redirects; relative redirects stay on the same host. Discovery: the fixed `…/releases/latest/download/manifest.json` + `.sig` (two redirects today). |
 | Clock | certificates are checked at `max(clock, floor)` (floor = 2026-11-26 in the anchors header); a clock > 20 years past the floor also uses the floor. The RTC survives power-off (P6), so the floor is only the fallback. |
 | Limits | URLs and redirect targets ≤ 4095 bytes (GitHub's signed asset URLs are ~900 today and vary per download; a 1 KiB request buffer was too small), manifest ≤ 64 KiB, signature ≤ 4 KiB, notes ≤ 8 KiB, each asset ≤ its signed size (Content-Length checked first), header ≤ 16 KiB, socket timeouts 20 s, deadline 90 s (check) / 15 min (install); bodies are streamed (chunked or length) — nothing large in RAM or `/tmp`. |
-| `check` | fetch manifest + signature → **Ed25519 first, then the format** → `seq` vs. `max_seq` (incl. a committed `trial_seq`; older = refused, equal, the installed version or the **running** one = up to date, 404 = no signed release; the UI passes `--running <its release>`, because right after INSTALL NOW the new release runs as a trial that the launcher commits only at its next start — until then `ota/state` still names the old one as current) → the launcher in slot B must be the manifest's `platform` launcher (else *blocked=launcher*: install from a computer, §5.6) → the signed `notes.txt` (hash-checked). **Writes nothing on flash** (only the status file in `/tmp`). |
+| `check` | fetch manifest + signature → **Ed25519 first, then the format** → `seq` vs. `max_seq` (incl. a committed `trial_seq`; older = refused, equal, the installed version or the **running** one = up to date, 404 = no signed release; the UI passes `--running <its release>`, because right after INSTALL NOW the new release runs as a trial that the launcher commits only at its next start — until then `ota/state` still names the old one as current) → the launcher in slot B must be the release's own or a listed one that is new enough (else *blocked=launcher*: install from a computer, §5.6) → the signed `notes.txt` (hash-checked). **Writes nothing on flash** (only the status file in `/tmp`). |
 | `install --version V` | the same verification again (and `V` must still be the latest: *changed* otherwise), never the running release (`--running`: refused as *current* without touching `ota/state` or `ota/healthy`), anti-downgrade `seq > max_seq`, no other trial pending; GC of stages, damaged and unreferenced releases (never current / previous / pending / running); free space ≥ 2 × release + 1 MB; every release file streamed into `rel/.stage-<name>/` with size + SHA-256, fsync, re-read from flash; `MANIFEST` in the installer's format; `sync`, **one rename** into `rel/<version>-<sha8>`; then under `ota/lock` `pending=<name>`, `tries=0`, `trial_seq=<name> <seq>` — **not** `max_seq`, which the seq joins only after the healthy commit (§6.3) — (tmp + fsync + rename + fsync dir; unknown state keys kept; `ota/healthy` removed). GC runs under `ota/lock` and skips directories changed in the last 10 minutes (a computer install in progress). Idempotent: a release staged before is not downloaded again. `SIGPIPE` is ignored (a reset connection is a reported error). |
 | IPC | the UI starts the helper as a child (no inherited descriptors, stdio → `/dev/null`) and **only reads** `/tmp/merakiplus_upd.status` (key=value, replaced atomically: op, state, phase, result, error, pct, version, notes1..4); it reaps the child with `waitpid` and never signals it. One helper at a time (`/tmp/merakiplus_upd.lock`). |
 | UI | SYSTEM › **UPDATES** (the row below DIAGNOSTICS; the four sections + DIAGNOSTICS stay where they were): the version or what is new (*V6.26 NEW*, *V6.26 READY*, *42 %*). The UPDATES view: installed version + trial/fallback/failed line, last check, the consent note *ONLY WHEN YOU TAP · DOWNLOADS NOTHING*, CHECK NOW. A newer release opens the **install view**: its ultrashort notes, *DOWNLOADS ONLY AFTER YOUR CHOICE*, **AT NEXT START** / **INSTALL NOW**; back = no download. Locks (only BACK + the reason): updater missing, release for another launcher, this version still on trial. EN + DA. |
@@ -670,8 +704,8 @@ Tests (no hardware): `tests/test_ota_fetch.py` — the helper's TEST build (`-DM
 test CA / key from the environment and connects every pinned host to a local port; never shipped — the production
 binaries are checked for the absence of these hooks) against `tests/ota_fixture.py` (Python TLS server with GitHub's
 redirect chain, a throwaway test CA, ECDSA + RSA server certificates, test-key-signed releases): available / up to
-date / no release / older / bad, missing and unknown-key signatures / launcher mismatch; untrusted CA, wrong host name,
-expired and not-yet-valid certificates, the clock floor at 1970 and in 2255, a plausible late clock not floored;
+date / no release / older / bad, missing and unknown-key signatures / launcher accepted, too old, unknown, damaged;
+untrusted CA, wrong host name, expired and not-yet-valid certificates, the clock floor at 1970 and in 2255, a plausible late clock not floored;
 unpinned-host / http / port / user-info redirects, loops, relative redirects; 404 / 500 / refused connection; install
 (files, modes, MANIFEST = installer format, state, GC, temp files, **the launcher starts the staged trial**), tampered /
 oversize / truncated / missing assets, a server stalling mid-transfer, a helper killed mid-download and run again,
@@ -692,8 +726,8 @@ Deviations from the original plan, all deliberate:
   with phase 4 (automatic check / AUTO).
 - **The download is not paused by an activity.** It is network-only (the UI keeps full control of the machine);
   starting a check/install and the activation are gated, never the transfer itself.
-- **Launcher rule instead of `requires`:** the manifest's platform launcher must equal the installed one; otherwise the
-  release is offered only via a computer.
+- **Launcher rule:** up to v6.30 the manifest's platform launcher had to equal the installed one. Now `requires.launcher`
+  with a signed list of known launchers (§5.6).
 - **The trial is committed by the launcher** at its next start, not by the UI right after healthy.
 - **One anchor set for all three hosts** (not per host): a CA move between GitHub's hosts does not break updates.
 - **The release notes come from a mandatory CHANGELOG subsection** (`### On the machine`), not from the GitHub

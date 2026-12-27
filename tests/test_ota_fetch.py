@@ -3,11 +3,13 @@
 
     python3 tests/test_ota_fetch.py          host (needs ./build.sh host and OpenSSL >= 3)
     python3 tests/test_ota_fetch.py --arm    also the static ARM TEST build in the arm32v7 container (local; docker)
+    python3 tests/test_ota_fetch.py --launcher FILE    also start, commit and roll back with this launcher (a host build of
+                                             an older src/merakiplus_boot.c that LAUNCHER_MIN still accepts)
 
 The server (tests/ota_fixture.py) answers for github.com and the release-asset host on one port with GitHub's
 redirect chain and certificates from a throwaway TEST CA; releases are signed with a throwaway TEST key. Covered:
 check (available / up to date / no signed release / older refused / bad or missing signature / unknown key / launcher
-mismatch / notes), TLS (pinned roots only, expired / not yet valid / wrong host name / unknown CA, the clock floor with a
+rule: accepted, too old, unknown, damaged, missing / notes), TLS (pinned roots only, expired / not yet valid / wrong host name / unknown CA, the clock floor with a
 1970 and a far-future clock, ECDSA + RSA certificates), the DNS fallback to the router (answer, CNAME chain, lost first
 query, spoofed / malformed / empty / no answer, certificates still checked), redirects (unpinned host, http://, loop, relative), HTTP errors
 (404 / 500, refused connection), long URLs (GitHub-sized signed asset URLs by default; requests of 1023 / 1024 / 1025 /
@@ -31,6 +33,7 @@ import sys
 import tempfile
 import threading
 import time
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -236,6 +239,9 @@ def scenario(run):
     rc, out, s = run(root, "install", "--version", "6.26")
     check("install: refused for a different launcher (NEEDS INSTALL FROM A COMPUTER), nothing staged",
           rc == EXIT["busy"] and s.get("error") == "launcher" and not (root / "new_customer/merakiplus/rel" / r26["name"]).exists(), f"{rc} {s}")
+
+    launcher_rule(run)
+    srv.cfg["latest"] = "6.26"
 
     print("== signatures ==")
     bad = rig.release("6.27", 5, tamper=lambda d: (d / "manifest.json").write_bytes((d / "manifest.json").read_bytes().replace(b'"seq": 5', b'"seq": 6')))
@@ -498,6 +504,111 @@ def scenario(run):
           and not (root / "new_customer/merakiplus/rel" / r26["name"]).exists(), f"{rc} {s}")
 
 
+def launcher_rule(run):
+    """docs/ota-plan.md §5.6: which launcher on the display an on-screen update accepts. The installed one is the real
+    bin/merakiplus_boot (the last signed release's); every release here ships another, newer launcher."""
+    print("== launcher rule: accepted, too old, unknown, damaged ==")
+    rig, sr = run.rig, of.sr
+    boot = (ROOT / "bin/merakiplus_boot").read_bytes()
+    have = sr.launcher_version(boot)
+
+    def release(version, seq, need, **kw):
+        with mock.patch.multiple(sr, LAUNCHER=have + 1, LAUNCHER_MIN=need):
+            r = rig.release(version, seq, launcher=b"LAUNCHER-NEW\n", **kw)
+        rig.srv.cfg["latest"] = version
+        return r
+
+    def verdict(r, installed):
+        root = run.root(launcher=installed or b"")
+        exe = root / "new_customer/demo_v9"
+        if installed is None:
+            exe.unlink()
+        _, _, c = run(root, "check")
+        rc, _, i = run(root, "install", "--version", r["version"])
+        staged = (root / "new_customer/merakiplus/rel" / r["name"]).is_dir()
+        pending = f"pending={r['name']}\n" in (root / "new_customer/merakiplus/ota/state").read_text()
+        same = (exe.read_bytes() if exe.exists() else None) == installed
+        if not same:
+            return "LAUNCHER TOUCHED"
+        if (c.get("result"), c.get("blocked"), rc, i.get("result"), staged, pending) == ("available", "", 0, "staged", True, True):
+            return "accepted"
+        if (c.get("result"), c.get("blocked"), rc, i.get("error"), staged, pending) == \
+                ("available", "launcher", EXIT["busy"], "launcher", False, False):
+            return "refused"                          # NEEDS (AN) INSTALL FROM A COMPUTER, nothing staged
+        return f"{c} / {rc} {i} staged={staged} pending={pending}"
+
+    flipped = boot[:-1] + bytes([boot[-1] ^ 1])
+    r = release("6.40", 40, have)
+    for name, installed, want in ((f"the last release's launcher ({have}), release needs {have}", boot, "accepted"),
+                                  ("the release's own launcher", b"LAUNCHER-NEW\n", "accepted"),
+                                  ("one bit of it changed", flipped, "refused"),
+                                  ("cut short", boot[:-100], "refused"),
+                                  ("empty", b"", "refused"),
+                                  ("missing", None, "refused"),
+                                  ("unknown program that carries the launcher's marker with a high version",
+                                   b"\x7fELF @(#)merakiplus-launcher 99\0", "refused")):
+        got = verdict(r, installed)
+        check(f"launcher on the display: {name} -> {want}, the launcher itself untouched", got == want, got)
+    got = verdict(release("6.41", 41, have + 1), boot)
+    check(f"launcher on the display: genuine but too old ({have}, release needs {have + 1}) -> refused", got == "refused", got)
+    for name, change in (("no launchers list", lambda m: m.pop("launchers")), ("no requires", lambda m: m.pop("requires")),
+                         ("requires.launcher is text", lambda m: m.update(requires={"launcher": "1"})),
+                         ("a row without a version", lambda m: [e.pop("version") for e in m["launchers"]])):
+        def resign(d, change=change):
+            import json
+            m = json.loads((d / "manifest.json").read_bytes())
+            change(m)
+            (d / "manifest.json").write_bytes(of.mp.manifest_bytes(m))
+            (d / "manifest.sig").write_text(rig.key.sign(of.mp.manifest_bytes(m)))
+        r = release("6.42", 42, have, tamper=resign)
+        got = verdict(r, boot), verdict(r, b"LAUNCHER-NEW\n")
+        check(f"signed manifest with {name}: only the release's own launcher is accepted", got == ("refused", "accepted"), got)
+        shutil.rmtree(r["dir"])
+    for v in ("6.40", "6.41", "6.42"):
+        del rig.srv.cfg["releases"][v]
+
+
+def launcher_life(run, launcher):
+    """a release staged by the updater, then started, committed and rolled back by a real launcher"""
+    v = subprocess.run([str(launcher), "--version"], capture_output=True, text=True).stdout.split()[-1]
+    print(f"== launcher {v} ({launcher}): start, commit and roll back a release from the updater ==")
+    ui = b"#!/bin/sh\necho \"$MERAKIPLUS_RELNAME trial=$MERAKIPLUS_TRIAL\"\n"
+    r = run.rig.release("6.43", 43, ui=ui)
+    run.rig.srv.cfg["latest"] = "6.43"
+    old = "6.25-aaaaaaaa"
+    for healthy in (True, False):
+        root = run.root(launcher=r["launcher"])
+        ota, rel = root / "new_customer/merakiplus/ota", root / "new_customer/merakiplus/rel"
+        (rel / old / "demo_v9").write_bytes(ui)
+        (rel / old / "demo_v9").chmod(0o755)
+        (rel / old / "MANIFEST").write_bytes(of.mp.manifest("6.25", [("demo_v9", ui)]))
+        rc, _, s = run(root, "install", "--version", "6.43")
+
+        def start():
+            env = {k: x for k, x in os.environ.items() if not k.startswith("MERAKIPLUS_")}
+            p = subprocess.run([str(launcher)], env={**env, "MERAKIPLUS_BOOT_ROOT": str(root)}, capture_output=True, text=True, timeout=60)
+            return p.stdout.strip()
+
+        runs = [start()]
+        if healthy:
+            (ota / "healthy").write_text(f"boot=x\npid=1\nrel={r['name']}\n")
+            runs += [start()]
+            st = (ota / "state").read_text()
+            check(f"launcher {v}: trial started, committed once healthy (current = new, previous = old, trial_seq kept)",
+                  rc == 0 and runs == [f"{r['name']} trial=1", f"{r['name']} trial="] and f"current={r['name']}\n" in st
+                  and f"previous={old}\n" in st and "pending=\n" in st and f"trial_seq={r['name']} 43\n" in st, f"{s} {runs} {st}")
+            rc, _, s = run(root, "check")
+            check(f"launcher {v}: the committed release is up to date for the updater", s.get("result") == "current", s)
+        else:
+            runs += [start() for _ in range(3)]
+            st = (ota / "state").read_text()
+            check(f"launcher {v}: three starts without healthy, the fourth goes back to the old release",
+                  rc == 0 and runs == [f"{r['name']} trial=1"] * 3 + [f"{old} trial="] and f"current={old}\n" in st
+                  and "pending=\n" in st and f"last=rolled_back:{r['name']}:crashloop\n" in st, f"{s} {runs} {st}")
+            rc, _, s = run(root, "check")
+            check(f"launcher {v}: the rolled-back release is offered again", s.get("result") == "available" and s.get("blocked") == "", s)
+
+
 def lock_free(root):
     import fcntl
     with open(pathlib.Path(root) / "new_customer/merakiplus/ota/lock", "a") as f:
@@ -557,6 +668,11 @@ def main():
     try:
         print("== host TEST build ==")
         scenario(Run(rig))
+        extra = [pathlib.Path(sys.argv[i + 1]).resolve() for i, a in enumerate(sys.argv[:-1]) if a == "--launcher"]
+        run = Run(rig)
+        run.k = 1000                         # directories no other run used: the launcher's per-boot counters live in <root>/tmp
+        for launcher in [LAUNCHER, *extra]:
+            launcher_life(run, launcher)
         rig.srv.cfg["latest"] = "6.26"
         dns_scenario(Run(rig))
         if "--arm" in sys.argv:

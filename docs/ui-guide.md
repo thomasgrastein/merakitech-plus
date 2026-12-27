@@ -142,8 +142,8 @@ reads, and the ways back to it).
 | BREW TEMP | `brewTemper` | 11 | sub11 len1 | 800..910 / 10 | 85.0–96.0 °C (**stored value + 5.0 °C**, see below) | **PROVEN** [0x12bcfc], [0x12c404] |
 | BREW MODE | — (own file `timing`) | 13 + 23 in the start (§30) | — | 1..2 | 1 WEIGHT / 2 TIME | Meraki+ (stock has no brew by time) |
 | BREW TIME | — (own file `timing`) | — | — | 50..590 / 1 | 5.0–59.0 s from the brew start, pre-infusion included; in TIME mode it takes BREW WEIGHT's row | Meraki+ |
-| PRE-INFUSION | `preInfusionSwitch` | 112 high byte | sub112 len2 | 0..1 (+ MANUAL in the file `timing`) | OFF / TIMED / MANUAL (§33) | **PROVEN** [0x103858]; MANUAL: Meraki+ |
-| PRE-INF. TIME | `preInfusionTime` | 113 high byte | sub113 len1 | 5..15 / 1 (ceiling 60) | 5–15 s; not a row in MANUAL (§33) | **ESTIMATE** (max) |
+| PRE-INFUSION | `preInfusionSwitch` | 112 high byte | sub112 len2 | 0..1 (+ MANUAL, AUTO in the file `timing`) | OFF / TIMED / MANUAL / AUTO (§33) | **PROVEN** [0x103858]; MANUAL, AUTO: Meraki+ |
+| PRE-INF. TIME | `preInfusionTime` | 113 high byte | sub113 len1 | 5..15 / 1 (ceiling 60) | 5–15 s; not a row in MANUAL and AUTO (§33) | **ESTIMATE** (max) |
 | PRE-INF. PRESSURE | `preInfusionPressure` | 112 low byte | sub112 len2 | 3..4 / 1 | 3–4 bar | **PROVEN** (MCU 0x1E10 only knows 3 and 4) |
 | PAUSE TIME | `breakTime` | 113 low byte | — (no editor) | — | 5 s | **LOCKED** (no effect, §4.5) |
 | GROUP HEAD | `headTemper` | 114 | sub114 len1 | 30..80 / 10 (ceiling 100) | 30–80 °C | **ESTIMATE** (max) |
@@ -548,7 +548,7 @@ number, or *42 %*). **Nothing is contacted until you tap CHECK NOW.** Details an
 |---|---|
 | UPDATES | title, the SYSTEM line (version · TRIAL / FAILED / FALLBACK), hero = the installed version / *CHECKING* / *UP TO DATE* / *NEW* with the release number, *LAST CHECK 14:32 · …*, the consent note *ONLY WHEN YOU TAP · DOWNLOADS NOTHING*, BACK + **CHECK NOW** (*SHOW* once a release is known), and under them **CHANGELOG** (also when the view is locked) |
 | install view | *V6.26 AVAILABLE* · *INSTALLED V6.25* · the release's ultrashort notes (CHANGELOG `### On the machine`: up to 4 lines, or three lines and *+9 MORE · CHANGELOG* when the release has up to 12 notes; a tap opens the CHANGELOG) · *DOWNLOADS ONLY AFTER YOUR CHOICE* / *DOWNLOADING 42 %* / *DOWNLOADED · STARTS AT NEXT START* · **AT NEXT START** / **INSTALL NOW**; the chevron or a swipe = no |
-| locks | only BACK + the reason: *UPDATER MISSING · USE A COMPUTER*, *NEEDS AN INSTALL FROM A COMPUTER* (another launcher), *THIS VERSION IS ON TRIAL · TRY LATER* |
+| locks | only BACK + the reason: *UPDATER MISSING · USE A COMPUTER*, *NEEDS AN INSTALL FROM A COMPUTER* (launcher unknown or too old), *THIS VERSION IS ON TRIAL · TRY LATER* |
 
 Toasts: *V6.26 AVAILABLE*, *UP TO DATE*, *NO SIGNED RELEASE FOUND*, *NO CONNECTION TO GITHUB*, *SECURE CONNECTION
 FAILED*, *UPDATE REJECTED: SIGNATURE*, *OLDER VERSION REFUSED*, *DOWNLOAD DAMAGED · TRY AGAIN*, *NOT ENOUGH SPACE*,
@@ -625,6 +625,9 @@ you ask it to — a roast date (SAVE TO TAG, below) or a whole recipe from PRESE
   Comparing leaves all settings unchanged.
 * In the active bag, **VIEW RECIPE** opens the latest GOOD shot's saved settings. **APPLY RECIPE** applies dose,
   target weight and temperature to the active bean. The original preset and NFC tag stay unchanged.
+  A manual SAVE of dose, temperature or weight clears the adjustment for that field. If the restored
+  recipe was stored as a whole (for example with dial-in off), the entire override is cleared for
+  the next time you apply the preset.
   Adjust the dial by hand. Older shots without saved targets
   still appear in the graph.
 * **Roast date** opens three wheels (day, month, year). They start on today when there is no date
@@ -903,17 +906,35 @@ row's value is the network's name, *NOT SET*, *OFF*, *CONNECTING* or *OFFLINE* (
 | Screen | What it says | Buttons |
 |---|---|---|
 | **WI-FI** | the saved name; the state (*CONNECTED · 192.168.1.100* in green, *CONNECTING …*, *STARTING WI-FI …*, *NOT CONNECTED*, *WI-FI IS OFF*, *NO NETWORK SAVED*) and the reason under it; footer *WI-FI MODULE · WLAN0 OK* (or *NO WLAN0*) · *PASSWORD SAVED* / *OPEN NETWORK · NO PASSWORD* | BACK · **CHANGE** (*SET UP* when no network is saved) |
-| **NETWORKS** (a page) | the networks in range, strongest first: the name (green with ✓: the saved one), a padlock when it has a password, four signal bars; WEP, WPA3-only and 802.1X networks greyed with *NOT SUPPORTED*. Under the title: *STARTING WI-FI …* (no supplicant yet, see below), *SEARCHING …*, *7 NETWORKS FOUND* (amber while a scan runs), *NO NETWORKS FOUND*; in amber *NO WI-FI MODULE · NO WLAN0*, *WI-FI DID NOT START · TRYING AGAIN*, or *WI-FI CANNOT BE STARTED* (the network guard is off) | a row: a secured network → PASSWORD, an open one → CONNECT TO, a greyed one → toast *ONLY WPA/WPA2 OR OPEN NETWORKS*; the chevron → WI-FI |
-| **Keyboard: PASSWORD** | a password field: one `*` per character typed, until the eye at the field's right end is tapped (struck through: hidden; open: shown, lower case as typed; a second tap hides it; hidden again each time the keyboard opens; the SIM's state always shows `*`, plus `reveal`); always empty at first — the saved password is never shown; 8–63 characters, or none for an open network (*8 TO 63 CHARACTERS · OR NONE* otherwise) | ⇧ capitals · *123* digits and signs · *#+=* more signs · SPACE · **DONE** |
-| **CONNECT TO** | the name and *PASSWORD · 11 CHARACTERS* / *OPEN NETWORK · NO PASSWORD* · *REPLACES THE NETWORK SAVED NOW*; footer *SAVED ON THE MACHINE* · *THE STOCK UI USES IT TOO* | BACK · **CONNECT** |
+| **NETWORKS** (a page) | the networks in range, strongest first: the name (green with ✓: the saved one), a padlock when it has a password, four signal bars; WEP, WPA3-only and 802.1X networks greyed with *NOT SUPPORTED*; last, **OTHER NETWORK** for a hidden network. Under the title: *STARTING WI-FI …* (no supplicant yet, see below), *SEARCHING …*, *7 NETWORKS FOUND* (amber while a scan runs), *NO NETWORKS FOUND*; in amber *NO WI-FI MODULE · NO WLAN0*, *WI-FI DID NOT START · TRYING AGAIN*, or *WI-FI CANNOT BE STARTED* (the network guard is off) | a row: a secured network → PASSWORD, an open one → CONNECT TO, a greyed one → toast *ONLY WPA/WPA2 OR OPEN NETWORKS*; OTHER NETWORK → HIDDEN NETWORK; the chevron → WI-FI |
+| **HIDDEN NETWORK** | only for OTHER NETWORK, each time: *WORKS ONLY WITH* MERAKI+ · *THE STOCK UI DOES NOT RECONNECT* · *USE A VISIBLE NETWORK IF YOU NEED BOTH* | BACK (→ NETWORKS) · **CONTINUE** → NETWORK NAME |
+| **Keyboard: NETWORK NAME** | only for OTHER NETWORK: the name in plain text, exactly as the router has it (upper and lower case count), 1–32 characters | as PASSWORD below, without the eye · **DONE** → PASSWORD |
+| **Keyboard: PASSWORD** | a password field: one `*` per character typed, until the eye at the field's right end is tapped (struck through: hidden; open: shown, lower case as typed; a second tap hides it; hidden again each time the keyboard opens; the SIM's state always shows `*`, plus `reveal`); always empty at first — the saved password is never shown; 8–63 characters, or none for an open network (*8 TO 63 CHARACTERS · OR NONE* otherwise) | ⇧ capitals (below) · *123* digits and signs · *#+=* more signs · SPACE · **DONE** |
+| **CONNECT TO** | the name and *PASSWORD · 11 CHARACTERS* / *OPEN NETWORK · NO PASSWORD* · *REPLACES THE NETWORK SAVED NOW*; footer *SAVED ON THE MACHINE* · *THE STOCK UI USES IT TOO* (a typed name: *STOCK UI DOES NOT USE IT*) | BACK · **CONNECT** |
 
-BACK on the keyboard or on CONNECT TO returns to the list. After CONNECT the view is over SYSTEM again (its BACK goes to
+BACK on the keyboard or on CONNECT TO returns to the list; with a typed name it returns to the name first, which is kept
+(the password is not). After CONNECT the view is over SYSTEM again (its BACK goes to
 SYSTEM, not to the list).
 
-**The name is never typed:** it comes from the list, so a hidden network (one that does not broadcast its name) cannot
-be set here. The keyboard's Wi-Fi layout types all 95 printable ASCII characters and keeps spaces as typed (no
+**A hidden network** (one that does not broadcast its name) is not in the list; OTHER NETWORK says what to expect of the stock UI (below), then takes its name. A hidden name
+with characters outside printable ASCII cannot be typed. No password means an open network. `wpa_supplicant` only finds a
+hidden network when it asks for it by name, so for a network entered through OTHER NETWORK, and only for that one, Meraki+
+writes `scan_ssid=1` into the conf. With that line the machine sends the network's name each time it scans, where anyone
+nearby can read it; a visible network does not need it. The name is kept in Meraki+'s own file
+`/new_customer/merakiplus/wifi-hidden` and counts only while it is the name of the saved network. Without the file the
+network is not hidden; picking a network from the list deletes it.
+**The stock UI does not reconnect to a hidden network** (seen on a Gen 2: it shows the name as remembered but stays
+offline). It adds its network block without `scan_ssid` (seen in a trace of it). A machine that starts in the original UI is therefore off the
+network until Meraki+ runs. When Meraki+ then finds a supplicant that was already running and has not joined 8 s after the
+start, and the saved network is a hidden one, it writes its own conf and sends one `RECONFIGURE`.
+
+The keyboard's Wi-Fi layout types all 95 printable ASCII characters and keeps spaces as typed (no
 trimming). Names keep lower case, with a dotted zero so `0` and `O` differ; a character the font lacks shows as one `?`
 (the name keeps its bytes, e.g. UTF-8: *Café* is shown as *Caf?* and saved as `Café`).
+
+**⇧** works as on a phone: one tap makes the next letter a capital (an amber ring around the key), then lower case again; a
+digit, a sign or a space does not use it up. A second tap within half a second keeps capitals on (the key is filled amber,
+with a bar under the arrow) until ⇧ is tapped again. A slower second tap turns the single capital off.
 
 **The reasons** under the state line: *THE NETWORK REFUSED THE PASSWORD* (the supplicant's handshake starts and never
 completes), *NETWORK NOT FOUND · CHECK THE NAME* (only scanning for 15 s), *NO WI-FI MODULE · WLAN0 DID NOT APPEAR*
@@ -941,9 +962,9 @@ is up before that), and from the config itself *THE SAVED PASSWORD IS NOT VALID*
 - **No frame goes to the controller.** Read-only mode shows the view with BACK only and *READ-ONLY MODE*.
 - **The list** asks the same control socket: `SCAN_RESULTS` at once (the supplicant's cache), `SCAN`, then
   `SCAN_RESULTS` once a second until the scan has reported (6 s), and a new `SCAN` every 15 s — only while the list is
-  on screen. One row per name (the strongest access point); hidden networks are left out; the SSID column's escapes
-  (`\xNN`, `\"`, `\\`) are undone. Rows keep their place once shown (a network seen later is added at the end), so
-  the list never moves under a finger. A scan while connected interrupts the connection for a moment; that is the
+  on screen. One row per name (the strongest access point); nameless entries (hidden networks) are left out; the SSID column's escapes
+  (`\xNN`, `\"`, `\\`) are undone. Rows keep their place once shown (a network seen later is added at the end, before
+  OTHER NETWORK), and the list is not updated while a finger is on the screen, so it never moves under one. A scan while connected interrupts the connection for a moment; that is the
   supplicant's own scan.
 - **No supplicant, no list:** on a Meraki+ boot the network guard starts `wpa_supplicant` only for a valid saved network
   with Wi-Fi on. When none is running, opening the list asks for one at once: with a saved network the normal bring-up
@@ -963,9 +984,10 @@ Self-test sections *SYSTEM > WI-FI* (the writer, the log, the rules, RECONFIGURE
 Wi-Fi off, each reason) and *SYSTEM > WI-FI on screen* (the row, the view, the list: cache, scan, order, one row per
 name, hidden and unsupported networks, rescans, BACK; the password keyboard: every printable character, the `*` field;
 CONNECT from the list with an open and a UTF-8 network, the limit, no supplicant, read-only), the scan-only start (no
-network saved; Wi-Fi off) and CONNECT on it; scenarios `wifi_setup`, `wifi_first_setup` (a cold boot after a factory
-reset) and `wifi_wrong_password`. Tested on a Gen 2 (controller V5.1.4): the list, CONNECT with the right and with a wrong
-password. Not yet tested on a machine: the start with no network saved.
+network saved; Wi-Fi off) and CONNECT on it; scenarios `wifi_setup`, `wifi_hidden`, `wifi_first_setup` (a cold boot after a
+factory reset) and `wifi_wrong_password`. Tested on a Gen 2 (controller V5.1.4): the list, CONNECT with the right and with a wrong
+password, joining a hidden network, rejoining it after a power cut (BOOT UI = MERAKI+) and after a switch from the stock UI,
+⇧. Not yet confirmed on a machine: the start with no network saved, the HIDDEN NETWORK notice.
 
 ## 32. Dial-in (v6.30)
 
@@ -1018,7 +1040,7 @@ Self-test section *dial-in*: the advice table, the levers' turn order and limits
 vs AUTO, UNDO, a row saved by the user, the bean switch, TO PRESET, RESET, the file (round trip, bad values), the
 rows, the pills and the hit targets. Scenarios: `dial_in_hint`, `dial_in_auto_dose`, `dial_in_taste`, `dial_in_preset`.
 
-## 33. Manual pre-infusion (PRE-INFUSION = MANUAL)
+## 33. Manual and automatic pre-infusion (PRE-INFUSION = MANUAL, AUTO)
 
 **Verified on a Gen 2 machine (controller V5.1.4):** END PRE-INFUSION ends pre-infusion early, as
 [PARITY §4](dev/PARITY.md#4-mcu-side-interpretation-of-pre-infusion) predicts; without a tap, extraction starts after 30 s; with steam
@@ -1044,11 +1066,30 @@ the stock UI then runs its own timed pre-infusion.
 * **Steam:** STOP BREW and HOLD·STEAM / STOP STEAM stay where they are, so steam can be started, stopped or left running. The controller
   does not heat the steam boiler during pre-infusion ([concurrent-brew-steam.md §3.4](concurrent-brew-steam.md)), so a long
   one draws the steam from what the boiler holds.
-* **Controllers below 5.0** never report the end of pre-infusion, so MANUAL cannot be saved there (*MANUAL NEEDS CONTROLLER 5.0+*).
-* **Dial-in** does not judge a shot in MANUAL: the shot time includes a pre-infusion that differs every time.
+* **Controllers below 5.0** never report the end of pre-infusion, so MANUAL and AUTO cannot be saved there (*NEEDS CONTROLLER 5.0+*).
+* **Dial-in** does not judge a shot in MANUAL or AUTO: the shot time includes a pre-infusion that differs every time.
+
+### AUTO: until PRE-INF. WEIGHT is in the cup
+
+**Tried on a Gen 2 machine (controller V5.1.4) with 1 g; other weights in the simulator only.** AUTO is MANUAL with Meraki+ tapping END PRE-INFUSION: the same 30 s, the same
+frame, the same confirmation, saved as `preinf=auto`. HOME says *UNTIL 1.0 G IS IN THE CUP*; the button stays, so you can end it earlier.
+
+* **PRE-INF. WEIGHT** (0.5 to 4 g in 0.5 g steps, default 1.0) takes the place of PRE-INF. TIME. It is Meraki+'s own: `preinf_w=` in `timing`.
+* **The trigger** is PRE-INF. WEIGHT more on the brew scale (word 39) than at the start of the brew, held for 0.5 s. The start is not the controller's
+  zero but the mean of the 2nd second of the brew: in the UART recordings the scale rests as low as −0.9 g during pre-infusion and wobbles
+  by up to ± 0.6 g. With that wobble neither 0.5 g nor 1 g ends a shot without coffee; if it were
+  twice as strong, 0.5 g would in about 1 of 11 shots (calculated), 1 g would not. That is why there is no smaller choice.
+* **The delay:** at 0.3 g/s END goes out about 4 s after the first drop, at about 1.3 g, with 0.5 g after about 2.7 s, at 0.8 g (calculated from the recorded wobble; nobody has
+  recorded a pre-infusion with coffee in it).
+* **A cup that is put down, moved or lifted** changes the reading by 3 g or more from one reading to the next (about 0.15 s). That is not
+  coffee: AUTO takes a new zero, which takes 2 s. Leaning on the cup with 1 to 3 g for half a second does end pre-infusion.
+* **No coffee, no weight reading, no display:** the controller goes on to extraction after 30 s, as in MANUAL. If END is not confirmed, AUTO
+  sends it again after the 5 s message.
+* **DROPS** keeps its own rule (0.3 g from the controller's zero), so it can differ a little from the moment AUTO reacts to.
 
 SIM: ctrl `action preinf_end`, state `stop.preinf_end` / `preinf_ok` / `preinf_fail`, layout name `preinf_end`; scenarios
-`manual_preinfusion`, `manual_preinfusion_limit` and `manual_preinfusion_steam`. Self-test section *PRE-INFUSION = MANUAL*.
+`manual_preinfusion`, `manual_preinfusion_limit`, `manual_preinfusion_steam`, `auto_preinfusion` and `auto_preinfusion_no_coffee` (`mcu_sim` event
+`pre_weight`). Self-test sections *PRE-INFUSION = MANUAL* and *= AUTO*.
 
 ## 34. Remove Meraki+ (issue #52, v6.30)
 

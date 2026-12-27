@@ -48,6 +48,15 @@ RELEASE_FILES = [("demo_v9", "merakiplus", "755"), ("merakiplus_snd", "merakiplu
                  ("merakiplus_upd", "merakiplus_upd", "755"), ("merakiplus_nfc", "merakiplus_nfc", "755")] + [("audio/" + n, n, "644") for n in sorted(mp.AUDIO_MD5)]
 # fixed-path platform components (updated separately, §5.6): component <- release asset
 PLATFORM_FILES = [("grab_shim.so", "grab_shim.so"), ("launcher", "merakiplus_boot"), ("switcher", "switcher")]
+# The launcher is only replaced from a computer, so an on-screen update has to work with the one already installed
+# (docs/ota-plan.md §5.6). LAUNCHERS: every launcher a signed release has shipped (version, SHA-256); rows are only added.
+# LAUNCHER: LAUNCHER_VERSION in src/merakiplus_boot.c. LAUNCHER_MIN: the oldest launcher this tree's release works with.
+# Raising LAUNCHER_MIN sends every owner with an older launcher to a computer: only when the release cannot start, run or
+# roll back correctly with it. An improvement inside the launcher alone is no reason.
+LAUNCHERS = ((1, "4cbcc5fb20469ba25b79ee1523b4639a2a81af84e96b996e97d2af0d535fd8ed"),     # v6.21 to v6.27
+             (2, "c8b8e8c95d56743e9042d7bfecbaf602d705a60b9bd98279f2d1e79eacaf80be"))     # v6.28 to v6.30
+LAUNCHER = 3
+LAUNCHER_MIN = 2      # 1 leaves telnet closed when it falls back to the stock UI (docs/remote-access.md)
 SUMS = ("MD5SUMS", "SHA256SUMS")
 # the display's ultrashort release notes (CHANGELOG "### On the machine"): required after 6.25
 NOTES, NOTES_FROM = "notes.txt", (6, 25)
@@ -100,11 +109,13 @@ def build_manifest(dist, version, commit, released, assets, seq=None):
         "channel": "stable",
         "commit": commit,
         "format": 1,
+        "launchers": [{"sha256": h, "version": v} for v, h in LAUNCHERS],
         "platform": [dict(name=n, src=s, size=tab[s]["size"], sha256=tab[s]["sha256"]) for n, s in PLATFORM_FILES],
         "product": "merakiplus",
         "release": [dict(name=n, src=s, mode=md, size=tab[s]["size"], sha256=tab[s]["sha256"])
                     for n, s, md in RELEASE_FILES],
         "released": released,
+        "requires": {"launcher": LAUNCHER_MIN},
         "tag": "v" + version,
         "version": version,
     }
@@ -318,6 +329,40 @@ def review_since(prev_tag, rev, repo=None):
     return lines, names, hits
 
 
+def launcher_version(binary):
+    """the version a launcher binary carries in its marker (src/merakiplus_boot.c MARK)"""
+    m = re.search(re.escape(mp.LAUNCHER_MARK.encode()) + rb"(\d+)", binary)
+    return int(m.group(1)) if m else None
+
+
+def launcher_changed(binary, shipped=None):
+    """None when an earlier release shipped this launcher, else (problem or None, what the change means). `shipped`: the
+    SHA-256 of the earlier releases' launchers (default: every LAUNCHERS row)."""
+    earlier = {h: n for n, h in LAUNCHERS if shipped is None or h in shipped}
+    if hashlib.sha256(binary).hexdigest() in earlier:
+        return None
+    v = launcher_version(binary)
+    if v is None or v <= max(earlier.values(), default=0):
+        return (f"the launcher changed but calls itself version {v}, which is taken: raise LAUNCHER_VERSION in "
+                "src/merakiplus_boot.c", "")
+    return None, (f"the launcher changed since the last release (now version {v}). On-screen updates never replace it; they "
+                  f"accept launcher {LAUNCHER_MIN} or newer (LAUNCHER_MIN in tools/sign_release.py). Does the release really "
+                  "need more than that? Owners below it need a computer, and so does everyone on v6.30 or older")
+
+
+def review_launcher(binary, shipped):
+    """The launcher part of the review before signing (report lines). `shipped`: SHA-256 of the launcher in every signed
+    release. A LAUNCHERS row that no signed release and not this one shipped would make displays trust a foreign program."""
+    foreign = [v for v, h in LAUNCHERS if h not in shipped | {hashlib.sha256(binary).hexdigest()}]
+    if foreign:
+        raise Fail(f"LAUNCHERS lists launcher {foreign}, which no signed release shipped: NOT signing")
+    problem, note = launcher_changed(binary, shipped) or (None, "the launcher is one an earlier signed release shipped")
+    if problem:
+        raise Fail(problem)
+    ok = [str(v) for v, _ in LAUNCHERS if v >= LAUNCHER_MIN]
+    return [f"  {note}", f"  on-screen updates accept: this release's own launcher and version {', '.join(ok) or '(none)'}"]
+
+
 def confirm_commit(commit, given=None):
     """The maintainer confirms the reviewed commit by its SHA (at least 12 characters, typed or --confirm-commit)."""
     got = (given if given is not None else input(f"Type the first 12 characters of the commit you reviewed "
@@ -456,9 +501,9 @@ def rebuild_and_compare(rev, dl, assets, zig_env, work):
 
 
 def signed_history(skip_tag):
-    """(highest seq, its version, its tag) over every release that carries a valid signed manifest (signatures
-    re-verified)."""
-    best = (0, None, None)
+    """(highest seq, its version, its tag, the SHA-256 of every launcher shipped) over every release that carries a valid
+    signed manifest (signatures re-verified)."""
+    best, launchers = (0, None, None), set()
     for r in gh_json("release", "list", "--limit", "200", "--json", "tagName"):
         tag = r["tagName"]
         names = [x["name"] for x in gh_json("release", "view", tag, "--json", "assets")["assets"]]
@@ -472,9 +517,10 @@ def signed_history(skip_tag):
         print(f"  signed: {tag} seq {m['seq']}")
         if tag == skip_tag:
             continue
+        launchers |= {e["sha256"] for e in m["platform"] if e["name"] == "launcher"}
         if m["seq"] > best[0]:
             best = (m["seq"], m["version"], tag)
-    return best
+    return (*best, launchers)
 
 
 def cmd_sign(a):
@@ -509,7 +555,7 @@ def cmd_sign(a):
               "can be added to it any more; the next release uses draft -> sign -> publish.")
 
     print("== signed releases so far")
-    prev_seq, prev_ver, prev_tag = signed_history(tag)
+    prev_seq, prev_ver, prev_tag, launchers = signed_history(tag)
     resign_seq = None
     if "manifest.json" in names:
         old = mp.verify_manifest((dl / "manifest.json").read_bytes(), (dl / "manifest.sig").read_text())
@@ -528,6 +574,9 @@ def cmd_sign(a):
     lines, _, _ = review_since(prev_tag, commit)
     for ln in lines:
         print(ln)
+    print("== launcher")
+    for ln in review_launcher((dl / "merakiplus_boot").read_bytes(), launchers):
+        print(ln)
     print("== trusted keys at that commit vs. your key pin (outside the repository)")
     for ln in check_key_pin(keys_at(commit), a.pin, a.accept_key_change):
         print(ln)
@@ -540,10 +589,10 @@ def cmd_sign(a):
     if "manifest.unsigned.json" in names:                      # cross-check with what CI computed
         ci = mp.check_manifest((dl / "manifest.unsigned.json").read_bytes(), signed=False)
         mine = mp.check_manifest(data, signed=True)
-        for k in ("assets", "release", "platform", "version", "tag", "commit"):
+        for k in ("assets", "release", "platform", "launchers", "requires", "version", "tag", "commit"):
             if ci[k] != mine[k]:
                 raise Fail(f"CI's manifest.unsigned.json differs in '{k}' — NOT signing")
-        print("  [OK] equals CI's manifest.unsigned.json (assets, release, platform, commit)")
+        print("  [OK] equals CI's manifest.unsigned.json (assets, release, platform, launchers, commit)")
     (out / "manifest.json").write_bytes(data)
     print(f"== manifest.json: {tag} seq {seq} commit {commit[:12]} released {released} ({len(data)} bytes)")
 

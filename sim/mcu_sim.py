@@ -166,6 +166,7 @@ class McuSim:
         #     milk auto-stop (even >650); stops on wand release. Can run
         #     CONCURRENTLY with a primary activity (work_sta = union, e.g. 0x5327).
         self.steam_ch = None          # {"latch","t0","milk0","target","src"}
+        self.pre_weight = None        # opt-in (event "pre_weight"): what the brew scale reads during pre-infusion
         self.grind_model = None       # opt-in (event "grind_model"): the shot time follows the dial (word 37) and the dose (word 4)
         self.pending_steam = None     # delayed display start (write → bits)
         self.steam_clear_at = None    # MCU's delayed word24 reset
@@ -934,6 +935,17 @@ class McuSim:
             return 14.0
         return 12.6
 
+    def _pre_weight_at(self, el):
+        """Event "pre_weight": straight lines between [seconds into the brew, 0.1 g] points, + noise."""
+        pts = self.pre_weight["points"]
+        w = pts[-1][1]
+        for (t0, w0), (t1, w1) in zip(pts, pts[1:]):
+            if el < t1:
+                w = w0 + (w1 - w0) * max(0.0, el - t0) / max(1e-6, t1 - t0)
+                break
+        n = self.pre_weight["noise"]
+        return int(round(w)) + self.rng.randint(-n, n)
+
     def _tick_activity(self, dt):
         r = self.regs
         a = self.act
@@ -989,6 +1001,8 @@ class McuSim:
                 a["pre_lo"] = lo
                 a["pre"] = max(float(lo), el - 0.55)
                 a["drip_t"] = a["pre"] + 2.75
+                if self.pre_weight and s16(r[39]) > 0:   # already dripping: the full flow follows on from there
+                    a["drip_t"] = el - s16(r[39]) / a["rate"]
             pre = a["pre"]
             # 0x1FD4: the brew time limit, timer >= word13 + word113 lo
             if "pre_lo" in a and r[13] and int(el) >= r[13] + lo:
@@ -1004,7 +1018,7 @@ class McuSim:
                 r[51] = 358 + self.rng.randint(-9, 9)
                 r[52] = 360 + self.rng.randint(-20, 20)
                 r[50] = 1533 + self.rng.randint(-40, 40)
-                r[39] = 0xFFFd
+                r[39] = self._pre_weight_at(el) & 0xFFFF if self.pre_weight else 0xFFFd
             else:
                 ee = el - (pre + 0.55)
                 r[33] = WS_BREW_EXT
@@ -2136,6 +2150,13 @@ class McuSim:
                                     "s_per_step": float(ev.get("s_per_step", 3.0)),
                                     "s_per_g": float(ev.get("s_per_g", 4.0))}
             self.alog.log(self.t, "grind_model", **(self.grind_model or {"off": True}))
+            return True
+        if typ == "pre_weight":
+            # {"type":"pre_weight","points":[[0,-9],[12,-9],[16,15]],"noise":3} (or "off": true): coffee in the
+            # cup during pre-infusion, or a cup that is bumped. The recordings have none of it: values are made up.
+            self.pre_weight = None if ev.get("off") else {
+                "points": [(float(t), float(w)) for t, w in ev["points"]], "noise": int(ev.get("noise", 0))}
+            self.alog.log(self.t, "pre_weight", **(self.pre_weight or {"off": True}))
             return True
         if typ == "bean_tank":
             # The bean container switch (work_sta bit 8). Removed = bit 8 clear while awake
