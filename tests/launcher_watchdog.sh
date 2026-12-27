@@ -143,6 +143,17 @@ watchdog 3
 check "current runs" "$(seq_)" "6.21-b"
 check "rollback reason recorded" "$(st last)" "rolled_back:6.22-n:damaged"
 
+echo "-- the try counter cannot be written (flash full / read-only): the trial is not started, current runs"
+fresh; rel 6.22-n crash; rel 6.21-b healthy; state 6.21-b "" 6.22-n 0
+mkdir "$R/new_customer/merakiplus/ota/state.tmp.L"      # the state file's temp name is taken: every state write fails
+s0=$(cat "$R/new_customer/merakiplus/ota/state")
+watchdog 8
+check "the crashing trial build is never started (its tries could not be counted); current runs" "$(seq_)" "6.21-b"
+check "state file unchanged: still pending, tries 0" "$(cat "$R/new_customer/merakiplus/ota/state")" "$s0"
+check "logged" "$(grep -c 'trial 6.22-n not started' "$R/new_customer/merakiplus/ota/launch.log")" "1"
+rmdir "$R/new_customer/merakiplus/ota/state.tmp.L"; : > "$R/runs"; watchdog 8
+check "writable again: the trial is counted, rolled back after 3 starts, then current" "$(seq_)/$(st last)" "6.22-n 6.22-n 6.22-n 6.21-b/rolled_back:6.22-n:crashloop"
+
 echo "-- clean exit (SWITCH TO ORIGINAL / reload) does not count as a failed start"
 fresh; rel 6.21-c clean; rel 6.20-p healthy; state 6.21-c 6.20-p "" 0
 watchdog 1; watchdog 1; watchdog 1; watchdog 1

@@ -676,14 +676,14 @@ unchanged. Background: [docs/presets-spec.md](../docs/presets-spec.md) §4–§7
 * **The one config write outside the settings rows:** CONNECT on SYSTEM › WI-FI writes `ssid`, `password` and
   `wifionoff`=1 to `config.json` in one save (same backups, tmp → verify → rename and log as `cfg_set_int`; the log has
   lengths only). Every other path still leaves these keys alone.
-* **State JSON `shown`** (view `sys`): `x` adds `wifi` (the view) and `wifi_connect` (CONNECT TO). `shown.kbd` gains
-  `caps` (bool) and, for the password, `reveal` (bool: the eye shows the text on screen); `num` is now the layer number
-  (0 letters, 1 `123`, 2 `#+=`) instead of a bool; `field` is `wifi_password` for the password and `text` is one `*`
+* **State JSON `shown`** (view `sys`): `x` adds `wifi` (the view), `wifi_hidden` (OTHER NETWORK's notice) and `wifi_connect` (CONNECT TO). `shown.kbd` gains
+  `caps` (bool: the letters are capitals), `caps_lock` (bool: they stay so) and, for the password, `reveal` (bool: the eye shows the text on screen); `num` is now the layer number
+  (0 letters, 1 `123`, 2 `#+=`) instead of a bool; `field` is `wifi_password` for the password (`wifi_name` for OTHER NETWORK's name, in plain text) and `text` is one `*`
   per character, never the password.
 * **State JSON `wifi`, the `net` ctrl and the model's scan neighbourhood:** documented in `docs/dev/UI_v6.md` (ctrl
   table, `net`). The state never holds the saved name or any password; `wizard.ssid` is the name picked from the list
-  until CONNECT, then empty.
-* **Scenarios:** `wifi_setup`, `wifi_first_setup` and `wifi_wrong_password`.
+  (or typed: `wizard.typed`) until CONNECT, then empty.
+* **Scenarios:** `wifi_setup`, `wifi_hidden`, `wifi_first_setup` and `wifi_wrong_password`.
 
 ## ADDENDUM issue #65 — tare on HOME (state.scale, layout `scale`)
 
@@ -723,12 +723,14 @@ unchanged. Background: [docs/presets-spec.md](../docs/presets-spec.md) §4–§7
   `pw` 190 into the library without a frame). Each checks that word 37 is
   never written and that `config.json` is unchanged.
 
-## Manual pre-infusion (docs/ui-guide.md §33)
+## Manual and automatic pre-infusion (docs/ui-guide.md §33)
 
-* **merakiplus SIM build:** `save preinfusion_switch` takes 0..2 (2 = MANUAL); ctrl `action` `preinf_end` = a tap on END PRE-INFUSION (`ok:false` when
+* **merakiplus SIM build:** `save preinfusion_switch` takes 0..3 (2 = MANUAL, 3 = AUTO), `save preinfusion_weight` 5..40 (0.1 g); ctrl `action` `preinf_end` = a tap on END PRE-INFUSION (`ok:false` when
   it is not shown). State `stop.preinf_end` (shown), `stop.preinf_ok` / `stop.preinf_fail` (counters); layout name `preinf_end`.
 * **`mcu_sim.py`:** a brew start copies word 113 high → low byte (0 with the switch off); during pre-infusion a changed low byte moves its end; the brew
   stops at word 13 + word 113 low byte seconds. This models PARITY §4, which is static evidence: the scenarios do not prove the real controller.
+* **`mcu_sim` event `pre_weight`** (opt-in): `{"type":"pre_weight","points":[[0,-9],[10,-9],[30,71]],"noise":3}` (or `"off":true`): the brew scale
+  during pre-infusion as straight lines between [seconds into the brew, 0.1 g] ± noise. The values in the scenarios are made up.
 
 ## REMOVE MERAKI+ (issue #52, docs/boot.md §5.4)
 
@@ -741,3 +743,12 @@ unchanged. Background: [docs/presets-spec.md](../docs/presets-spec.md) §4–§7
 * **Expect kind `file`** (`run_e2e.py`): `{"kind":"file","path":"customer/demo.sh","exists":true,"text":"…"}` — a sandbox
   file at the end of the run; `exists` defaults to true, `text` (optional) is its exact content.
 * **Scenario** `remove_merakiplus` (17 s).
+
+## ADDENDUM — the hang watchdog (env `MERAKIPLUS_SIM_HANG_S`, ctrl `hang`)
+
+* **Env `MERAKIPLUS_SIM_HANG_S=N`** (1..3600): arms the UI's hang watchdog in the SIM build with an interval of N s and a
+  grace period of min(N, 5) s. Not set (every scenario): nothing is armed. On the device it is always armed (20 s + 5 s;
+  `MERAKIPLUS_NOHANG=1` switches it off for a run under a debugger).
+* **ctrl `hang`:** `{"cmd":"hang","ms":N}` stalls the main loop for N ms, then replies `{ok, stalled_ms}`. Without `ms`
+  the loop stalls for good and there is no reply: with the watchdog armed the process ends with SIGALRM after interval +
+  grace and appends one line to `<root>/tmp/merakiplus_hang.log`. Used by `tests/test_hang.py` only.

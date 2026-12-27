@@ -1,0 +1,90 @@
+{
+  "name": "auto_preinfusion_no_coffee",
+  "description": "PRE-INFUSION = AUTO and no coffee comes, but the cup is lifted at 8 s and put back at 11 s: not coffee, the UI sends no word 113 during the brew; the controller itself goes on to extraction after 30 s",
+  "duration_s": 42,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 1,
+      "target": "sim",
+      "event": {
+        "type": "pre_weight",
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            8,
+            0
+          ],
+          [
+            8.3,
+            -930
+          ],
+          [
+            11,
+            -930
+          ],
+          [
+            11.4,
+            20
+          ],
+          [
+            11.8,
+            2
+          ],
+          [
+            30,
+            2
+          ]
+        ],
+        "noise": 5
+      }
+    },
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "save",
+      "param": "preinfusion_switch",
+      "value": 3
+    },
+    {
+      "t": 4,
+      "target": "ui",
+      "cmd": "action",
+      "name": "brew"
+    },
+    {
+      "t": 36,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "after_limit"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "phase_hold",
+      "t0": 5.5,
+      "t1": 33,
+      "value": "PRE",
+      "min_ratio": 0.95
+    },
+    {
+      "kind": "phase",
+      "t": 36.5,
+      "window": 1.0,
+      "value": "EXT"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_writes_between",
+      "except_subs": [
+        0,
+        1
+      ],
+      "t0": 5,
+      "t1": 36
+    }
+  ]
+}

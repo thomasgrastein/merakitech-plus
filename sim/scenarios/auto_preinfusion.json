@@ -1,0 +1,138 @@
+{
+  "name": "auto_preinfusion",
+  "description": "PRE-INFUSION = AUTO, PRE-INF. WEIGHT 0.5 g: SAVE sends 30 s; coffee starts to drip ~10 s into the brew (0.4 g/s, on a scale that rests at -0.9 g and wobbles); at 0.5 g the UI sends END by itself (cmd6 sub113 len1) -> extraction, the brew stops by weight as usual",
+  "duration_s": 48,
+  "ui_only": true,
+  "events": [
+    {
+      "t": 1,
+      "target": "sim",
+      "event": {
+        "type": "pre_weight",
+        "points": [
+          [
+            0,
+            -9
+          ],
+          [
+            10,
+            -9
+          ],
+          [
+            30,
+            71
+          ]
+        ],
+        "noise": 3
+      }
+    },
+    {
+      "t": 2,
+      "target": "ui",
+      "cmd": "save",
+      "param": "preinfusion_switch",
+      "value": 3
+    },
+    {
+      "t": 3,
+      "target": "ui",
+      "cmd": "save",
+      "param": "preinfusion_weight",
+      "value": 5
+    },
+    {
+      "t": 4,
+      "target": "ui",
+      "cmd": "action",
+      "name": "brew"
+    },
+    {
+      "t": 11,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "auto_preinfusion"
+    },
+    {
+      "t": 22,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "extraction"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "sim_log",
+      "assert": "write_words",
+      "sub": 112,
+      "words": [
+        260,
+        7685
+      ],
+      "t0": 1.9,
+      "t1": 3.5
+    },
+    {
+      "kind": "phase_hold",
+      "t0": 5.5,
+      "t1": 14.5,
+      "value": "PRE",
+      "min_ratio": 0.9
+    },
+    {
+      "kind": "phase_hold",
+      "t0": 18.5,
+      "t1": 29,
+      "value": "EXT",
+      "min_ratio": 0.95
+    },
+    {
+      "kind": "phase_seq",
+      "values": [
+        "READY",
+        "PRE",
+        "EXT",
+        "READY"
+      ]
+    },
+    {
+      "kind": "word",
+      "word": 113,
+      "mask": "0xFF00",
+      "value": "0x1E00",
+      "t": 21,
+      "window": 1.5
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_writes_between",
+      "except_subs": [
+        0,
+        1
+      ],
+      "t0": 5,
+      "t1": 14.5
+    },
+    {
+      "kind": "word_min_seen",
+      "word": 39,
+      "min": 300,
+      "signed": true,
+      "t0": 20,
+      "t1": 47
+    },
+    {
+      "kind": "sim_log",
+      "assert": "activity_stop",
+      "activity": "brew",
+      "reason_contains": "weight",
+      "t0": 25,
+      "t1": 46
+    },
+    {
+      "kind": "phase",
+      "t": 46.5,
+      "window": 1.5,
+      "value": "READY"
+    }
+  ]
+}

@@ -25,6 +25,8 @@
     every ciphertext there decrypts under one of the PUBLISHED test keys (tools/gen_nfc_fixtures.py), which proves no
     fixture was made with the real key; the helper source holds no 16-byte key-like constant outside its marked public
     test-vector block
+  * the launcher rule (docs/ota-plan.md §5.6): LAUNCHER in tools/sign_release.py is src/merakiplus_boot.c's version, and
+    LAUNCHERS lists bin/merakiplus_boot
 
     python3 tests/hygiene.py --trust-anchors CHANGED.txt   advisory: list changed trust anchors (CI warning), exit 0
 """
@@ -416,6 +418,21 @@ for _f in ("src/merakiplus_nfc.c", "src/merakiplus_nfc_fake.h"):
     _t = re.sub(r"(?s)BEGIN PUBLIC TEST VECTORS.*?END PUBLIC TEST VECTORS", "", _t)
     for m in _KEYLIKE.finditer(_t):
         fail(f"{_f}: a 16-byte key-like constant outside the marked public test vectors ({m.group(0)[:12]}…)")
+
+# 14. the launcher rule (docs/ota-plan.md §5.6): someone has decided what a changed launcher means for on-screen updates, and
+#     the launcher in bin/ (the last release's, or the one a release PR is about to ship) is in the list later releases accept
+_sr = sign_release
+_lv = int(re.search(r'^#define LAUNCHER_VERSION "(\d+)"', (ROOT / "src/merakiplus_boot.c").read_text(encoding="utf-8"), re.M).group(1))
+if _lv != _sr.LAUNCHER:
+    fail(f"src/merakiplus_boot.c is launcher {_lv}, tools/sign_release.py says LAUNCHER = {_sr.LAUNCHER}. Decide: does a release "
+         f"work with launcher {_sr.LAUNCHER_MIN} and newer (keep LAUNCHER_MIN), or does it really need launcher {_lv} (raise it: "
+         "every owner with an older one then needs a computer)? Then set LAUNCHER")
+if not 1 <= _sr.LAUNCHER_MIN <= _sr.LAUNCHER:
+    fail(f"tools/sign_release.py: LAUNCHER_MIN {_sr.LAUNCHER_MIN} must be 1..LAUNCHER ({_sr.LAUNCHER})")
+_boot = (ROOT / "bin/merakiplus_boot").read_bytes()
+_row = (_sr.launcher_version(_boot), hashlib.sha256(_boot).hexdigest())
+if _row not in _sr.LAUNCHERS:
+    fail(f'bin/merakiplus_boot is missing from LAUNCHERS in tools/sign_release.py: add ({_row[0]}, "{_row[1]}")')
 
 print("HYGIENE: " + ("OK" if not fails else f"{len(fails)} problem(s)"))
 sys.exit(1 if fails else 0)

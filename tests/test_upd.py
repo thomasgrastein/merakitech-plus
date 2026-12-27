@@ -12,6 +12,7 @@ asset, wrong key, forged key id, downgrade (seq < max_seq), missing signature, s
 check, the release.yml manifest command (dry run), the real signed manifest fixture (tests/fixtures/), and that the
 production builds trust only the pinned keys.
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -21,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -303,6 +305,38 @@ def run(work, arm):
             check("encrypted key refuses a wrong passphrase", False)
         except sr.Fail as e:
             check("encrypted key refuses a wrong passphrase", "passphrase" in str(e), str(e))
+
+    print("== launcher rule (docs/ota-plan.md §5.6): what the manifest states, and the question when the launcher changed ==")
+    check("manifest: requires.launcher and every launcher a signed release shipped", m["requires"] == {"launcher": sr.LAUNCHER_MIN}
+          and [(e["version"], e["sha256"]) for e in m["launchers"]] == list(sr.LAUNCHERS), (m["requires"], m["launchers"]))
+    shipped = {e["sha256"] for f in (HERE / "fixtures").glob("release-v*/manifest.json")
+               for e in json.loads(f.read_text())["platform"] if e["name"] == "launcher"}
+    check("LAUNCHERS holds the launcher of every published manifest kept as a fixture",
+          bool(shipped) and shipped <= {h for _, h in sr.LAUNCHERS}, shipped)
+    boot = (ROOT / "bin/merakiplus_boot").read_bytes()
+    new = lambda v: b"\x7fELF @(#)merakiplus-launcher %d\0" % v
+    top = max(v for v, _ in sr.LAUNCHERS)
+    check("a launcher some release shipped: nothing to ask", sr.launcher_changed(boot) is None)
+    p, note = sr.launcher_changed(new(top)) or ("", "")
+    check("a changed launcher that keeps an old version number is an error", bool(p) and "raise LAUNCHER_VERSION" in p, p)
+    p, note = sr.launcher_changed(new(top + 1)) or ("", "")
+    check("a changed launcher with a new version: no error, but the question", p is None and "really need" in note
+          and f"launcher {sr.LAUNCHER_MIN} or newer" in note, (p, note))
+    hashes = {h for _, h in sr.LAUNCHERS}
+    lines = "\n".join(sr.review_launcher(new(top + 1), hashes))
+    check("sign: the review shows the question and what is accepted", "really need" in lines and "updates accept" in lines, lines)
+    own = new(top + 1)                                  # the release PR adds the new launcher's row before it is signed
+    with mock.patch.object(sr, "LAUNCHERS", (*sr.LAUNCHERS, (top + 1, hashlib.sha256(own).hexdigest()))):
+        lines = "\n".join(sr.review_launcher(own, hashes))
+    check("sign: ...also when LAUNCHERS already lists this release's launcher", "really need" in lines, lines)
+    check("sign: an unchanged launcher is reported as such", "earlier signed release" in sr.review_launcher(boot, hashes)[0])
+    for name, binary, known in (("a LAUNCHERS row no signed release shipped", new(top + 1), hashes - {sr.LAUNCHERS[0][1]}),
+                                ("a changed launcher without a new version", new(top), hashes)):
+        try:
+            sr.review_launcher(binary, known)
+            check(f"sign: refused, {name}", False)
+        except sr.Fail as e:
+            check(f"sign: refused, {name}", True, str(e))
 
     print("== release notes on the machine (CHANGELOG '### On the machine' -> notes.txt) ==")
     sys.path.insert(0, str(ROOT / "tools"))

@@ -131,12 +131,12 @@ FILLER = {"merakiplus": 3000, "merakiplus_snd": 900, "merakiplus_upd": 1500, "me
 
 
 def make_release(d, key, version, seq, notes="Signed test release\nOn-device update test\n", launcher=b"LAUNCHER-1\n",
-                 tamper=None, sign_key=None, released="2026-11-27"):
+                 tamper=None, sign_key=None, released="2026-11-27", ui=None):
     """A small synthetic signed release in d (tiny fake binaries — the helper never runs them). Returns dict."""
     d = pathlib.Path(d)
     d.mkdir(parents=True, exist_ok=True)
     for n, size in FILLER.items():
-        body = launcher if n == "merakiplus_boot" else (f"{n} v{version} ".encode() * (size // 20 + 1))[:size]
+        body = launcher if n == "merakiplus_boot" else ui if ui and n == "merakiplus" else (f"{n} v{version} ".encode() * (size // 20 + 1))[:size]
         (d / n).write_bytes(body)
     for n in st.AUDIO_ASSETS:
         (d / n).write_bytes(f"RIFF {n} {version}".encode())

@@ -3,16 +3,79 @@
 All notable changes to Meraki+. All dates are 2026.
 
 ## [Unreleased]
-
 ### On the machine
 - Bag history and shot comparison
 - Browse bags from PRESETS
+- PRE-INFUSION: AUTO ends by weight
+- Fix: a frozen screen restarts
+- Fix: a stuck update trial ends
+- Hidden Wi-Fi: OTHER NETWORK
+- Caps key: 1 tap one, 2 taps stay on
+- Internal: update screen text fix
+- Updates: fewer computer installs
 
 ### Added
 - **Bags and shot history.** Track opening dates and compare shots across bags of the same coffee.
   Keep up to 25 shots per bag, 75 per coffee and 750 in total. Recipe adjustments follow the coffee.
   A second start on an empty bag keeps its number and archive. A compact copy remains readable by v6.30.
   See [Dial-in](docs/dial-in.md#5-per-bean-tied-to-the-preset).
+- **Hidden networks** ([ui-guide](docs/ui-guide.md) §31): **OTHER NETWORK**, the last row of the
+  network list, says that the stock UI does not reconnect to such a network, then takes its name and its password.
+  For such a network `wpa_supplicant.conf` has `scan_ssid=1`, without which it is not found; the stock UI does not set it.
+  A network picked from the list does not get that line, as it makes the machine send the network's name when it scans.
+  If Meraki+ takes over a supplicant that has not joined a hidden network 8 s after the start, it gives it its own conf once.
+  Tried on a Gen 2 (controller V5.1.4), also after a power cut and after a switch from the stock UI.
+- **Automatic pre-infusion** ([ui-guide](docs/ui-guide.md) §33): PRE-INFUSION is now OFF · TIMED · MANUAL · AUTO. In AUTO
+  Meraki+ ends pre-infusion by itself once PRE-INF. WEIGHT is in the cup (0.5 to 4 g, default 1 g), with the frame END PRE-INFUSION already sends. The
+  button stays, and so does the controller's own 30 s limit, so a shot without a weight reading still goes on. Needs
+  controller firmware 5.0 or newer. Dial-in does not judge these shots. Tried on a Gen 2 machine
+  (controller V5.1.4) at 1 g; other weights in the simulator only. Simulator: event `pre_weight`, scenarios `auto_preinfusion` and `auto_preinfusion_no_coffee`.
+
+### Changed
+- **Caps key on the Wi-Fi keyboard** ([ui-guide](docs/ui-guide.md) §31): one tap on ⇧ makes only the next letter a capital
+  (ring around the key), two quick taps keep capitals on (filled key) until ⇧ is tapped again. It used to stay on after one tap.
+- **A changed launcher no longer sends every later on-screen update to a computer** ([ota-plan](docs/ota-plan.md) §5.6). The
+  updater accepted only the exact launcher a release was built with. The signed manifest now names the lowest launcher
+  version the release needs and the checksums of the launchers earlier signed releases shipped; a genuine one that is new
+  enough is accepted, an unknown, damaged or too old one still needs a computer. An on-screen update never replaces the
+  launcher. The updaters in v6.28 to v6.30 keep the old rule, so this release itself is installed from a computer. The
+  launcher is now version 3 (the trial fix below). CI and the signing tool ask what a changed launcher means for updates.
+  Not yet run on a machine.
+
+### Fixed
+- **A Meraki+ that freezes no longer stays frozen** ([remote-access](docs/remote-access.md), *What stays open*). The vendor
+  watchdog only restarts a UI that is gone, and the launcher only falls back after starts that ended, so a UI that hung
+  (alive, main loop stalled) was neither restarted nor replaced; with `--persist` and a build that hung at every boot there
+  was no screen, no Wi-Fi and no telnet. The main loop now re-arms a timer on every pass (`alarm()`); after 20 s without
+  one, plus 5 s of grace so that a stopped-and-continued process survives, Meraki+ ends itself. The launcher then counts a
+  failed start: three in a row bring the previous release, three more the stock UI with telnet. One line goes to
+  `/tmp/merakiplus_hang.log`; a cleaning cycle that was armed is disarmed like at an orderly exit (best effort). The timer is
+  cancelled before the exec-reload, so it never follows the process into the launcher or a stock UI.
+  `MERAKIPLUS_NOHANG=1` switches it off. Tests: `tests/test_hang.py` (new, in CI), simulator ctrl `hang`.
+  Not yet run on a machine.
+- **A trial whose try cannot be counted is not started** (launcher, [ota-plan](docs/ota-plan.md) §5.4). The launcher writes
+  `tries` to flash before it starts a release on trial and rolls back after three. It did not look at the result of that
+  write: with the flash full or read-only the counter stayed where it was, and a new build that crashed at every start was
+  started for ever, in front of a current release that worked (the crash-storm check leaves a trial alone). The launcher now
+  starts the current release instead and tries the pending one again once the state can be written. Test:
+  `tests/launcher_watchdog.sh`, a new case. Not rebuilt in `bin/` (release PR).
+- **`revert.sh` no longer restores a damaged backup of slot B's program.** The backup was checked only against its own md5,
+  so one that had been damaged on the flash went into slot B, and on a display that booted slot B before Meraki+ the boot
+  flag was kept on it. The installer now records the backup's md5 when it takes it (`bak_b_md5` in `merakiplus.state`);
+  revert restores the backup only if it still has that md5, starts with an ELF header and is not a Meraki+ build (the last
+  two as the on-display REMOVE MERAKI+ checks them; they also cover installs made before the record). Otherwise slot B is
+  left empty, the flag is removed and the stock UI in slot A boots; the file is kept and the output says why. Tests:
+  `tests/test_installer.py`, three new scenarios.
+- **`revert.sh` removes the boot flag before it touches slot B.** On an install with `--persist` where slot B had no vendor
+  program, the revert deleted Meraki+ from slot B first and the flag second: a power cut or a dropped connection between the
+  two left the flag pointing at an empty slot B, which boots to nothing (no stock UI, so no Wi-Fi and no telnet). The order is
+  now the one [boot.md](docs/boot.md) §5.1 describes and the on-display REMOVE MERAKI+ already used; the flag is set again only
+  after a vendor program is back in slot B. Test: `tests/test_installer.py`, a new scenario in which the mock display checks
+  the flag / slot B pair at every `sync`.
+- **The update install view no longer keeps a pointer to a local buffer.** The view's version text pointed to a buffer that was
+  gone when the function returned (since the on-device updates of 2026-11-26). The display never draws this text, as it shows
+  the release notes there, but the simulator writes it to its state log: with garbage bytes in it those lines could not be
+  read, and the scenarios `ota_update_consent` and `ota_update_declined` failed or passed depending on the build.
 
 ## [6.30] — 2026-12-23
 **Dial-in: every shot is judged against a target time and the result says the one thing to change. Wi-Fi can be set up on
