@@ -34,10 +34,13 @@
       }
     },
     {
-      "t": 8.5,
+      "t": 8.2,
       "target": "runner",
       "op": "snapshot",
       "label": "card-in"
+    },
+    {
+      "t": 8.4, "target": "ui", "cmd": "touch", "layout": "bag", "ms": 90
     },
     {
       "t": 9,
