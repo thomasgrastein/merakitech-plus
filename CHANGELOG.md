@@ -12,6 +12,7 @@ All notable changes to Meraki+. All dates are 2026.
 - Internal: update screen text fix
 - MQTT / Home Assistant, off by default
 - Updates: fewer computer installs
+- Dial-in: taste counts on shot one
 
 ### Added
 - **MQTT and Home Assistant** ([ui-guide](docs/ui-guide.md) §35, [data format](docs/integrations.md)): Meraki+ can send the machine's
@@ -33,6 +34,10 @@ All notable changes to Meraki+. All dates are 2026.
   (controller V5.1.4) at 1 g; other weights in the simulator only. Simulator: event `pre_weight`, scenarios `auto_preinfusion` and `auto_preinfusion_no_coffee`.
 
 ### Changed
+- **Dial-in acts on the first shot you rate** ([dial-in](docs/dial-in.md) §3, issue #82). On a shot 2.5 to 4 s off its time,
+  SOUR on a fast shot or BITTER on a slow one moves the dose 0.2 g right away. BITTER on a fast shot or SOUR on a slow one no
+  longer gets dose advice that makes it worse: the dose stays, that shot's time becomes the target and the brew weight moves
+  2 g. Not rated, it waits for a second miss as before. Simulator scenario `dial_in_first_taste`; not yet run on a machine.
 - **Caps key on the Wi-Fi keyboard** ([ui-guide](docs/ui-guide.md) §31): one tap on ⇧ makes only the next letter a capital
   (ring around the key), two quick taps keep capitals on (filled key) until ⇧ is tapped again. It used to stay on after one tap.
 - **A changed launcher no longer sends every later on-screen update to a computer** ([ota-plan](docs/ota-plan.md) §5.6). The

@@ -1,0 +1,396 @@
+{
+  "name": "dial_in_first_taste",
+  "ui_only": true,
+  "duration_s": 102,
+  "description": "Dial-in, a rated shot 2.5 to 4 s off its time (issue #82), ASK FIRST: the first shot runs about 3 s fast and changes nothing by itself (PULL ONE MORE). SOUR on the card fits a fast shot: DOSE +0.2 G at once, APPLY sends word 4 = 187. Changed to BITTER, which goes against it: the dose goes back (word 4 = 185), this shot's time becomes the target and the brew weight waits for APPLY, then word 23 = 340. The next shot at that time is on target. The grinder and config.json are never written.",
+  "events": [
+    {
+      "t": 1.5,
+      "target": "sim",
+      "event": {
+        "type": "grind_model",
+        "dial": 14,
+        "dose": 189,
+        "s_per_step": 3,
+        "s_per_g": 7
+      }
+    },
+    {
+      "t": 1.5,
+      "target": "sim",
+      "event": {
+        "type": "set_reg",
+        "word": 37,
+        "value": 14
+      }
+    },
+    {
+      "t": 3,
+      "target": "ui",
+      "cmd": "action",
+      "name": "brew"
+    },
+    {
+      "t": 38,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "one-more"
+    },
+    {
+      "t": 41,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "dial",
+      "ms": 90
+    },
+    {
+      "t": 42.5,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "card-not-rated"
+    },
+    {
+      "t": 43.5,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "sour",
+      "ms": 90
+    },
+    {
+      "t": 45,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "card-sour"
+    },
+    {
+      "t": 46,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "apply",
+      "ms": 90
+    },
+    {
+      "t": 48,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "card-sour-applied"
+    },
+    {
+      "t": 49,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "bitter",
+      "ms": 90
+    },
+    {
+      "t": 51.5,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "card-bitter"
+    },
+    {
+      "t": 52.5,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "apply",
+      "ms": 90
+    },
+    {
+      "t": 54.5,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "card-bitter-applied"
+    },
+    {
+      "t": 55.5,
+      "target": "ui",
+      "cmd": "touch",
+      "layout": "done",
+      "ms": 90
+    },
+    {
+      "t": 58,
+      "target": "ui",
+      "cmd": "action",
+      "name": "brew"
+    },
+    {
+      "t": 99,
+      "target": "runner",
+      "op": "snapshot",
+      "label": "on-target"
+    }
+  ],
+  "expect": [
+    {
+      "kind": "state",
+      "path": "dial.last.verdict",
+      "t": 40,
+      "window": 1,
+      "equals": "settle"
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.why",
+      "t": 40,
+      "window": 1,
+      "equals": 7
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.time",
+      "t": 40,
+      "window": 1,
+      "min": 238,
+      "max": 254
+    },
+    {
+      "kind": "state",
+      "path": "dial.pushes",
+      "t": 40,
+      "window": 1,
+      "equals": 0
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.taste",
+      "t": 45,
+      "window": 1,
+      "equals": "sour"
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.verdict",
+      "t": 45,
+      "window": 1,
+      "equals": "fast"
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.move",
+      "t": 45,
+      "window": 1,
+      "equals": "dose"
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.changes",
+      "t": 45,
+      "window": 1,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.applied",
+      "t": 45,
+      "window": 1,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "dial.ref",
+      "t": 45,
+      "window": 1,
+      "equals": 280
+    },
+    {
+      "kind": "word",
+      "word": 4,
+      "t": 45,
+      "window": 1,
+      "value": 185
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.applied",
+      "t": 48,
+      "window": 1,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "dial.trim",
+      "t": 48,
+      "window": 1,
+      "equals": [
+        2,
+        0,
+        0
+      ]
+    },
+    {
+      "kind": "sim_log",
+      "assert": "write_words",
+      "sub": 4,
+      "words": [
+        187
+      ],
+      "t0": 46,
+      "t1": 48.9
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.taste",
+      "t": 51.5,
+      "window": 1,
+      "equals": "bitter"
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.move",
+      "t": 51.5,
+      "window": 1,
+      "equals": "yield"
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.applied",
+      "t": 51.5,
+      "window": 1,
+      "equals": false
+    },
+    {
+      "kind": "state",
+      "path": "dial.trim",
+      "t": 51.5,
+      "window": 1,
+      "equals": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "kind": "state",
+      "path": "dial.ref",
+      "t": 51.5,
+      "window": 1,
+      "min": 238,
+      "max": 254
+    },
+    {
+      "kind": "state",
+      "path": "dial.lock",
+      "t": 51.5,
+      "window": 1,
+      "equals": false
+    },
+    {
+      "kind": "sim_log",
+      "assert": "write_words",
+      "sub": 4,
+      "words": [
+        185
+      ],
+      "t0": 49,
+      "t1": 52.4
+    },
+    {
+      "kind": "word",
+      "word": 23,
+      "t": 52,
+      "window": 1,
+      "value": 360
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.applied",
+      "t": 54.5,
+      "window": 1,
+      "equals": true
+    },
+    {
+      "kind": "state",
+      "path": "dial.trim",
+      "t": 54.5,
+      "window": 1,
+      "equals": [
+        0,
+        0,
+        -20
+      ]
+    },
+    {
+      "kind": "sim_log",
+      "assert": "write_words",
+      "sub": 23,
+      "words": [
+        340
+      ],
+      "t0": 52.5,
+      "t1": 55.4
+    },
+    {
+      "kind": "word",
+      "word": 23,
+      "t": 55,
+      "window": 1,
+      "value": 340
+    },
+    {
+      "kind": "state",
+      "path": "result.target",
+      "t": 98,
+      "window": 1,
+      "equals": 340
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.verdict",
+      "t": 98,
+      "window": 1,
+      "equals": "on"
+    },
+    {
+      "kind": "state",
+      "path": "dial.last.move",
+      "t": 98,
+      "window": 1,
+      "equals": "none"
+    },
+    {
+      "kind": "state",
+      "path": "dial.shots",
+      "t": 98,
+      "window": 1,
+      "equals": 2
+    },
+    {
+      "kind": "state",
+      "path": "dial.rec",
+      "t": 98,
+      "window": 1,
+      "equals": 0
+    },
+    {
+      "kind": "word",
+      "word": 4,
+      "t": 98,
+      "window": 1,
+      "value": 185
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_calib"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_reboot"
+    },
+    {
+      "kind": "sim_log",
+      "assert": "no_write_word",
+      "word": 37,
+      "t0": 0,
+      "t1": 100
+    },
+    {
+      "kind": "state",
+      "path": "config_writes",
+      "t0": 1,
+      "t1": 100,
+      "mode": "all",
+      "equals": 0
+    }
+  ]
+}

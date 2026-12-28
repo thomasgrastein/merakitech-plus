@@ -705,8 +705,9 @@ unchanged. Background: [docs/presets-spec.md](../docs/presets-spec.md) §4–§7
   the scenarios prove the bookkeeping and the frames, not the coffee.
 * **Scenarios** (all `ui_only`): `dial_in_hint` (108 s: FAST · 2 FINER, the HOME hint until the dial is there, then on
   target; nothing pushed), `dial_in_auto_dose` (146 s: the first 3 s miss changes nothing, the second makes AUTO send
-  word 4 = 187, UNDO 185, APPLY 187), `dial_in_taste` (116 s: SOUR → APPLY → word 23 = 380, GOOD locks, RESET takes it
-  back) and `dial_in_preset` (158 s: two misses, then the trim on top of a tapped tag's recipe, GOOD, TO PRESET writes
+  word 4 = 187, UNDO 185, APPLY 187), `dial_in_first_taste` (102 s: a first 3 s miss rated SOUR → APPLY → word 4 = 187,
+  changed to BITTER → 185, this shot's time is the target, APPLY → word 23 = 340, the next shot is on target),
+  `dial_in_taste` (116 s: SOUR → APPLY → word 23 = 380, GOOD locks, RESET takes it back) and `dial_in_preset` (158 s: two misses, then the trim on top of a tapped tag's recipe, GOOD, TO PRESET writes
   `pw` 190 into the library without a frame). Each checks that word 37 is
   never written and that `config.json` is unchanged.
 

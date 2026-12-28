@@ -4076,7 +4076,7 @@ static int lib_ontags(void){ int n=0; for(int i=0;i<lib.n;i++) n+=lib.b[i].nt>0;
 #define DI_NB 16                      /* beans with dial-in state; the least recently used one makes room */
 #define DI_NS 6                       /* shots kept per bean (the time ruler's history, the grinder's learned step) */
 #define DI_BAND 25                    /* 0.1 s: within +/- 2.5 s of the target = on target (shot to shot scatter at home is a couple of seconds) */
-#define DI_WIN 40                     /* beyond +/- 4.0 s the grinder has to move, at once; in between the dose trims — after TWO misses the same way */
+#define DI_WIN 40                     /* beyond +/- 4.0 s the grinder has to move, at once; in between the dose trims — once the taste agrees, or after TWO misses the same way */
 #define DI_FIRST 15                   /* the first shot after a grinder change: that much more slack (old grounds in the chute) */
 #define DI_GPS 30                     /* one dial step is worth about 3 s until two shots have shown what it is here */
 #define DI_DOSE_STEP 2                /* 0.2 g per shot (about 0.8 s), at most +/- 0.4 g in all — then the dial takes over */
@@ -4134,21 +4134,25 @@ static DiAdv di_eval(const DiP*p,const DiShot*s,const DiShot*prev,int taste,int 
         if(o>=10&&o<=80) a.np.gps10=clampi(((p->gps10?p->gps10:DI_GPS)+o)/2,15,60);
     }
     int gps=a.np.gps10?a.np.gps10:DI_GPS, band=DI_BAND, win=(c->dose_ok?DI_WIN:DI_BAND)+(a.first?DI_FIRST:0);   /* no dose to trim (grind by time): the dial is the only lever */
+    int dir=taste==DT_SOUR?1:(taste==DT_BITTER?-1:0);         /* sour = under-extracted: more contact with the water; bitter: less */
+    int mid=dir&&!a.first&&ae>band&&ae<=DI_WIN, fits=mid&&(dir>0)==(e>0), against=mid&&!fits;   /* a middling miss somebody rated: fast and sour / slow and bitter ask for the same as the time does; the other two for the opposite */
     a.v=ae<=band?DV_ON:(e>0?DV_FAST:DV_SLOW); a.np.rec=0;
     if(taste==DT_GOOD){ a.np.lock=1; a.np.ref10=clampi(s->t10,DI_REF_LO,DI_REF_HI); a.mv=DM_HOLD; return a; }   /* this shot is the target now */
-    if(ae>win){ int n=clampi((ae+gps/2)/gps,1,4); a.fin=e>0?n:-n; di_adv_dial(&a,p,s,c); }
+    if(against) a.np.ref10=clampi(s->t10,DI_REF_LO,DI_REF_HI);   /* the time advice would make the taste worse: this shot's time is the target now, the dose stays, a taste lever answers */
+    else if(ae>win){ int n=clampi((ae+gps/2)/gps,1,4); a.fin=e>0?n:-n; di_adv_dial(&a,p,s,c); }
     else if(ae>band){
-        int pe=prev?a.ref10-prev->t10:0;                      /* one shot is not a trend: the dose moves when the shot before missed the same way */
+        int pe=prev?a.ref10-prev->t10:0;                      /* one shot is not a trend: the dose moves when the taste agrees or the shot before missed the same way */
         if(a.first) a.v=DV_SETTLE;                            /* one more shot before anything moves */
-        else if(!prev||abs(pe)<=band||(pe>0)!=(e>0)){ a.v=DV_SETTLE; a.why=DW_AGAIN; }
+        else if(!fits&&(!prev||abs(pe)<=band||(pe>0)!=(e>0))){ a.v=DV_SETTLE; a.why=DW_AGAIN; }
         else { int t=p->trim[0]+(e>0?DI_DOSE_STEP:-DI_DOSE_STEP);   /* more coffee = more resistance = a longer shot */
             if(abs(t)<=DI_DOSE_MAX&&di_room(c,0,t)){ a.np.trim[0]=t; a.mv=DM_DOSE; }
             else { a.fin=e>0?1:-1; di_adv_dial(&a,p,s,c); } }
     }
-    if(taste!=DT_SOUR&&taste!=DT_BITTER) return a;
-    if(ae>band){ if(a.mv!=DM_LIMIT) a.why=DW_TIMEFIRST; return a; }   /* the time first, and one change a shot: taste says little about a shot that ran off, and its time advice stands alone */
-    int dir=taste==DT_SOUR?1:-1, done=0; a.np.lock=0;         /* sour = under-extracted: more contact with the water; bitter: less */
-    for(int i=0;i<3&&!done;i++){ int m=(p->tk+i)%3;           /* the levers take turns: brew weight, the target time (the dial), the temperature */
+    if(!dir||fits) return a;
+    if(ae>band&&!against){ if(a.mv!=DM_LIMIT) a.why=DW_TIMEFIRST; return a; }   /* the time first, and one change a shot: taste says little about a shot that ran off, and its time advice stands alone */
+    int done=0; a.np.lock=0;
+    for(int i=0;i<3&&!done;i++){ int m=against?i:(p->tk+i)%3;  /* the levers take turns: brew weight, the target time (the dial), the temperature */
+        if(against&&m==1) continue;                           /* the target has moved already: the brew weight, or the temperature when the weight has no room */
         if(m==0){ int t=p->trim[2]+dir*DI_YIELD_STEP, y=c->under[2]+t, d=c->under[0]+a.np.trim[0];
             if(abs(t)<=DI_YIELD_MAX&&di_room(c,2,t)&&(dir>0?y*10<=d*30:y*10>=d*15)){ a.np.trim[2]=t; a.mv=DM_YIELD; done=1; } }
         else if(m==1){ int r=a.ref10+dir*DI_REF_STEP;
@@ -4156,7 +4160,7 @@ static DiAdv di_eval(const DiP*p,const DiShot*s,const DiShot*prev,int taste,int 
                 int n=clampi((abs(r-s->t10)+gps/2)/gps,1,4); a.np.ref10=r; a.fin=dir*n; a.np.trim[0]=p->trim[0]; di_adv_dial(&a,p,s,c); done=1; } }
         else { int t=p->trim[1]+dir*DI_TEMP_STEP;
             if(abs(t)<=DI_TEMP_MAX&&di_room(c,1,t)){ a.np.trim[1]=t; a.mv=DM_TEMP; done=1; } }
-        if(done) a.np.tk=(m+1)%3;
+        if(done) a.np.tk=against&&m==0?2:(m+1)%3;
     }
     if(!done){ a.mv=DM_LIMIT; a.why=DW_LIMIT; }
     return a;
@@ -14163,6 +14167,11 @@ static void pv_dial_scenes(const char*out){
     pv_dial_shot(25300); dump(out,"216_home_result_dial_dose");
     tap(240,150); sim_run(600); dump(out,"217_dial_card_dose_apply");
     activate(T_SAVE,sim_now); sim_run(600); dump(out,"218_dial_card_dose_applied");
+    /* the first 3 s miss, rated: SOUR fits a fast shot (the dose, at once), BITTER goes against it (the brew weight, this shot is the target) */
+    unlink(di_path); sim_reset(); sim_run(400); pv_dial_shot(25300); tap(240,150); sim_run(600);
+    di_taste(DT_SOUR); sim_run(400); dump(out,"243_dial_card_fast_sour");
+    di_taste(DT_BITTER); sim_run(400); dump(out,"244_dial_card_fast_bitter");
+    activate(T_SAVE,sim_now); sim_run(600); dump(out,"245_dial_card_fast_bitter_applied"); sys_close(sim_now); sim_run(300); dump(out,"246_home_result_dial_fast_bitter");
     /* on target: the taste question; SOUR -> more brew weight; GOOD -> dialled in */
     unlink(di_path); sim_reset(); sim_run(400); pv_dial_shot(28700); dump(out,"219_home_result_dial_on_target");
     tap(240,150); sim_run(600); dump(out,"220_dial_card_taste");
@@ -18699,12 +18708,34 @@ static void st_dial(const char*dir){
       c.under[2]=550; a=di_eval(&p,&s,NULL,DT_SOUR,DW_NONE,&c); int y6=a.mv==DM_DIAL; c.under[2]=360;                           /* 1:3 already: no more water */
       st_check("taste: SOUR = more contact with the water, BITTER = less — the levers take turns: brew weight 2 g (+/- 4 g, inside 1:1.5..1:3), the target time 3 s (a dial hint), the temperature 1 °C (+/- 2 °C)",y1&&y2&&y3&&y4&&y5&&y6);
       s.t10=236; a=di_eval(&p,&s,NULL,DT_SOUR,DW_NONE,&c); int g1=a.mv==DM_DIAL&&a.why==DW_TIMEFIRST&&a.np.trim[2]==0&&a.np.ref10==0;
-      s.t10=250; a=di_eval(&p,&s,&m1,DT_SOUR,DW_NONE,&c); g1=g1&&a.mv==DM_DOSE&&a.np.trim[0]==2&&a.why==DW_TIMEFIRST&&a.np.trim[2]==0&&a.np.trim[1]==0&&a.np.tk==0;   /* ONE change a shot: the dose, not the dose and the brew weight */
-      a=di_eval(&p,&s,NULL,DT_BITTER,DW_NONE,&c); g1=g1&&a.v==DV_SETTLE&&a.why==DW_TIMEFIRST&&!memcmp(&a.np,&p,sizeof p);
+      a=di_eval(&p,&s,NULL,DT_BITTER,DW_NONE,&c); g1=g1&&a.mv==DM_DIAL&&a.fin==1&&a.why==DW_TIMEFIRST&&a.np.trim[2]==0&&a.np.ref10==0;
+      s.t10=250; for(int t=DT_SOUR;t<=DT_BITTER;t+=2){ a=di_eval(&p,&s,&pv,t,DW_NONE,&c); g1=g1&&a.first&&a.v==DV_SETTLE&&a.why==DW_TIMEFIRST&&!memcmp(&a.np.trim,&p.trim,sizeof p.trim)&&a.np.ref10==0; }   /* the first shot after a grinder change: one more, whatever the taste */
       s.t10=272; a=di_eval(&p,&s,NULL,DT_GOOD,DW_NONE,&c); int g2=a.mv==DM_HOLD&&a.np.lock&&a.np.ref10==272&&a.np.rec==0;
       q=a.np; s.t10=275; a=di_eval(&q,&s,NULL,DT_NONE,DW_NONE,&c); int g3=a.v==DV_ON&&a.ref10==272&&a.np.lock;
       a=di_eval(&q,&s,NULL,DT_BITTER,DW_NONE,&c); int g4=!a.np.lock&&a.mv==DM_YIELD;
-      st_check("taste: a shot that ran off gets its time fixed first — its time advice stands alone, no taste lever on top; GOOD makes the shot's own time the bean's target (27.2 s) and holds it; a later SOUR / BITTER opens it again",g1&&g2&&g3&&g4); }
+      st_check("taste: a shot more than 4 s off, or the first one after a grinder change, gets its time fixed first — its time advice stands alone, no taste lever on top; GOOD makes the shot's own time the bean's target (27.2 s) and holds it; a later SOUR / BITTER opens it again",g1&&g2&&g3&&g4);
+      /* 2.5 to 4.0 s off and rated (issue #82) */
+      DiShot f={.t10=250,.y10=366,.d10=185,.g=14}, l={.t10=310,.y10=366,.d10=185,.g=14}; const DiShot*before[4]={NULL,&m0,&m1,&m2}; int r1=1, r2=1;
+      for(int k=0;k<4;k++){
+          a=di_eval(&p,&f,before[k],DT_SOUR,DW_NONE,&c); r1=r1&&a.v==DV_FAST&&a.mv==DM_DOSE&&!a.why&&a.np.trim[0]==2&&!a.np.trim[1]&&!a.np.trim[2]&&!a.np.ref10&&!a.np.tk;
+          a=di_eval(&p,&l,before[k],DT_BITTER,DW_NONE,&c); r1=r1&&a.v==DV_SLOW&&a.mv==DM_DOSE&&!a.why&&a.np.trim[0]==-2&&!a.np.trim[1]&&!a.np.trim[2]&&!a.np.ref10&&!a.np.tk;
+          a=di_eval(&p,&f,before[k],DT_BITTER,DW_NONE,&c); r2=r2&&a.v==DV_FAST&&a.mv==DM_YIELD&&!a.why&&!a.np.trim[0]&&!a.np.trim[1]&&a.np.trim[2]==-20&&a.np.ref10==250&&!a.np.rec&&!a.fin&&a.np.tk==2;
+          a=di_eval(&p,&l,before[k],DT_SOUR,DW_NONE,&c); r2=r2&&a.v==DV_SLOW&&a.mv==DM_YIELD&&!a.why&&!a.np.trim[0]&&!a.np.trim[1]&&a.np.trim[2]==20&&a.np.ref10==310&&!a.np.rec&&!a.fin&&a.np.tk==2; }
+      st_check("taste, 2.5 to 4.0 s off: FAST and SOUR / SLOW and BITTER fit the time — the dose moves on the FIRST such shot, whatever the shot before was",r1);
+      st_check("taste, 2.5 to 4.0 s off: FAST and BITTER / SLOW and SOUR go against the time — the dose stays, the shot's time is the target, the brew weight moves 2 g",r2);
+      q=p; q.trim[0]=4; a=di_eval(&q,&f,&m1,DT_SOUR,DW_NONE,&c); int l1=a.mv==DM_DIAL&&a.fin==1&&a.np.rec==13&&!a.np.trim[0]&&!a.why;                 /* the dose at its limit: one dial step, the way the taste asks */
+      a=di_eval(&q,&f,&m1,DT_BITTER,DW_NONE,&c); l1=l1&&a.mv==DM_YIELD&&!a.fin&&!a.np.rec&&a.np.trim[0]==4&&a.np.trim[2]==-20;                      /* ... and never the way it does not */
+      q=p; q.trim[2]=-40; q.tk=1; a=di_eval(&q,&f,NULL,DT_BITTER,DW_NONE,&c); int l2=a.mv==DM_TEMP&&a.np.trim[1]==-10&&a.np.trim[2]==-40&&a.np.ref10==250&&!a.fin&&!a.np.rec&&a.np.tk==0;
+      q.trim[1]=-20; a=di_eval(&q,&f,NULL,DT_BITTER,DW_NONE,&c); l2=l2&&a.mv==DM_LIMIT&&a.why==DW_LIMIT&&a.np.ref10==250&&!memcmp(a.np.trim,q.trim,sizeof q.trim);
+      c.under[2]=550; a=di_eval(&p,&l,NULL,DT_SOUR,DW_NONE,&c); l2=l2&&a.mv==DM_TEMP&&a.np.trim[1]==10&&a.np.ref10==310; c.under[2]=360;                 /* 1:3 already */
+      q=p; q.ref10=DI_REF_LO; f.t10=120; a=di_eval(&q,&f,NULL,DT_BITTER,DW_NONE,&c); int l3=a.np.ref10==DI_REF_LO&&a.mv==DM_YIELD; f.t10=250;
+      q.ref10=430; l.t10=465; a=di_eval(&q,&l,NULL,DT_SOUR,DW_NONE,&c); l3=l3&&a.np.ref10==DI_REF_HI&&a.mv==DM_YIELD; l.t10=310;
+      st_check("taste against the time, no room: the brew weight at its limit (or 1:3) leaves it to the temperature, then AT THE LIMITS — the dial is never moved against the taste; the target stays inside 15..45 s",l1&&l2&&l3);
+      c.dose_ok=0; a=di_eval(&p,&f,NULL,DT_SOUR,DW_NONE,&c); int k1=a.mv==DM_DIAL&&a.fin==1&&!a.why; a=di_eval(&p,&f,NULL,DT_BITTER,DW_NONE,&c); k1=k1&&a.mv==DM_YIELD&&!a.fin&&a.np.ref10==250; c.dose_ok=1;
+      a=di_eval(&p,&f,NULL,DT_GOOD,DW_NONE,&c); int k2=a.mv==DM_HOLD&&a.np.lock&&a.np.ref10==250&&!a.np.trim[0];
+      q=p; q.ref10=280; q.lock=1; a=di_eval(&q,&f,NULL,DT_SOUR,DW_NONE,&c); int k3=a.np.lock&&a.np.ref10==280&&a.mv==DM_DOSE; a=di_eval(&q,&f,NULL,DT_BITTER,DW_NONE,&c); k3=k3&&!a.np.lock&&a.np.ref10==250;
+      f.t10=240; a=di_eval(&p,&f,NULL,DT_BITTER,DW_NONE,&c); int k4=a.mv==DM_YIELD; f.t10=239; a=di_eval(&p,&f,NULL,DT_BITTER,DW_NONE,&c); k4=k4&&a.mv==DM_DIAL&&a.why==DW_TIMEFIRST; f.t10=255; a=di_eval(&p,&f,NULL,DT_BITTER,DW_NONE,&c); k4=k4&&a.v==DV_ON&&!a.np.ref10;
+      st_check("taste, 2.5 to 4.0 s off: with a grind by TIME a fitting taste keeps the dial advice, one against it the same as by weight; GOOD holds the shot; a dialled-in bean stays so while the taste fits; the window ends at 2.5 and 4.0 s",k1&&k2&&k3&&k4); }
     /* (2) the file */
     { sim_reset(); int d=di.mode==DIM_ASK&&di.target==28&&di.n==0&&di.src==SCS_DEFAULT&&sv(S_DIALIN)==DIM_ASK&&sv(S_DIALTIME)==28;
       DiBean*b=di_get("1a2b3c4d"); b->p.ref10=272; b->p.lock=1; b->p.rec=13; b->p.gps10=40; b->p.tk=2; b->p.trim[0]=-2; b->p.trim[1]=10; b->p.trim[2]=20;
@@ -18796,9 +18827,26 @@ static void st_dial(const char*dir){
     { unlink(di_path); sim_reset(); sim_run(400); pv_dial_mode(DIM_ASK); int d0=sv(S_GRINDW); pv_dial_shot(25300); pv_dial_shot(25300);
       int adv=di.last.on&&di_changes()&&!di.last.applied&&sv(S_GRINDW)==d0; di_apply(1); sim_run(400); int ap=di.last.applied&&sv(S_GRINDW)==d0+2;
       long np=di.n_push; di_taste(DT_SOUR); sim_run(400);
-      int kept=di.last.applied&&di.last.a.why==DW_TIMEFIRST&&sv(S_GRINDW)==d0+2&&di_find("-")->p.trim[0]==2&&di.n_push==np;
-      st_check("ASK FIRST: APPLY sets the dose advice; a SOUR answer on that off-target shot (GET THE TIME RIGHT FIRST) keeps it applied and sends nothing",adv&&ap&&kept);
+      int kept=di.last.applied&&di.last.a.mv==DM_DOSE&&sv(S_GRINDW)==d0+2&&di_find("-")->p.trim[0]==2&&di.n_push==np;
+      st_check("ASK FIRST: APPLY sets the dose advice; a SOUR answer on that fast shot fits it: it stays applied and nothing is sent",adv&&ap&&kept);
       if(view==V_SYS) sys_close(sim_now); sim_run(300); }
+    /* (5c) the first middling miss, rated by real taps (issue #82): ASK FIRST waits for APPLY, AUTO sets it at once; changed, undone, taken back */
+    { int tx=CX-158+DC_TW/2, ty=DC_TY+DC_TH/2; char nt[160];
+      unlink(di_path); sim_reset(); sim_run(400); pv_dial_mode(DIM_ASK); int d0=sv(S_GRINDW), y0=sv(S_BREWW); pv_dial_shot(25300); int t0=di.last.s.t10;
+      tap(240,150); sim_run(500); int hit=di.last.a.v==DV_SETTLE&&hit_test(tx,ty,sim_now)==T_DT0&&hit_test(tx+108,ty,sim_now)==T_DT1&&hit_test(tx+216,ty,sim_now)==T_DT2;
+      tap(tx,ty); sim_run(500); di_note(nt,sizeof nt,sim_now); int so=di_pending()&&sv(S_GRINDW)==d0&&st_has(nt,"18.5 > 18.7")&&dc_ref()==280;
+      activate(T_SAVE,sim_now); sim_run(500); so=so&&di.last.applied&&sv(S_GRINDW)==d0+2;
+      tap(tx+216,ty); sim_run(500); di_note(nt,sizeof nt,sim_now); int bi=di_pending()&&sv(S_GRINDW)==d0&&sv(S_BREWW)==y0&&st_has(nt,"36 > 34")&&dc_ref()==t0;   /* changed: the applied dose goes back, the weight waits */
+      activate(T_SAVE,sim_now); sim_run(500); bi=bi&&sv(S_BREWW)==y0-20&&dc_undo();
+      activate(T_ALT,sim_now); sim_run(500); int un=sv(S_BREWW)==y0&&dc_ref()==t0&&di.last.taste==DT_BITTER&&di_pending();                       /* UNDO: the recipe only */
+      tap(tx+216,ty); sim_run(500); int tb=di.last.taste==DT_NONE&&di.last.a.v==DV_SETTLE&&!di_changes()&&dc_ref()==280&&sv(S_GRINDW)==d0&&sv(S_BREWW)==y0;   /* the same answer again: as if not rated */
+      sys_close(sim_now); sim_run(300);
+      st_check("ASK FIRST, the first miss of 3 s: the taste buttons are there; SOUR offers DOSE +0.2 G, BITTER instead takes an applied dose back and offers WEIGHT -2 G with this shot as the target; UNDO takes the weight back, the same answer again all of it",hit&&so&&bi&&un&&tb);
+      unlink(di_path); sim_reset(); sim_run(400); pv_dial_mode(DIM_AUTO); pv_dial_shot(25300); di_taste(DT_SOUR); sim_run(500); int a1=di.last.applied&&sv(S_GRINDW)==d0+2;
+      di_taste(DT_BITTER); sim_run(800); a1=a1&&di.last.applied&&sv(S_GRINDW)==d0&&sv(S_BREWW)==y0-20&&dc_ref()==di.last.s.t10;
+      pv_dial_shot(25300); int nx=di.last.a.v==DV_ON&&di.last.a.mv==DM_NONE&&sv(S_GRINDW)==d0&&sv(S_BREWW)==y0-20;
+      if(!(a1&&nx)) printf("     a1=%d nx=%d\n",a1,nx);
+      st_check("AUTO: the same answers are set at once; after BITTER the next shot at that time is ON TARGET and the dose stays",a1&&nx); }
     /* (6) presets: the state belongs to the preset; its trims follow it on and off the machine; TO PRESET makes the dialled recipe the preset */
     { unlink(di_path); unlink(pre_path); unlink(lib_path); memset(&tagl,0,sizeof tagl); memset(&lib,0,sizeof lib); sim_reset(); sim_run(400); pv_dial_mode(DIM_AUTO);
       memset(&nfc,0,sizeof nfc); nfc.fd=-1; nfc.poll=-1; memset(&tagap,0,sizeof tagap); nfc.st=NST_READY; nfcc.mode=NFM_TAP;
