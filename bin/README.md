@@ -2,10 +2,11 @@
 
 | File | What | Built from |
 |---|---|---|
-| `merakiplus` | **Meraki+ v6.30** device binary (static ARMv7, musl). Installed as `/new_customer/merakiplus/rel/<version>-<sha8>/demo_v9`. | `src/merakiplus.c` |
+| `merakiplus` | **Meraki+ v6.31** device binary (static ARMv7, musl). Installed as `/new_customer/merakiplus/rel/<version>-<sha8>/demo_v9`. | `src/merakiplus.c` |
 | `merakiplus_boot` | the launcher (static ARMv7, no UI/network/UART). Installed as `/new_customer/demo_v9`; starts the chosen release and rolls back (docs/ota-plan.md phase 1b) | `src/merakiplus_boot.c` |
 | `merakiplus_upd` | the on-device updater (static ARMv7: Ed25519/SHA-256 from the Zig standard library, TLS = BearSSL with the pinned roots of `keys/tls/`). Installed into each release directory; SYSTEM › UPDATES runs it (`check`, `install`). Never a daemon, no listening socket (docs/ota-plan.md phase 3) | `src/merakiplus_upd.c`, `src/merakiplus_upd_net.c`, `src/merakiplus_crypto.zig`, `third_party/bearssl/` |
 | `merakiplus_nfc` | CoffeeSense NFC tag reader (static ARMv7, musl). Installed into each release directory; the UI starts it while NFC TAGS is not OFF. Reads MIFARE Classic tags; writes the roast date record in block 1 (docs/nfc-plan.md §14) and, from v6.29, a preset in the stock format with read-back of every block and an undo store (docs/presets-spec.md §6), looks the payload key up at run time in the stock program on the machine (never shipped, docs/nfc-plan.md §6) | `src/merakiplus_nfc.c` |
+| `merakiplus_mqtt` | MQTT helper (static ARMv7, musl). Installed into each release directory; the UI starts it only when MQTT is set up. It only publishes, refuses a broker outside the own network, and does the search and the login test of *SYSTEM › MQTT › SET UP* (docs/integrations.md) | `src/merakiplus_mqtt.c` |
 | `merakiplus_snd` | sound helper (ARMv7, dynamic against the display's glibc 2.28; `dlopen`s the display's own `libmi_*.so` at run time). Installed into each release directory, next to `audio/` | `src/merakiplus_snd.c` |
 | `switcher` | gesture switcher daemon (center-hold 5 s → stock to Meraki+), only with `--gesture` | `boot/switcher.c` |
 | `grab_shim.so` | tiny LD_PRELOAD shim so the switcher can see touches while the stock UI runs (only with `--gesture`) | `boot/grab_shim.c` |
@@ -19,6 +20,14 @@
 **No vendor firmware, libraries or scripts are included here or anywhere in this repository.**
 
 ## Provenance of the ARM binaries
+
+**v6.31 (2026-12-31, MQTT and Home Assistant, AUTO pre-infusion, hidden Wi-Fi networks, dial-in by taste, launcher 3):**
+`merakiplus` (`3aa4a92e…`), `merakiplus_mqtt` (new, `d8a85d2a…`), `merakiplus_boot` (launcher 3: a trial whose start cannot be
+counted is not started, `fda0d613…`), `merakiplus_upd` (accepts a compatible older launcher, `4d99f29e…`), `merakiplus_sim_arm` and
+the two host SIM builds were rebuilt from the v6.31 source with the official zig 0.17.1 (cold cache). `merakiplus_nfc`,
+`merakiplus_snd`, `switcher`, `tinj_hold`, `keyinj`, `grab_shim.so` and `audio/` are byte-identical to v6.30. This
+`merakiplus_boot`, byte for byte, has run on the maintainer's Gen 1 machine since 28 December 2026; what is not yet verified on a
+machine is in the [CHANGELOG](../CHANGELOG.md).
 
 **v6.30 (2026-12-23, dial-in, Wi-Fi setup, manual pre-infusion, tare, German, screensaver, REMOVE MERAKI+):** `merakiplus`
 (`26929911…`), `merakiplus_upd` (more DNS servers to ask, `83f2c5e6…`), `merakiplus_sim_arm` and the two host SIM
@@ -65,17 +74,18 @@ the stock display UI; not yet verified on a machine, and not yet confirmed for G
 
 | File | md5 (this repo) | Built with |
 |---|---|---|
-| `merakiplus` (V6.30) | `269299114c0953aaa5fabaa79780b473` | `./build.sh` → `build/merakiplus` |
-| `merakiplus_sim_arm` (V6.30) | `48bd76469b9cc5b35389c5eee3a3600a` | `./build.sh` → `build/merakiplus_sim_arm` |
-| `merakiplus_boot` (launcher 2) | `b7d5eba2acc42a5b974419d8fe349f49` | `./build.sh` → `build/merakiplus_boot` |
+| `merakiplus` (V6.31) | `e72dc5a10a4d4bdfab8d75faa8ba26a6` | `./build.sh` → `build/merakiplus` |
+| `merakiplus_sim_arm` (V6.31) | `7385319d6e4fb03c01cb766cf52df88b` | `./build.sh` → `build/merakiplus_sim_arm` |
+| `merakiplus_boot` (launcher 3) | `b373611c6663dea9a6e4e2379eba90bf` | `./build.sh` → `build/merakiplus_boot` |
 | `merakiplus_snd` (V6.18.1) | `a7659c176b8ef78385b0b612a69e81ca` | `./build.sh` → `build/merakiplus_snd` |
 | `switcher` | `e02a463c16278545c04b8e4022b8369f` | `./build.sh` → `build/switcher` |
 | `tinj_hold` | `e9806fb92e9b8a7e506a34639173c648` | `./build.sh` → `build/tinj_hold` |
 | `keyinj` | `a0cbd4bc2a670abe0e250ec34a193843` | `./build.sh` → `build/keyinj` |
-| `merakiplus_upd` (V6.30; new in v6.26, OTA phase 3) | `83f2c5e6a4f285cb0a1b973a976c5f54` | `./build.sh` → `build/merakiplus_upd` |
+| `merakiplus_upd` (V6.31; new in v6.26, OTA phase 3) | `c34db19cf3ae71cf8bf825de84779887` | `./build.sh` → `build/merakiplus_upd` |
 | `merakiplus_nfc` (v6.29: PRESETS writes; new in v6.26, CoffeeSense tags) | `9e277bde61eebd5656b697a0e273f229` | `./build.sh` → `build/merakiplus_nfc` |
-| `merakiplus_sim-linux-x86_64` (V6.30) | `96327dd1c50e433dacfceb965c2d612f` | `zig cc -target x86_64-linux-musl -DMERAKIPLUS_SIM -O2 -static -s src/merakiplus.c -lm` |
-| `merakiplus_sim-macos-arm64` (V6.30) | `87b88022405810b45c1b06b872c1e41d` | `zig cc -DMERAKIPLUS_SIM -O2 -s src/merakiplus.c -lm` (Mach-O builds are not bit-reproducible) |
+| `merakiplus_mqtt` (new in v6.31: the publish-only MQTT helper) | `886013d02a3cd31f348cd76aa50e438e` | `./build.sh` → `build/merakiplus_mqtt` |
+| `merakiplus_sim-linux-x86_64` (V6.31) | `8b725ff714b4e068c7221ce6df195553` | `zig cc -target x86_64-linux-musl -DMERAKIPLUS_SIM -O2 -static -s src/merakiplus.c -lm` |
+| `merakiplus_sim-macos-arm64` (V6.31) | `6b5123aa9ba868d1243c4c1b86a049ef` | `zig cc -DMERAKIPLUS_SIM -O2 -s src/merakiplus.c -lm` (Mach-O builds are not bit-reproducible) |
 
 The ARM builds above are reproducible: running `./build.sh` on the same sources with the **official**
 zig 0.17.1 release (the ziglang.org tarball CI installs) gives the same md5 on macOS and Linux,

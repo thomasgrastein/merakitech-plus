@@ -90,7 +90,7 @@ implementations can never read the same signed bytes differently.
 | `assets` | every release asset except the `manifest*` files: unique safe file names, size, SHA-256. |
 | `release` | what a release directory `rel/<x>/` contains (switches atomically, [ota-plan.md §5.2](ota-plan.md#52-layout)): name inside the directory, source asset, mode. Must match its asset's size + SHA-256. |
 | `platform` | fixed-path components updated separately (launcher, gesture switcher + shim). Same rule. |
-| `launchers`, `requires.launcher` | after v6.30: the launchers earlier signed releases shipped, and the lowest version this release works with ([ota-plan.md §5.6](ota-plan.md#56-scope-of-an-update-and-version-compatibility-task-b5)). Only the on-screen updater reads them; missing or malformed = only the release's own launcher is accepted. |
+| `launchers`, `requires.launcher` | from v6.31: the launchers earlier signed releases shipped, and the lowest version this release works with ([ota-plan.md §5.6](ota-plan.md#56-scope-of-an-update-and-version-compatibility-task-b5)). Only the on-screen updater reads them; missing or malformed = only the release's own launcher is accepted. |
 | other keys | ignored (forward compatible), but still covered by the signature. |
 
 Anti-downgrade: the display stores the highest accepted `seq` as `max_seq=` in `ota/state` (the launcher keeps

@@ -1,7 +1,7 @@
 # Meraki+ — UI guide
 
 The reference for what the Meraki+ UI shows and does: pages, touch zones, settings, the controller quirks it works
-around, and the behaviour of each feature. It describes the current version, **V6.30** (`MERAKIPLUS_VERSION` in
+around, and the behaviour of each feature. It describes the current version, **V6.31** (`MERAKIPLUS_VERSION` in
 `src/merakiplus.c`). Sections §3, §4, §4a, §18 and §19 are kept only in this file. For a short user guide, see
 [README → Usage](../README.md#usage). Addresses in square brackets (e.g. `[0x12bcfc]`) refer to the place in the
 original UI program where the limit was read (see [dev/PARITY.md](dev/PARITY.md)).
@@ -40,7 +40,7 @@ whole header is the target), or swipe right. There are no page dots, no edge zon
 | **BREW** | tap the cup icon | live line *BOILER 92.4° · GROUP 70°* · BREW WEIGHT (BREW TIME in TIME mode, §30), BREW TEMP, BREW MODE, PRE-INFUSION, PRE-INF. TIME, PRE-INF. PRESSURE, GROUP HEAD (4 in view, the list scrolls) · START |
 | **WATER** | tap the drop icon | live line *WATER 99.9°* (word 40 — the "water sensor") · HOT WATER, WATER MODE · START. On a controller that cannot dose (≤ 5.1.2, version unknown, scale fault) there are no rows — *MANUAL HOT WATER · RUNS UNTIL YOU TAP STOP* + the reason (§21) |
 | **STEAM** | tap the steam icon | live line *BOILER 130° · MILK 22.6°* · MILK TEMP, STEAM LEVEL · START |
-| **SYSTEM** | pull down on HOME, or tap the handle at its top edge | *MERAKI+ V6.30* · four section headers with a summary (**DISPLAY · SOUND** *ENGLISH* · **CLOCK** *16:35* · **SCHEDULE** *06:30 / OFF* · **STOCK UI**) + the **DIAGNOSTICS** row (*OK* / the error code / *DOWN*) + the **UPDATES** row (§25). Closed: 6 rows, with UPDATES (and CLEANING) one short scroll below. A tap on a header opens it (and closes the other) |
+| **SYSTEM** | pull down on HOME, or tap the handle at its top edge | *MERAKI+ V6.31* · four section headers with a summary (**DISPLAY · SOUND** *ENGLISH* · **CLOCK** *16:35* · **SCHEDULE** *06:30 / OFF* · **STOCK UI**) + the **DIAGNOSTICS** row (*OK* / the error code / *DOWN*) + the **UPDATES** row (§25). Closed: 6 rows, with UPDATES (and CLEANING) one short scroll below. A tap on a header opens it (and closes the other) |
 | **DIAGNOSTICS** | SYSTEM's last row, or a tap on HOME's error / offline hint | STATUS, BOOT · SLOT · SWITCHER, NET, GRAPH (smooth / raw), POWER · WORD 51, RAW COUNTERS, POWER BUTTON, TIME · SCHEDULE, SOUND, ABOUT — scrolls vertically. Its chevron returns to where it was opened from |
 
 A feature page's live line turns **amber and names the reason** when a start is not possible (*NO
@@ -56,7 +56,7 @@ footer lines; its status line shows *CHANGED · WAS …*, *SAVING…*, the zone'
 untouched editor with ≥ 20 steps — *HOLD - OR + TO GO FAST*.
 
 **The splash** shows the machine itself — a front view in the cleaning guide's line style (`src/illus/machine.ill`, §28.1):
-grinder, brew head with its display, steam column, the ribbed base — above *MERAKI+* and the version (e.g. *V6.30*); when
+grinder, brew head with its display, steam column, the ribbed base — above *MERAKI+* and the version (e.g. *V6.31*); when
 config.json could not be read, *· CONFIG MISSING* in amber. One motion, like the stock UI: the picture eases up 10 px while
 it fades in, its display lights in crema, then the text fades in (settled after ~1.1 s); after 1.5 s the cross-fade to HOME.
 Before: the bean icon, the wordmark, *ADVANCED BREWING INTERFACE* and *V6.x · CONFIG LOADED* inside a progress ring.
@@ -1095,8 +1095,8 @@ stopped, a restart afterwards starts the stock UI. A power cut during the remova
 Meraki+ can send what the machine does to an MQTT broker on your own network: temperatures, readiness, faults, counters, and a
 record of every shot. Home Assistant then shows the machine as a device by itself. **It is off until you set it up, it only
 sends, and nothing on the network can control the machine through it.** Topics and records: [integrations.md](integrations.md)
-§5 and §6. Tested in the simulator with a real Mosquitto broker and Home Assistant 2026.12.3. The set-up on the display has not yet been run
-on a machine.
+§5 and §6. Tested in the simulator with a real Mosquitto broker and Home Assistant 2026.12.3. On a Gen 1 (controller V5.1.4,
+December 2026): connecting, shots in Home Assistant, a restart, and a change of broker on the display.
 
 **Set it up on the machine.** You need an MQTT broker on your network. With Home Assistant that is its Mosquitto app (Settings ›
 Apps, formerly Add-ons) plus the MQTT integration. Then:
