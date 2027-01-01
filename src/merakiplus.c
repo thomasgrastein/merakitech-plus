@@ -7322,23 +7322,27 @@ static void pi_end_step(ms_t now,int p){
     if(pie.t_ext>=0&&now-pie.t_ext>=PI_OK_MS){ pie.active=0; pie.n_ok++; bp_ext=1; return; }         /* the chip says EXTRACTION */
     if((wq.seq!=pie.seq&&wq.result==WR_FAIL&&!wq_busy())||now-pie.t_req>=STOP_CONFIRM_MS){ pie.active=0; pie.n_fail++; toast_show(TR(TX_T_PI_FAIL),C_ERR,now); }
 }
-/* PRE-INFUSION = AUTO: END by itself once PRE-INF. WEIGHT of coffee is in the cup for FD_HOLD_MS. The zero is our own: in the UART recordings the brew
+/* PRE-INFUSION = AUTO: END by itself once PRE-INF. WEIGHT of coffee is in the cup in 3 of 4 readings of the last PA_WIN_MS. Not in all of them: the
+ * scale wobbles, and a single low reading would start the wait again. The zero is our own: in the UART recordings the brew
  * scale rests up to 0.9 g below 0 during pre-infusion and wobbles +-0.6 g, so it is the mean of the 2nd second, when the pump has settled. A step of
  * PA_JUMP10 or more between two readings is a cup that was put down, bumped or lifted, not coffee: a new zero. Whatever goes wrong here
  * (no reading, no coffee), the button and the controller's own PI_MANUAL_S are still there. */
 #define PA_JUMP10 30
 #define PA_SETTLE_MS 1000
-static struct { ms_t t0, rx, t_zero, t_cand; int last, n, sum; } pia={-1,-1,-1,-1,0,0,0};
+#define PA_WIN_MS 400
+#define PA_N 32                                                /* more readings than fit in PA_WIN_MS (a frame every 40 to 50 ms) */
+static struct { ms_t t0, rx, t_zero, t[PA_N]; int last, n, sum, k; char on[PA_N]; } pia={.t0=-1,.rx=-1,.t_zero=-1};   /* t, on: the last readings, k = how many since the zero */
 static void pi_auto_step(ms_t now,int p){
     if(p!=PH_PRE||!pi_auto()||pie.active||ro_mode||!reg_seen[39]||last_rx_ms==pia.rx) return;
     int w=s16(39); pia.rx=last_rx_ms;
-    if(act.t_act0!=pia.t0||abs(w-pia.last)>=PA_JUMP10||(!pia.n&&now-pia.t_zero>=2*PA_SETTLE_MS)){ pia.t0=act.t_act0; pia.t_zero=now; pia.t_cand=-1; pia.n=pia.sum=0; }
+    if(act.t_act0!=pia.t0||abs(w-pia.last)>=PA_JUMP10||(!pia.n&&now-pia.t_zero>=2*PA_SETTLE_MS)){ pia.t0=act.t_act0; pia.t_zero=now; pia.n=pia.sum=pia.k=0; }
     pia.last=w;
     if(now-pia.t_zero<PA_SETTLE_MS) return;
     if(now-pia.t_zero<2*PA_SETTLE_MS){ pia.sum+=w; pia.n++; return; }
-    if(w*pia.n-pia.sum<sv(S_PIWT)*pia.n){ pia.t_cand=-1; return; }
-    if(pia.t_cand<0) pia.t_cand=now;
-    if(now-pia.t_cand>=FD_HOLD_MS) pi_end_request(now);
+    pia.t[pia.k%PA_N]=now; pia.on[pia.k++%PA_N]=w*pia.n-pia.sum>=sv(S_PIWT)*pia.n;
+    if(now-pia.t_zero<2*PA_SETTLE_MS+PA_WIN_MS) return;
+    int all=0, on=0; for(int i=0;i<pia.k&&i<PA_N;i++) if(now-pia.t[i]<PA_WIN_MS){ all++; on+=pia.on[i]; }
+    if(all>=3&&on*4>=all*3) pi_end_request(now);
 }
 /* stop by time: the STOP at the set time, and afterwards the controller words put back to what stock leaves there (word 5 / 13 = 60,
  * word 23 = BREW WEIGHT) — so a grind or brew started on the machine, or by the stock UI, never meets a short backstop or a 99 g target */
@@ -17821,7 +17825,8 @@ static void st_pa(const char*dir){
     st_check("PRE-INF. WEIGHT 0.5 g ends it at 0.5..1.1 g and 4.0 g at 4.0..4.6 g; at 0.5 g the recorded wobble still ends nothing",wq5[0]>=5&&wq5[0]<=11&&wq5[1]>=40&&wq5[1]<=46&&!pie.n_req);
     pa_start(0,1); sim_run(5000); pa_zero=930; sim_run(4000); int d1=!pie.n_req; pa_zero=-1400; sim_run(4000); pa_zero=0; sim_run(4000); int d2=!pie.n_req; pa_drip(5,8000);
     st_check("a cup put down, lifted and put back during pre-infusion is not coffee; coffee after that still ends it",d1&&d2&&pie.n_req==1);
-    pa_start(0,0); sim_run(5000); pa_zero=25; sim_run(400); pa_zero=0; sim_run(3000); st_check("a 0.4 s knock of 2.5 g is not coffee",!pie.n_req);
+    pa_start(0,0); sim_run(5000); pa_zero=25; sim_run(230); pa_zero=0; sim_run(3000); st_check("a 0.2 s knock of 2.5 g is not coffee",!pie.n_req);
+    pa_start(0,0); sim_run(5000); for(int q=0;q<6&&!pie.n_req;q++){ pa_zero=q==1?8:12; sim_run(99); } st_check("one reading under the weight does not start the wait again",pie.n_req==1);
     pa_start(0,1); SET[S_PISW].val=2; sim_run(4000); pa_drip(5,8000); int e1=!pie.n_req; pa_start(0,1); ro_mode=1; sim_run(4000); pa_drip(5,8000); ro_mode=0; int e2=!pie.n_req;
     st_check("MANUAL and read-only: the weight ends nothing",e1&&e2);
     pa_start(0,1); sim_run(4000); int py=PI_Y0+PI_H/2; int g1=hit_test(CX,py,sim_now)==T_PIEND&&hit_test(160,DOCK_TY,sim_now)==T_STOP; home_model(sim_now); char pt[48]; snprintf(pt,sizeof pt,TR(TX_H_PI_AUTO),"1.0"); int g2=!strcmp(hm.sub,pt); cs_ws=0x1307; sim_run(1500); home_model(sim_now); int g3=strcmp(hm.sub,pt)!=0&&hit_test(CX,py,sim_now)!=T_PIEND;
