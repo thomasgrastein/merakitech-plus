@@ -675,9 +675,9 @@ unchanged. Background: [docs/presets-spec.md](../docs/presets-spec.md) §4–§7
 ## ADDENDUM issue #65 — tare on HOME (state.scale, layout `scale`)
 
 * **State JSON `scale`:** `{shown, net, zero}` — `shown` while HOME's hero is the weight on the brew scale, `net` the weight it
-  shows (0.1 g, signed, from the display's zero), `zero` that zero (word 39 at the last tare, 0 = the controller's own). Word 39 stays raw.
+  shows (0.1 g, signed, from the display's zero), `zero` that zero (word 39 at the last tare or when the empty scale became the new zero by itself, 0 = the controller's own). Word 39 stays raw.
 * **`layout`:** HOME `scale` (the weight), only while it is shown at rest. A tap tares.
-* **Scenario:** `scale_tare` (`ui_only`, 62 s).
+* **Scenarios:** `scale_tare` (`ui_only`, 62 s), `scale_cup_lifted` (`ui_only`, 70 s).
 
 ## Dial-in (docs/dial-in.md)
 

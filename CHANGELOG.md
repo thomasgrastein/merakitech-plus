@@ -61,6 +61,12 @@ All notable changes to Meraki+. All dates are 2026.
   Not yet run on a machine.
 
 ### Fixed
+- **The weight no longer stays negative after the cup is lifted** ([ui-guide](docs/ui-guide.md) §27). Since v6.30, HOME kept
+  showing a negative weight (*−100.0*) when you lifted the cup after a brew or hot water, or lifted a jar after taring it. It stayed
+  until you tapped it. Now HOME shows the clock as soon as you lift the cup after a brew or hot water. After your own tare
+  the negative weight stays for 1 minute, so you have time to fill the jar and put it back; then the clock returns. If you scoop beans
+  out of a jar that is still on the scale, the negative weight stays. Display only: nothing is sent to the controller. Simulator: scenario
+  `scale_cup_lifted`.
 - **Taking the cup off the scale no longer adds to the shot's weight** ([ui-guide](docs/ui-guide.md) §24, [data format](docs/integrations.md)
   §5.6). A hand presses on the cup before it lifts it, and the highest reading after the stop was kept: on HOME, in the MQTT shot
   record with its ratio and counter, and for dial-in. A push on a cup that stayed could also end the record early. A jump now has to

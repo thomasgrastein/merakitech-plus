@@ -9871,21 +9871,35 @@ static void sr_model(HomeM*m,ms_t now){
 #define SCALE_OFF10 10
 #define SCALE_ON_MS 400
 #define SCALE_OFF_MS 5000
-static struct { int on; ms_t t_hi, t_lo; } scl={0,-1,-1};
-static void scale_reset(void){ scl.on=0; scl.t_hi=scl.t_lo=-1; }
-/* issue #65: the display's zero = the reading (word 39) at the user's last TARE, a tap on the weight. It never moves by itself: a tared jar
- * lifted reads negative, and stays, until it is back or the user tares again. A brew or water start puts it back to 0: the controller tares
- * its own reading there (water-dosing-compat §1.1), so the old one means nothing. Display only: no tare is sent. */
-static int scale0=0;
+#define SCALE_EMPTY_MS 1500
+#define SCALE_TARE_MS 60000
+static struct { int on; ms_t t_hi, t_lo, t_e; int we; } scl={0,-1,-1,-1,0};
+static void scale_reset(void){ scl.on=0; scl.t_hi=scl.t_lo=scl.t_e=-1; }
+/* issue #65: the display's zero = the reading (word 39) at the user's last TARE, a tap on the weight. With something on the
+ * scale it never moves by itself. A brew or water start puts it back to 0: the controller tares its own reading there
+ * (water-dosing-compat §1.1), so the old one means nothing. Display only: no tare is sent.
+ * scale_e = the reading of the EMPTY scale: 0, or lower when the controller tared with a cup on. When an empty scale reads negative:
+ *  - the controller tared (the cup is lifted after a shot): the clock at once, and that reading is the new zero after SCALE_EMPTY_MS
+ *  - the user tared: the negative weight for SCALE_TARE_MS (time to fill the jar and put it back), then the new zero and the clock
+ * Beans scooped out of a jar that is still there also read negative, but the scale is not empty: that stays. */
+static int scale0=0, scale_e=0;
 static int scale_w(ms_t now){ return wdbi(w_disp(39,now)-scale0); }   /* the rest face's weight, from the display's zero */
+static int scale_empty(ms_t now){                                   /* 1 = nothing to show: the clock */
+    int w=w_disp(39,now); if(!link_up(now)||!reg_seen[39]||w>=scale_e+SCALE_ON10||scale_w(now)>-SCALE_ON10){ scl.t_e=-1; return 0; }
+    if(scl.t_e<0||abs(w-scl.we)>=SCALE_ON10){ scl.t_e=now; scl.we=w; }             /* it has to hold still */
+    int own=scale0!=scale_e;
+    if(now-scl.t_e>=(own?SCALE_TARE_MS:SCALE_EMPTY_MS)){ scale0=scale_e=w; scl.t_e=-1; return 1; }
+    return !own;
+}
 static int scale_shown(ms_t now){
+    if(scale_empty(now)){ scl.on=0; scl.t_hi=scl.t_lo=-1; return 0; }
     int w=link_up(now)&&reg_seen[39]?abs(scale_w(now)):0;
     if(w>=SCALE_ON10){ scl.t_lo=-1; if(scl.t_hi<0) scl.t_hi=now; if(!scl.on&&now-scl.t_hi>=SCALE_ON_MS) scl.on=1; }
     else { scl.t_hi=-1; if(w<SCALE_OFF10){ if(scl.t_lo<0) scl.t_lo=now; if(scl.on&&now-scl.t_lo>=SCALE_OFF_MS) scl.on=0; } else scl.t_lo=-1; }
     return scl.on;
 }
 static int tare_hit_on(ms_t now){ return hm.scale&&!sres.vis&&act.pending==ACT_NONE&&!phase_active(phase_raw(now)); }
-static void tare_tap(ms_t now){ scale0=w_disp(39,now); scl.t_lo=-1; }   /* 0.0; the 5 s to the clock start here */
+static void tare_tap(ms_t now){ scale0=w_disp(39,now); if(scale0<scale_e) scale_e=scale0; scl.t_lo=scl.t_e=-1; }   /* 0.0; the 5 s to the clock start here */
 /* FLOW is the flow into the cup in g/s — the slope of the conditioned weight over the last second of the run (the chart's own
  * samples; the chart is cleared when a run starts). v6.17-v6.27 showed the flow meter's raw pulse rate (word 52), a number without a unit
  * that no recipe speaks in. "--" until the run has a second of samples. */
@@ -10227,7 +10241,7 @@ static void ui_update(ms_t now){
     }
     if(phase_active(p)) act.last_ph=p;
     water_net_step(now,p);
-    if(p==PH_PRE||p==PH_EXT||p==PH_WATER) scale0=0;                 /* the controller tares at the start */
+    if(p==PH_PRE||p==PH_EXT||p==PH_WATER) scale0=scale_e=0;         /* the controller tares at the start */
     sr_track(now,p);                                                /* issue #15: the persistent result */
     if(p==PH_WATER&&reg_seen[19]&&reg[19]!=0) wd.man=1;            /* this water run is MANUAL (word 19): sticky until the next activity */
     wd_step(now);
@@ -14427,7 +14441,7 @@ static void sim_run(ms_t ms){
 #define PV_CLK (days_civil(2026,11,18)*86400+15*3600+35*60+28)   /* preview clock = 2026-11-18 15:35:28 UTC (16:35:28 in zone #48) */
 static void sim_reset(void){
     bp_t0=-1;
-    clk_fake=PV_CLK; idle_t0=0; ao_warned=0; memset(&svr,0,sizeof svr); svr.ao_left=-1; svr_dim=0; memset(&arm,0,sizeof arm); scale_reset(); scale0=0;
+    clk_fake=PV_CLK; idle_t0=0; ao_warned=0; memset(&svr,0,sizeof svr); svr.ao_left=-1; svr_dim=0; memset(&arm,0,sizeof arm); scale_reset(); scale0=scale_e=0;
     view=V_MAIN; page=PG_HOME; sel=-1; sec_open=-1; diag_from=PG_SYS; memset(scroll,0,sizeof scroll); memset(&tch,0,sizeof tch);
     toast.dur=0; tr.type=0; memset(&dl,0,sizeof dl); memset(&fl,0,sizeof fl); memset(&sav,0,sizeof sav); memset(ov_prev,0,sizeof ov_prev);
     xsel=-1; x_from_switch=0; x_pending=0; bye_mode=0; run=1; bs.t=-100000; lang_set(pv_lang); memset(&cln,0,sizeof cln); clean_rx_ms=-100000; clr.remind=1; clr.last=clr.since=0; clr.t_chk=-100000;
@@ -16005,8 +16019,10 @@ static void st_ready(void){
       tap(CX,165); sim_run(3000); home_model(sim_now); int z=ST_IS("0.0"); tap(CX,165); sim_run(3000); home_model(sim_now); z&=ST_IS("0.0");   /* again at 0.0: still 0.0, the 5 s start over */
       sim_run(3000); home_model(sim_now); int clk=hm.clk&&!hm.scale;
       st_check("TARE (#65): the weight on the scale never tares by itself (20 s); a tap on it shows 0.0, and after 5 s at 0.0 the clock is back",hid&&raw&&z&&clk);
-      ST_W(0,60000); int neg=ST_IS("-250.4"); ST_W(2684,60000); int net=ST_IS("18.0"); ST_W(2324,1500); int less=ST_IS("-18.0"); ST_W(0,60000); neg&=ST_IS("-250.4");
-      st_check("TARE: kept behind the clock: the jar lifted reads -250.4 and stays (60 s), back with 18 g of beans 18.0 and stays, 18 g scooped out -18.0, lifted again -250.4",neg&&net&&less);
+      ST_W(0,50000); int neg=ST_IS("-250.4"); ST_W(2684,90000); int net=ST_IS("18.0"); ST_W(2324,1500); int less=ST_IS("-18.0"); ST_W(2324,90000); less&=ST_IS("-18.0"); ST_W(0,50000); neg&=ST_IS("-250.4");
+      st_check("TARE: kept behind the clock: the jar lifted reads -250.4 (50 s), back with 18 g of beans 18.0 and stays, 18 g scooped out -18.0 and stays (90 s), lifted again -250.4",neg&&net&&less);
+      ST_W(0,8000); int z60=ST_IS("-250.4"); sim_run(5000); home_model(sim_now); z60&=hm.clk&&!hm.scale; ST_W(1000,1500); z60&=ST_IS("100.0"); ST_W(0,6500); z60&=hm.clk; ST_W(2504,1500); tap(CX,165); sim_run(700); ST_W(0,1500);
+      st_check("TARE: the jar away for a minute: the clock by itself; the next cup shows its whole weight (100.0)",z60);
       tap(CX,165); sim_run(700); home_model(sim_now); int e0=ST_IS("0.0"); sim_run(6000); home_model(sim_now); int ec=hm.clk; ST_W(1000,1500); int full=ST_IS("100.0"); ST_W(0,6500); full&=hm.clk;
       st_check("TARE on the empty scale: 0.0, then the clock; the next cup shows its whole weight (100.0), lifted: the clock",e0&&ec&&full);
       st_check("TARE sends nothing to the controller",wq.seq==q0&&wq.n==0&&txq_len==k0&&reg[39]==0);
@@ -18279,17 +18295,22 @@ static void st_result(void){
       reg[33]=0x0101; reg[19]=0; sim_run(6000); pv_mcu_ver("V4.0.6",NULL);
       st_check("MANUAL water on a controller > 5.1.2 (it tares itself): no idle offset — HOME shows the controller's own weight",off0);
     }
-    /* the controller's start tare outlives the run: a 40 g cup at the start, so afterwards the empty scale reads -40 g. It stays on screen until
-     * the user tares (maintainer decision, #65: only ~0 g for 5 s brings the clock back) */
+    /* the controller's start tare outlives the run: a 40 g cup at the start, so afterwards the empty scale reads -40 g: HOME shows the
+     * clock at once, never the -40 g, also right after a result's X. A tare after that is the user's: the jar lifted keeps its negative weight for a minute */
     { sim_reset(); sim_run(600); reg[39]=400; sim_run(1000);
       reg[33]=0x030B; reg[39]=0; for(int w=0;w<=300;w+=10){ reg[39]=(uint16_t)w; sim_run(100); }   /* tare at the start, 30 g water */
       reg[33]=0x0101; sim_run(6000); sr_dismiss(sim_now);
-      reg[39]=(uint16_t)(int16_t)-400; sim_run(30000); home_model(sim_now); int stays=hm.scale&&!strcmp(hm.hero,"-40.0")&&!scale0;
-      tap(CX,165); sim_run(700); home_model(sim_now); int zero=!strcmp(hm.hero,"0.0")&&scale0==-400; sim_run(6000); home_model(sim_now); zero&=hm.clk&&!hm.scale;
+      reg[39]=(uint16_t)(int16_t)-400; int clk=1; for(int q=0;q<30;q++){ sim_run(100); home_model(sim_now); clk&=hm.hero[0]!='-'&&(q<5||(hm.clk&&!hm.scale)); }   /* from 0.6 s on: the filter follows */
+      clk&=scale0==-400;
       reg[39]=600; sim_run(800); home_model(sim_now); int full=hm.scale&&!strcmp(hm.hero,"100.0");
-      reg[39]=(uint16_t)(int16_t)-400; sim_run(300); reg[33]=0x030B; reg[39]=0; sim_run(300); int restart=scale0==0;
-      st_check("after hot water into a 40 g cup the empty scale reads -40.0 and stays (30 s); a tap: 0.0, the clock after 5 s, and 100 g shows 100.0; the next start drops the display's zero",
-               stays&&zero&&full&&restart); }
+      reg[39]=0; sim_run(1500); tap(CX,165); sim_run(700); home_model(sim_now); int own=!strcmp(hm.hero,"0.0")&&scale0==0;    /* the user's tare reads 0, like the controller's */
+      reg[39]=(uint16_t)(int16_t)-400; sim_run(50000); home_model(sim_now); own&=!strcmp(hm.hero,"-40.0"); reg[39]=180; sim_run(1500); home_model(sim_now); own&=!strcmp(hm.hero,"18.0");
+      reg[39]=(uint16_t)(int16_t)-400; sim_run(300); reg[33]=0x030B; reg[39]=0; sim_run(300); int restart=scale0==0&&scale_e==0;
+      sim_run(5000); reg[33]=0x0101; sim_run(9000); reg[39]=(uint16_t)(int16_t)-400; sim_run(3000); home_model(sim_now); int under=sres.vis&&hm.res&&scale0==-400; sr_dismiss(sim_now); home_model(sim_now); under&=hm.clk&&!hm.scale;
+      reg[39]=0; sim_run(600); reg[33]=0x030B; sim_run(5000); reg[33]=0x0101; sim_run(2000); reg[39]=(uint16_t)(int16_t)-400; sim_run(1000); home_model(sim_now); under&=sres.vis;   /* the X 3 s after the end, 1 s after the lift */
+      sr_dismiss(sim_now); for(int q=0;q<20;q++){ sim_run(100); home_model(sim_now); under&=hm.clk&&!hm.scale; }
+      st_check("a 40 g cup lifted after hot water: the clock at once, never -40.0, and 100 g shows 100.0; after a result's X too, also 1 s after the lift",clk&&full&&under);
+      st_check("... a jar tared after that keeps -40.0 while it is away (50 s) and reads 18.0 with beans; the next start drops the display's zero",own&&restart); }
     /* (13) layout: chip + ✕, the stat trios, the line pills — both languages, 24 h and 12 h */
     ok=1; int ktm=SET[S_TIMEMODE].val;
     for(int lg=0;lg<NLANG;lg++) for(int tm=0;tm<2;tm++){ lang_set(lg); SET[S_TIMEMODE].val=tm;
