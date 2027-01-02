@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Meraki+. All dates are 2026.
+All notable changes to Meraki+. All dates are 2026 unless another year is given.
 
 ## [Unreleased]
 
@@ -13,9 +13,10 @@ ACCESS* on the display, then run the installer as you did the first time. Your s
 first shot. Lifting the cup no longer changes the shot's weight, and a milk sensor fault no longer stops you from brewing.**
 
 **Tested on a machine:** development builds with nearly all of this code, and with coffee bag pages that are not in this version, ran on the
-maintainer's Gen 1 (controller V5.1.4) from 28 to 31 December 2026: the new launcher, a restart, MQTT, five shots in Home Assistant, and
-a change of broker on the display. An owner tried hidden networks, the caps key and automatic pre-infusion at 1 g on a Gen 2. How a
-hidden network is saved has changed since then and has only run in the simulator, like everything marked so below.
+maintainer's Gen 1 (controller V5.1.4) from 28 December 2026 to 2 January 2027: the new launcher, a restart, MQTT, seven shots in Home
+Assistant, and a change of broker on the display. An owner tried the caps key and automatic pre-infusion at 1 g on a Gen 2 (controller
+V5.1.4). He also reports that a network from the list connects, and that a hidden one connects and comes back by itself after the
+machine has been off. What has only run in the simulator is marked below.
 ### On the machine
 - MQTT / Home Assistant, off at first
 - MQTT: set up on the screen
