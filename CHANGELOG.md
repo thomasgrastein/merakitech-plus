@@ -4,7 +4,7 @@ All notable changes to Meraki+. All dates are 2026 unless another year is given.
 
 ## [Unreleased]
 
-## [6.31] — 2026-12-31
+## [6.31] — 2027-01-02
 **Install this version from a computer.** *SYSTEM › UPDATES* on v6.28 to v6.30 says NEEDS AN INSTALL FROM A COMPUTER, because
 the small program that starts Meraki+ (the launcher) has changed. Later versions should not need this again. Open *SYSTEM › REMOTE
 ACCESS* on the display, then run the installer as you did the first time. Your settings, presets and dial-in stay.

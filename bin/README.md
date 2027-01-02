@@ -21,8 +21,8 @@
 
 ## Provenance of the ARM binaries
 
-**v6.31 (2026-12-31, MQTT and Home Assistant, AUTO pre-infusion, hidden Wi-Fi networks, dial-in by taste, launcher 3):**
-`merakiplus` (`3aa4a92e…`), `merakiplus_mqtt` (new, `d8a85d2a…`), `merakiplus_boot` (launcher 3: a trial whose start cannot be
+**v6.31 (2027-01-02, MQTT and Home Assistant, AUTO pre-infusion, hidden Wi-Fi networks, dial-in by taste, launcher 3):**
+`merakiplus` (`2746cc63…`), `merakiplus_mqtt` (new, `d8a85d2a…`), `merakiplus_boot` (launcher 3: a trial whose start cannot be
 counted is not started, `fda0d613…`), `merakiplus_upd` (accepts a compatible older launcher, `4d99f29e…`), `merakiplus_sim_arm` and
 the two host SIM builds were rebuilt from the v6.31 source with the official zig 0.17.1 (cold cache). `merakiplus_nfc`,
 `merakiplus_snd`, `switcher`, `tinj_hold`, `keyinj`, `grab_shim.so` and `audio/` are byte-identical to v6.30. This
@@ -74,8 +74,8 @@ the stock display UI; not yet verified on a machine, and not yet confirmed for G
 
 | File | md5 (this repo) | Built with |
 |---|---|---|
-| `merakiplus` (V6.31) | `e72dc5a10a4d4bdfab8d75faa8ba26a6` | `./build.sh` → `build/merakiplus` |
-| `merakiplus_sim_arm` (V6.31) | `7385319d6e4fb03c01cb766cf52df88b` | `./build.sh` → `build/merakiplus_sim_arm` |
+| `merakiplus` (V6.31) | `c866cace0c5a34af7c1d8c724ca7fda0` | `./build.sh` → `build/merakiplus` |
+| `merakiplus_sim_arm` (V6.31) | `d12fb7497b881d56dfc4391bf931ae58` | `./build.sh` → `build/merakiplus_sim_arm` |
 | `merakiplus_boot` (launcher 3) | `b373611c6663dea9a6e4e2379eba90bf` | `./build.sh` → `build/merakiplus_boot` |
 | `merakiplus_snd` (V6.18.1) | `a7659c176b8ef78385b0b612a69e81ca` | `./build.sh` → `build/merakiplus_snd` |
 | `switcher` | `e02a463c16278545c04b8e4022b8369f` | `./build.sh` → `build/switcher` |
@@ -84,8 +84,8 @@ the stock display UI; not yet verified on a machine, and not yet confirmed for G
 | `merakiplus_upd` (V6.31; new in v6.26, OTA phase 3) | `c34db19cf3ae71cf8bf825de84779887` | `./build.sh` → `build/merakiplus_upd` |
 | `merakiplus_nfc` (v6.29: PRESETS writes; new in v6.26, CoffeeSense tags) | `9e277bde61eebd5656b697a0e273f229` | `./build.sh` → `build/merakiplus_nfc` |
 | `merakiplus_mqtt` (new in v6.31: the publish-only MQTT helper) | `886013d02a3cd31f348cd76aa50e438e` | `./build.sh` → `build/merakiplus_mqtt` |
-| `merakiplus_sim-linux-x86_64` (V6.31) | `8b725ff714b4e068c7221ce6df195553` | `zig cc -target x86_64-linux-musl -DMERAKIPLUS_SIM -O2 -static -s src/merakiplus.c -lm` |
-| `merakiplus_sim-macos-arm64` (V6.31) | `6b5123aa9ba868d1243c4c1b86a049ef` | `zig cc -DMERAKIPLUS_SIM -O2 -s src/merakiplus.c -lm` (Mach-O builds are not bit-reproducible) |
+| `merakiplus_sim-linux-x86_64` (V6.31) | `211983afc3d62395acb56349098c9d47` | `zig cc -target x86_64-linux-musl -DMERAKIPLUS_SIM -O2 -static -s src/merakiplus.c -lm` |
+| `merakiplus_sim-macos-arm64` (V6.31) | `ce09f1dfcec52f2d22e5081608a16e93` | `zig cc -DMERAKIPLUS_SIM -O2 -s src/merakiplus.c -lm` (Mach-O builds are not bit-reproducible) |
 
 The ARM builds above are reproducible: running `./build.sh` on the same sources with the **official**
 zig 0.17.1 release (the ziglang.org tarball CI installs) gives the same md5 on macOS and Linux,
