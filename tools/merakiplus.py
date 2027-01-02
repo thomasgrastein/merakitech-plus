@@ -68,7 +68,7 @@ import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "6.30"
+VERSION = "6.31"
 REPO = "thomasgrastein/merakitech-plus"
 RAW_BASE = "https://raw.githubusercontent.com/" + REPO + "/{ref}/bin/{name}"
 RAW_AUDIO = "https://raw.githubusercontent.com/" + REPO + "/{ref}/audio/{name}"
@@ -89,13 +89,14 @@ def run_cmd(cmd):
 
 # md5 of the shipped device binaries in bin/ (kept in sync with bin/MD5SUMS by CI).
 BIN_MD5 = {
-    "merakiplus": "269299114c0953aaa5fabaa79780b473",
+    "merakiplus": "c866cace0c5a34af7c1d8c724ca7fda0",
     "switcher": "e02a463c16278545c04b8e4022b8369f",
     "grab_shim.so": "c42076c807c54d477a5868977404186d",
     "merakiplus_snd": "a7659c176b8ef78385b0b612a69e81ca",
-    "merakiplus_boot": "b7d5eba2acc42a5b974419d8fe349f49",
-    "merakiplus_upd": "83f2c5e6a4f285cb0a1b973a976c5f54",          # OTA phase 3: the on-device updater (in every release directory)
+    "merakiplus_boot": "b373611c6663dea9a6e4e2379eba90bf",
+    "merakiplus_upd": "c34db19cf3ae71cf8bf825de84779887",          # OTA phase 3: the on-device updater (in every release directory)
     "merakiplus_nfc": "9e277bde61eebd5656b697a0e273f229",          # CoffeeSense NFC: the tag reader (in every release directory)
+    "merakiplus_mqtt": "886013d02a3cd31f348cd76aa50e438e",
 }
 # Meraki+'s own sounds (tools/gen_audio.py; docs/audio.md) — installed next to the sound helper
 AUDIO_MD5 = {
@@ -106,13 +107,14 @@ AUDIO_MD5 = {
 # SHA-256 of the same files (docs/ota-plan.md phase 1a). Checked on the computer before upload, and on the display
 # when its busybox has sha256sum. md5 stays as well (the display always has md5sum; older docs/scripts quote it).
 BIN_SHA256 = {
-    "merakiplus": "a1349d8f8ad6816f8766e8efb4c2a38d13563f9301c4e8ec89cb6282bc71d485",
+    "merakiplus": "2746cc6367c33a6899ad0f80cc46a2000150bac9302fcdbdbaa4930c3e181c01",
     "switcher": "6af721e297e8d13dedc9ad9c14bf39d925eb7d4cc7ae9fab49f99b428873d5bf",
     "grab_shim.so": "c02f61b53ec4613f04950966bcfab7e7aa2ad53dfe1035eae22a542861d268d7",
     "merakiplus_snd": "84c06c507a04d0c06ae9250a60405f10bcf05b105e481144869180fd30d479cb",
-    "merakiplus_boot": "c8b8e8c95d56743e9042d7bfecbaf602d705a60b9bd98279f2d1e79eacaf80be",
-    "merakiplus_upd": "4a66144c73a37aebd3d07cb3e8c7f0aaacd33ac63d3bc6597b220d17c9449fff",
+    "merakiplus_boot": "fda0d61350915cad992b73ca46016bc436ee58f748ea49ea974d8690237e6b19",
+    "merakiplus_upd": "4d99f29e19c38fda892fec2fa87518d3def161de5f45940016fa72c4574d0f80",
     "merakiplus_nfc": "313a09373d82f7630428604456ae35c6ea7ac9d1fcd103cd9152b96ee6536248",
+    "merakiplus_mqtt": "d8a85d2aedc49b98a14c43afb850c652a50e27dd29109b2e4ed66704f465fbfc",
 }
 AUDIO_SHA256 = {
     "start.wav": "4633a9ecd800119732886e5255f404d76eb9743dda3ebdd2c270d5106650ff01",

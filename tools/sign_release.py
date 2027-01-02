@@ -56,7 +56,8 @@ PLATFORM_FILES = [("grab_shim.so", "grab_shim.so"), ("launcher", "merakiplus_boo
 # Raising LAUNCHER_MIN sends every owner with an older launcher to a computer: only when the release cannot start, run or
 # roll back correctly with it. An improvement inside the launcher alone is no reason.
 LAUNCHERS = ((1, "4cbcc5fb20469ba25b79ee1523b4639a2a81af84e96b996e97d2af0d535fd8ed"),     # v6.21 to v6.27
-             (2, "c8b8e8c95d56743e9042d7bfecbaf602d705a60b9bd98279f2d1e79eacaf80be"))     # v6.28 to v6.30
+             (2, "c8b8e8c95d56743e9042d7bfecbaf602d705a60b9bd98279f2d1e79eacaf80be"),     # v6.28 to v6.30
+             (3, "fda0d61350915cad992b73ca46016bc436ee58f748ea49ea974d8690237e6b19"))     # v6.31
 LAUNCHER = 3
 LAUNCHER_MIN = 2      # 1 leaves telnet closed when it falls back to the stock UI (docs/remote-access.md)
 SUMS = ("MD5SUMS", "SHA256SUMS")

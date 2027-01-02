@@ -310,7 +310,7 @@ legacy fixed paths); the installer's `verify_running`, `stop_first_switch` and t
 `/new_customer/…/demo_v9`; `revert.sh` restores `/new_customer/demo_v9` from the vendor backup and removes `rel/` +
 `ota/` (backups stay).
 
-**The launcher rule** (after v6.30; until then the updater accepted only the exact launcher the release was built
+**The launcher rule** (from v6.31; until then the updater accepted only the exact launcher the release was built
 with, so any launcher change sent every owner to a computer). An on-screen update never replaces the launcher. It is
 accepted when the SHA-256 of `/new_customer/demo_v9` is
 
@@ -338,7 +338,7 @@ roll back correctly with the older launcher. For every launcher it still accepts
 |---|---|---|
 | 1 | v6.21 to v6.27 | Too old: it leaves telnet closed when it falls back to the stock UI. |
 | 2 | v6.28 to v6.30 | Accepted. Known gap: with the flash full or read-only it cannot count a trial's starts, so it does not roll back. |
-| 3 | next release | Closes that gap. |
+| 3 | v6.31 | Closes that gap. |
 
 ### 5.7 Power loss at every step
 

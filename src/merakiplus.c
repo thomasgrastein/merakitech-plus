@@ -144,7 +144,7 @@ static int  sim_net_on=1;
 #define KBD_NAME "k62091"
 #define BL_SYSFS "/sys/class/pwm/pwmchip0/pwm2/duty_cycle"
 #define BL_EN_SYSFS "/sys/class/pwm/pwmchip0/pwm2/enable"   /* stock uikit_os_back_light_off/on 0xC2278 = blpwm_set_enable(2,0/1) */
-#define MERAKIPLUS_VERSION "V6.30"
+#define MERAKIPLUS_VERSION "V6.31"
 
 /* ---- word 51 is electrical power, not pressure (issue #22, docs/registermap.md) ----
  * Word 51 is the controller's metered electrical power in 0.1 W (its debug output calls it power_p1, next to voltage and current;

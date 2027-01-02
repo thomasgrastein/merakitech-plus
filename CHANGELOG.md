@@ -1,116 +1,77 @@
 # Changelog
 
-All notable changes to Meraki+. All dates are 2026.
+All notable changes to Meraki+. All dates are 2026 unless another year is given.
 
 ## [Unreleased]
+
+## [6.31] — 2027-01-02
+**Install this version from a computer.** *SYSTEM › UPDATES* on v6.28 to v6.30 says NEEDS AN INSTALL FROM A COMPUTER, because
+the small program that starts Meraki+ (the launcher) has changed. Later versions should not need this again. Open *SYSTEM › REMOTE
+ACCESS* on the display, then run the installer as you did the first time. Your settings, presets and dial-in stay.
+
+**New: MQTT and Home Assistant, pre-infusion that ends by weight, hidden Wi-Fi networks, and dial-in that listens to the taste of the
+first shot. Lifting the cup no longer changes the shot's weight, and a milk sensor fault no longer stops you from brewing.**
+
+**Tested on a machine:** development builds with nearly all of this code, and with coffee bag pages that are not in this version, ran on the
+maintainer's Gen 1 (controller V5.1.4) from 28 December 2026 to 2 January 2027: the new launcher, a restart, MQTT, seven shots in Home
+Assistant, and a change of broker on the display. An owner tried the caps key and automatic pre-infusion at 1 g on a Gen 2 (controller
+V5.1.4). He also reports that a network from the list connects, and that a hidden one connects and comes back by itself after the
+machine has been off. What has only run in the simulator is marked below.
 ### On the machine
+- MQTT / Home Assistant, off at first
+- MQTT: set up on the screen
 - PRE-INFUSION: AUTO ends by weight
+- Hidden Wi-Fi: OTHER NETWORK
+- Dial-in: taste counts when close
+- Fix: right weight after a cup lift
+- Milk sensor fault: brewing works
 - Fix: a frozen screen restarts
 - Fix: a stuck update trial ends
-- Hidden Wi-Fi: OTHER NETWORK
 - Caps key: 1 tap one, 2 taps stay on
-- Internal: update screen text fix
-- MQTT / Home Assistant, off by default
-- MQTT: set up on the screen
-- Milk sensor fault: brewing works
-- Fix: right weight after a cup lift
 - Updates: fewer computer installs
-- Dial-in: taste counts when close
 
 ### Added
-- **MQTT and Home Assistant** ([ui-guide](docs/ui-guide.md) §35, [data format](docs/integrations.md)): Meraki+ can send the machine's
-  state, events, counters and a record of every shot (with its weight curve on a topic of its own) to an MQTT broker on your own
-  network. Off by default, and send only: there is no command topic and nothing can control the machine. Set up once on the
-  display or with `tools/merakiplus.py mqtt`; *SYSTEM › MQTT* shows the state and switches it on and off. Home Assistant finds the machine by itself.
-  A small separate program, `merakiplus_mqtt`, does the network part and refuses a broker outside your network. Tested in the
-  simulator with a real Mosquitto broker and Home Assistant 2026.12.3, not yet on a machine.
-- **MQTT set-up on the display** ([ui-guide](docs/ui-guide.md) §35): *SYSTEM › MQTT › SET UP* asks the network for an MQTT broker and for
-  Home Assistant, or takes a typed address. It then asks for the login, tries it once and saves only if the broker accepts it. The search
-  never tries address after address. CHANGE BROKER keeps the old broker in use until the new one works; FORGET removes the address and the login. A
-  display set up with the computer command keeps its connection, and the command stays as the alternative. `mqtt --disable` no
-  longer cuts a password at a `#`, which the display's keyboard can type. Not yet run on a machine. Scenarios `mqtt_setup_typed`,
-  `mqtt_setup_found`, `mqtt_change_fails` and `mqtt_change_broker`.
-- **Hidden networks** ([ui-guide](docs/ui-guide.md) §31): **OTHER NETWORK**, the last row of the
-  network list, says that the stock UI does not reconnect to such a network, then takes its name and its password.
-  For such a network `wpa_supplicant.conf` has `scan_ssid=1`, without which it is not found; the stock UI does not set it.
-  A network picked from the list does not get that line, as it makes the machine send the network's name when it scans.
-  If Meraki+ takes over a supplicant that has not joined a hidden network 8 s after the start, it gives it its own conf once.
-  Tried on a Gen 2 (controller V5.1.4), also after a power cut and after a switch from the stock UI.
-- **Automatic pre-infusion** ([ui-guide](docs/ui-guide.md) §33): PRE-INFUSION is now OFF · TIMED · MANUAL · AUTO. In AUTO
-  Meraki+ ends pre-infusion by itself once PRE-INF. WEIGHT is in the cup (0.5 to 4 g, default 1 g), with the frame END PRE-INFUSION already sends. The
-  button stays, and so does the controller's own 30 s limit, so a shot without a weight reading still goes on. Needs
-  controller firmware 5.0 or newer. Dial-in does not judge these shots. Tried on a Gen 2 machine
-  (controller V5.1.4) at 1 g; other weights in the simulator only. Simulator: event `pre_weight`, scenarios `auto_preinfusion` and `auto_preinfusion_no_coffee`.
+- **MQTT and Home Assistant** ([ui-guide](docs/ui-guide.md) §35, [data format](docs/integrations.md)). Meraki+ can send the machine's state,
+  counters and every shot to an MQTT broker on your own network, and Home Assistant finds the machine by itself. It is off until you
+  set it up. It only sends: nothing on the network can control the machine through it. Thanks to Mira
+  ([@mira-eisenstein](https://github.com/mira-eisenstein)), who tested it with Home Assistant and found that live values could stay
+  on screen after a broker restart. That is fixed.
+- **MQTT set-up on the display** ([ui-guide](docs/ui-guide.md) §35). *SYSTEM › MQTT › SET UP* looks for your broker or takes a typed address, and
+  saves only after a login that worked. CHANGE BROKER keeps the old broker until the new one works. `tools/merakiplus.py mqtt` does the
+  same from a computer.
+- **Automatic pre-infusion** ([ui-guide](docs/ui-guide.md) §33), by [@StrayanDropbear](https://github.com/StrayanDropbear). PRE-INFUSION = AUTO ends
+  pre-infusion once 0.5 to 4 g is in the cup (1 g to start with). END PRE-INFUSION still works, and the controller goes on by itself after
+  30 s. It needs controller firmware 5.0 or newer. Dial-in does not judge these shots. Only 1 g has been tried on a machine.
+- **Hidden Wi-Fi networks** ([ui-guide](docs/ui-guide.md) §31), by [@StrayanDropbear](https://github.com/StrayanDropbear). OTHER NETWORK, the last row of
+  the network list, takes the name and the password. The stock UI does not reconnect to such a network, and the display says so first.
 
 ### Changed
-- **Dial-in listens to the taste of a shot that is 2.5 to 4 s off** ([#82](https://github.com/thomasgrastein/merakitech-plus/issues/82),
-  [dial-in](docs/dial-in.md) §3). It used to show the same dose change for SOUR and for BITTER. Now one rated shot is enough. When
-  the taste fits the time (fast and SOUR, slow and BITTER) the dose moves 0.2 g at once. When it does not (fast and BITTER, slow
-  and SOUR) the dose stays, the shot's time becomes the target, also in place of an earlier GOOD, and the brew weight moves 2 g.
-  Not rated, it still takes a second miss, and HOME now asks *FAST · TASTE?* or *SLOW · TASTE?* on the first (was: *PULL ONE
-  MORE*). The first shot after a grinder change still gets one more. Not yet run on a machine.
-  Simulator: scenario `dial_in_taste_early`.
-- **Caps key on the Wi-Fi keyboard** ([ui-guide](docs/ui-guide.md) §31): one tap on ⇧ makes only the next letter a capital
-  (ring around the key), two quick taps keep capitals on (filled key) until ⇧ is tapped again. It used to stay on after one tap.
-- **A changed launcher no longer sends every later on-screen update to a computer** ([ota-plan](docs/ota-plan.md) §5.6). The
-  updater accepted only the exact launcher a release was built with. The signed manifest now names the lowest launcher
-  version the release needs and the checksums of the launchers earlier signed releases shipped; a genuine one that is new
-  enough is accepted, an unknown, damaged or too old one still needs a computer. An on-screen update never replaces the
-  launcher. The updaters in v6.28 to v6.30 keep the old rule, so this release itself is installed from a computer. The
-  launcher is now version 3 (the trial fix below). CI and the signing tool ask what a changed launcher means for updates.
-  Not yet run on a machine.
+- **Dial-in listens to the taste of the first shot** when it is 2.5 to 4 s off its time ([#82](https://github.com/thomasgrastein/merakitech-plus/issues/82),
+  [dial-in](docs/dial-in.md) §3), idea and code by [@StrayanDropbear](https://github.com/StrayanDropbear). HOME asks FAST · TASTE? or SLOW · TASTE?.
+  Fast and sour, or slow and bitter: the dose changes by 0.2 g at once. Fast and bitter, or slow and sour: the dose stays, the shot's
+  time becomes the target and the brew weight changes by 2 g. Without an answer it waits for a second shot, as before. Simulator only.
+- **Caps key on the Wi-Fi keyboard** ([ui-guide](docs/ui-guide.md) §31), by [@StrayanDropbear](https://github.com/StrayanDropbear). One tap on ⇧ gives one
+  capital, two quick taps keep capitals on.
+- **Fewer updates need a computer** ([ota-plan](docs/ota-plan.md) §5.6). From this version on, an update on the screen also accepts an older
+  launcher that an earlier signed release brought, if the new version works with it. Simulator only.
 
 ### Fixed
-- **Taking the cup off the scale no longer adds to the shot's weight** ([ui-guide](docs/ui-guide.md) §24, [data format](docs/integrations.md)
-  §5.6). A hand presses on the cup before it lifts it, and the highest reading after the stop was kept: on HOME, in the MQTT shot
-  record with its ratio and counter, and for dial-in. A push on a cup that stayed could also end the record early. A jump now has to
-  hold before it counts, and a lift is recognised by the empty scale. The dose had the same fault when the portafilter was
-  taken off. HOME, dial-in and the record now share one weight per scale; hot water on HOME follows it too. In the recordings
-  the scale jumps by up to 14.4 g before a cup is lifted and 20 g before a portafilter is. Not yet run on a machine.
+- **Lifting the cup no longer changes the shot's weight** ([ui-guide](docs/ui-guide.md) §24). A hand presses on the cup before it lifts it, and that
+  press was counted: on HOME, in Home Assistant and in dial-in. The dose had the same fault when the portafilter was taken off.
+  The press itself has only been tried in the simulator.
 - **A milk sensor fault no longer blocks the whole machine** ([#88](https://github.com/thomasgrastein/merakitech-plus/issues/88),
-  [ui-guide](docs/ui-guide.md) §36). Meraki+ refused every start while any error bit was set. The milk sensor's (word 35
-  `0x0010`) alone now blocks only steam started from the display, which stops by that sensor; grind, brew, hot water and
-  the cleaning cycle start as usual, as on the stock UI, and HOME says MILK SENSOR FAULT. Steaming with the lever shows ERR instead of the
-  milk temperature. Any other fault still blocks everything. A start refused by a fault no longer shows a pop-up over
-  the ERROR label when the screen already names the fault.
-  Simulator: the milk bit alone no longer stops a running activity other than display steam; scenario `fault_milk_sensor`.
-  Not yet run on a machine with that fault.
-- **Dial-in card: the dose line gives its reason** ([ui-guide](docs/ui-guide.md) §32). When the grinder should move and an earlier
-  dose trim ends, the line says *DOSE BACK TO 18.5 G* instead of *DOSE 18.3 > 18.5 G*, and it no longer hides *GET THE TIME
-  RIGHT FIRST*.
-- **A Meraki+ that freezes no longer stays frozen** ([remote-access](docs/remote-access.md), *What stays open*). The vendor
-  watchdog only restarts a UI that is gone, and the launcher only falls back after starts that ended, so a UI that hung
-  (alive, main loop stalled) was neither restarted nor replaced; with `--persist` and a build that hung at every boot there
-  was no screen, no Wi-Fi and no telnet. The main loop now re-arms a timer on every pass (`alarm()`); after 20 s without
-  one, plus 5 s of grace so that a stopped-and-continued process survives, Meraki+ ends itself. The launcher then counts a
-  failed start: three in a row bring the previous release, three more the stock UI with telnet. One line goes to
-  `/tmp/merakiplus_hang.log`; a cleaning cycle that was armed is disarmed like at an orderly exit (best effort). The timer is
-  cancelled before the exec-reload, so it never follows the process into the launcher or a stock UI.
-  `MERAKIPLUS_NOHANG=1` switches it off. Tests: `tests/test_hang.py` (new, in CI), simulator ctrl `hang`.
-  Not yet run on a machine.
-- **A trial whose try cannot be counted is not started** (launcher, [ota-plan](docs/ota-plan.md) §5.4). The launcher writes
-  `tries` to flash before it starts a release on trial and rolls back after three. It did not look at the result of that
-  write: with the flash full or read-only the counter stayed where it was, and a new build that crashed at every start was
-  started for ever, in front of a current release that worked (the crash-storm check leaves a trial alone). The launcher now
-  starts the current release instead and tries the pending one again once the state can be written. Test:
-  `tests/launcher_watchdog.sh`, a new case. Not rebuilt in `bin/` (release PR).
-- **`revert.sh` no longer restores a damaged backup of slot B's program.** The backup was checked only against its own md5,
-  so one that had been damaged on the flash went into slot B, and on a display that booted slot B before Meraki+ the boot
-  flag was kept on it. The installer now records the backup's md5 when it takes it (`bak_b_md5` in `merakiplus.state`);
-  revert restores the backup only if it still has that md5, starts with an ELF header and is not a Meraki+ build (the last
-  two as the on-display REMOVE MERAKI+ checks them; they also cover installs made before the record). Otherwise slot B is
-  left empty, the flag is removed and the stock UI in slot A boots; the file is kept and the output says why. Tests:
-  `tests/test_installer.py`, three new scenarios.
-- **`revert.sh` removes the boot flag before it touches slot B.** On an install with `--persist` where slot B had no vendor
-  program, the revert deleted Meraki+ from slot B first and the flag second: a power cut or a dropped connection between the
-  two left the flag pointing at an empty slot B, which boots to nothing (no stock UI, so no Wi-Fi and no telnet). The order is
-  now the one [boot.md](docs/boot.md) §5.1 describes and the on-display REMOVE MERAKI+ already used; the flag is set again only
-  after a vendor program is back in slot B. Test: `tests/test_installer.py`, a new scenario in which the mock display checks
-  the flag / slot B pair at every `sync`.
-- **The update install view no longer keeps a pointer to a local buffer.** The view's version text pointed to a buffer that was
-  gone when the function returned (since the on-device updates of 2026-11-26). The display never draws this text, as it shows
-  the release notes there, but the simulator writes it to its state log: with garbage bytes in it those lines could not be
-  read, and the scenarios `ota_update_consent` and `ota_update_declined` failed or passed depending on the build.
+  [ui-guide](docs/ui-guide.md) §36), reported by [@defung](https://github.com/defung), fixed by [@StrayanDropbear](https://github.com/StrayanDropbear). Grinding,
+  brewing, hot water and cleaning start as usual, and HOME says MILK SENSOR FAULT. Steam started from the display stays blocked, because it
+  stops by that sensor. Not yet run on a machine with that fault.
+- **A frozen screen restarts by itself** after about 25 s ([remote-access](docs/remote-access.md)), by
+  [@StrayanDropbear](https://github.com/StrayanDropbear). If it keeps freezing, the previous version comes back. Simulator only.
+- **An update that keeps crashing no longer restarts for ever when the display's storage is full** ([ota-plan](docs/ota-plan.md) §5.4), by
+  [@StrayanDropbear](https://github.com/StrayanDropbear). Simulator only.
+- **Removing Meraki+ from a computer is safer** ([boot](docs/boot.md) §5.1), by [@StrayanDropbear](https://github.com/StrayanDropbear). A power cut
+  half way no longer leaves the display without a program to start, and a damaged backup is no longer put back. Simulator only.
+- **The dial-in card says why the dose changes back.** When the grinder should move, it says DOSE BACK TO 18.5 G.
+- A text in the update view that could hold random characters, which only the simulator showed.
+- Signing a release with a wrong passphrase now always says so.
 
 ## [6.30] — 2026-12-23
 **Dial-in: every shot is judged against a target time and the result says the one thing to change. Wi-Fi can be set up on
